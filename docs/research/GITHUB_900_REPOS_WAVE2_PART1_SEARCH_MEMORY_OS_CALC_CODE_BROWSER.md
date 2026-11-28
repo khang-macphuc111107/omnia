@@ -698,4 +698,3 @@ Synthesizing Part 1's `387` unique repos into concrete Steer #30 implementations
 - **Zero Secrets & Zero Personal Paths**: Verified zero secret hits via `audit.py --secret-scope all`, zero personal Windows paths (`<HOME>` placeholder only), and zero unescaped table pipes.
 - **License & Disposition Clarity**: Repositories such as `CloakBrowser`, `RevokeMsgPatcher`, `system-prompts-and-models-of-ai-tools`, and `ShadowsocksX-NG` are preserved transparently as `EXTERNAL_STUDY` alongside their original descriptions and licenses; all AGPL/GPL projects are documented as architectural studies (`INSPIRE`/`DEFER`) while core MIT/Apache-2.0 Rust crates retain permissive licensing.
 - **Pure UTF-8 / LF / No Trailing Whitespace**: Verified programmatically prior to handoff.
-

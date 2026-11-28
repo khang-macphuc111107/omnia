@@ -420,4 +420,3 @@ Every repository returned in all `10` Wave-2B queries (`artifact`, `harness`, `e
 
 - Strictly disjoint owned file: `D:\Omnia\docs\research\GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md` (`0` other repository files touched).
 - Pure UTF-8 without BOM, Unix `LF`, `0` trailing whitespace, `0` unescaped table pipes, `0` personal home-directory path leaks, and `0` secrets verified via `audit.py --repo D:\Omnia --secret-scope all`.
-
