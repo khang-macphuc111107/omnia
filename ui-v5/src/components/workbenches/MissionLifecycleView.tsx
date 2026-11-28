@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Compass,
   FileCheck2,
+  Fingerprint,
   GitBranch,
   GraduationCap,
   Link2,
@@ -13,11 +14,13 @@ import {
   Radar,
   RefreshCw,
   Rocket,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Square,
 } from 'lucide-solid';
 import { api } from '@/api/client';
+import { type StandingUserProfile, studioV5 } from '@/lib/studio';
 import { activeSessionId, flashNotice, lifecycleRefreshSeq, privacyMask } from '@/state/studio';
 import { renderRichMarkdown } from '@/utils/markdown';
 import { maskJson, maskText } from '@/utils/privacy';
@@ -39,6 +42,130 @@ const ARTIFACT_KINDS = [
 
 type LifecycleSubTab = 'artifacts' | 'todo_dod' | 'handoff' | 'learn' | 'think';
 
+const DEFAULT_STANDING_PROFILE: StandingUserProfile = {
+  alwaysOn: true,
+  triTargetSync: ['omnia', 'agy', 'agy-fast'],
+  twoCommandEntrypoints: ['/super-plan', '/super-run'],
+  autoRunContinuous: true,
+  zeroLazyExhaustive: true,
+  proofFirstSixState: true,
+  verbatimFidelityArchival: true,
+  ovtkFullStackSurfaces: ['web-app', 'cli', 'tui', 'api', 'mcp'],
+  maxConcurrentSwarm: 32,
+  autoLearnThreeHostSync: true,
+  customNotes: '',
+};
+
+function normalizeStandingProfile(raw: unknown): StandingUserProfile {
+  const container = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const src =
+    container.profile && typeof container.profile === 'object' && !Array.isArray(container.profile)
+      ? (container.profile as Record<string, unknown>)
+      : container;
+  const arr = (val: unknown, fallback: string[]): string[] =>
+    Array.isArray(val) ? val.map(String) : fallback;
+  const bool = (val: unknown, fallback: boolean): boolean =>
+    typeof val === 'boolean' ? val : fallback;
+  const maxSwarm = Number(src.maxConcurrentSwarm ?? src.max_concurrent_swarm);
+  return {
+    alwaysOn: bool(src.alwaysOn ?? src.always_on, DEFAULT_STANDING_PROFILE.alwaysOn),
+    triTargetSync: arr(src.triTargetSync ?? src.tri_target_sync, DEFAULT_STANDING_PROFILE.triTargetSync),
+    twoCommandEntrypoints: arr(
+      src.twoCommandEntrypoints ?? src.two_command_entrypoints,
+      DEFAULT_STANDING_PROFILE.twoCommandEntrypoints,
+    ),
+    autoRunContinuous: bool(src.autoRunContinuous ?? src.auto_run_continuous, DEFAULT_STANDING_PROFILE.autoRunContinuous),
+    zeroLazyExhaustive: bool(src.zeroLazyExhaustive ?? src.zero_lazy_exhaustive, DEFAULT_STANDING_PROFILE.zeroLazyExhaustive),
+    proofFirstSixState: bool(src.proofFirstSixState ?? src.proof_first_six_state, DEFAULT_STANDING_PROFILE.proofFirstSixState),
+    verbatimFidelityArchival: bool(
+      src.verbatimFidelityArchival ?? src.verbatim_fidelity_archival,
+      DEFAULT_STANDING_PROFILE.verbatimFidelityArchival,
+    ),
+    ovtkFullStackSurfaces: arr(
+      src.ovtkFullStackSurfaces ?? src.ovtk_full_stack_surfaces,
+      DEFAULT_STANDING_PROFILE.ovtkFullStackSurfaces,
+    ),
+    maxConcurrentSwarm: Number.isFinite(maxSwarm) && maxSwarm > 0 ? maxSwarm : DEFAULT_STANDING_PROFILE.maxConcurrentSwarm,
+    autoLearnThreeHostSync: bool(
+      src.autoLearnThreeHostSync ?? src.auto_learn_three_host_sync,
+      DEFAULT_STANDING_PROFILE.autoLearnThreeHostSync,
+    ),
+    customNotes: typeof (src.customNotes ?? src.custom_notes) === 'string'
+      ? String(src.customNotes ?? src.custom_notes)
+      : '',
+    updatedAt: typeof (src.updatedAt ?? src.updated_at) === 'string'
+      ? String(src.updatedAt ?? src.updated_at)
+      : undefined,
+  };
+}
+
+interface StandingDnaRuleView {
+  id: string;
+  label: string;
+  detail: string;
+  enabled: (p: StandingUserProfile) => boolean;
+  patch: (next: boolean) => Partial<StandingUserProfile>;
+}
+
+const STANDING_DNA_RULES: StandingDnaRuleView[] = [
+  {
+    id: 'tri-target',
+    label: 'Tri-Target Omnia+agy+agy-fast',
+    detail: 'Sync upgrades across Omnia, Antigravity, and agy-fast',
+    enabled: (p) => p.triTargetSync.length >= 3,
+    patch: (next) => ({ triTargetSync: next ? ['omnia', 'agy', 'agy-fast'] : ['omnia'] }),
+  },
+  {
+    id: 'two-cmd',
+    label: '2-Cmd /super-plan & /super-run',
+    detail: 'Unified two-command lifecycle entrypoints',
+    enabled: (p) => p.twoCommandEntrypoints.length >= 2,
+    patch: (next) => ({ twoCommandEntrypoints: next ? ['/super-plan', '/super-run'] : [] }),
+  },
+  {
+    id: 'auto-run',
+    label: 'Auto-Run Continuous',
+    detail: 'Execute end-to-end without mid-run pauses',
+    enabled: (p) => p.autoRunContinuous,
+    patch: (next) => ({ autoRunContinuous: next }),
+  },
+  {
+    id: 'zero-lazy',
+    label: 'Zero-Lazy Exhaustive',
+    detail: 'Read full sources line-by-line, 0 skipping/placeholders',
+    enabled: (p) => p.zeroLazyExhaustive,
+    patch: (next) => ({ zeroLazyExhaustive: next }),
+  },
+  {
+    id: 'proof-first',
+    label: 'Proof-First 6-State',
+    detail: 'Live receipts + Verified|Partial|Unresolved|Blocked|Next|Limits',
+    enabled: (p) => p.proofFirstSixState,
+    patch: (next) => ({ proofFirstSixState: next }),
+  },
+  {
+    id: 'archival-fidelity',
+    label: '100%-Fidelity Archival [B]',
+    detail: 'Preserve full user meaning incl. deferred/sensitive [B] clauses',
+    enabled: (p) => p.verbatimFidelityArchival,
+    patch: (next) => ({ verbatimFidelityArchival: next }),
+  },
+  {
+    id: 'ovtk-surfaces',
+    label: 'OVTK WebApp+CLI+TUI+API+MCP',
+    detail: 'Ship full multi-surface parity on every upgrade',
+    enabled: (p) => p.ovtkFullStackSurfaces.length >= 5,
+    patch: (next) => ({ ovtkFullStackSurfaces: next ? ['web-app', 'cli', 'tui', 'api', 'mcp'] : ['web-app'] }),
+  },
+  {
+    id: 'swarm-learn',
+    label: '32-Swarm + Boost + 3-Way /learn',
+    detail: '32-concurrent disjoint swarm, Boost & 3-host lesson sync',
+    enabled: (p) => p.autoLearnThreeHostSync && p.maxConcurrentSwarm >= 32,
+    patch: (next) => ({ autoLearnThreeHostSync: next, maxConcurrentSwarm: next ? 32 : 8 }),
+  },
+];
+
 export function MissionLifecycleView() {
   const [subTab, setSubTab] = createSignal<LifecycleSubTab>('artifacts');
   const [kindFilter, setKindFilter] = createSignal<string>('all');
@@ -50,6 +177,10 @@ export function MissionLifecycleView() {
   const [superGoalInput, setSuperGoalInput] = createSignal('');
   const [proceedPolicy, setProceedPolicy] = createSignal<'off' | 'standard' | 'full'>('standard');
   const [superActionBusy, setSuperActionBusy] = createSignal(false);
+  const [standingProfile, setStandingProfile] = createSignal<StandingUserProfile>(DEFAULT_STANDING_PROFILE);
+  const [profilePath, setProfilePath] = createSignal('~/.omnia/user_profile.json');
+  const [profileBusy, setProfileBusy] = createSignal(false);
+  const [profileNotesDraft, setProfileNotesDraft] = createSignal('');
   const [lessons, setLessons] = createSignal<Array<Record<string, unknown>>>([]);
   const [gapRadar, setGapRadar] = createSignal<Record<string, unknown> | null>(null);
   const [thinkSessions, setThinkSessions] = createSignal<Array<Record<string, unknown>>>([]);
@@ -88,17 +219,27 @@ export function MissionLifecycleView() {
   const [activeThinkId, setActiveThinkId] = createSignal('');
 
   const loadAll = async () => {
-    const [artRes, superRes, liveSuperStatusRes, liveSuperCapsRes, proceedRes, lesRes, gapRes, thinkRes] =
-      await Promise.all([
-        api.listLifecycleArtifacts(),
-        api.getSuperWorkflowState(),
-        api.safeJson<Record<string, unknown>>('/api/v5/super/status'),
-        api.safeJson<Record<string, unknown>>('/api/v5/super/capabilities'),
-        api.safeJson<Record<string, unknown>>('/api/v5/super/proceed'),
-        api.listLearnLessons(),
-        api.getLearnGapRadar(),
-        api.listThinkSessions(),
-      ]);
+    const [
+      artRes,
+      superRes,
+      liveSuperStatusRes,
+      liveSuperCapsRes,
+      proceedRes,
+      profileRes,
+      lesRes,
+      gapRes,
+      thinkRes,
+    ] = await Promise.all([
+      api.listLifecycleArtifacts(),
+      api.getSuperWorkflowState(),
+      api.safeJson<Record<string, unknown>>('/api/v5/super/status'),
+      api.safeJson<Record<string, unknown>>('/api/v5/super/capabilities'),
+      api.safeJson<Record<string, unknown>>('/api/v5/super/proceed'),
+      studioV5.superProfile(),
+      api.listLearnLessons(),
+      api.getLearnGapRadar(),
+      api.listThinkSessions(),
+    ]);
     if (artRes.ok) {
       const list = (artRes.data.artifacts ?? []) as Array<Record<string, unknown>>;
       setArtifacts(Array.isArray(list) ? list : []);
@@ -121,6 +262,14 @@ export function MissionLifecycleView() {
       ).toLowerCase();
       if (rawPol === 'off' || rawPol === 'standard' || rawPol === 'full') setProceedPolicy(rawPol);
     }
+    if (profileRes.ok) {
+      const normalized = normalizeStandingProfile(profileRes.data);
+      setStandingProfile(normalized);
+      setProfileNotesDraft(normalized.customNotes ?? '');
+      if (typeof profileRes.data.path === 'string' && profileRes.data.path.trim()) {
+        setProfilePath(profileRes.data.path);
+      }
+    }
     if (lesRes.ok) {
       const list = (lesRes.data.lessons ?? []) as Array<Record<string, unknown>>;
       setLessons(Array.isArray(list) ? list : []);
@@ -134,6 +283,52 @@ export function MissionLifecycleView() {
       }
     }
   };
+
+  const handleUpdateStandingProfile = async (
+    patch: Partial<StandingUserProfile>,
+    label: string,
+  ) => {
+    if (profileBusy()) return;
+    const optimistic = { ...standingProfile(), ...patch };
+    setStandingProfile(optimistic);
+    setProfileBusy(true);
+    const res = await studioV5.updateSuperProfile(patch);
+    setProfileBusy(false);
+    if (res.ok) {
+      const normalized = normalizeStandingProfile(res.data);
+      setStandingProfile(normalized);
+      setProfileNotesDraft(normalized.customNotes ?? '');
+      if (typeof res.data.path === 'string' && res.data.path.trim()) setProfilePath(res.data.path);
+      const msg = `Standing User DNA updated: ${label}`;
+      setStatusNote(msg);
+      flashNotice(msg);
+    } else {
+      setStatusNote(`Profile update (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const handleResetStandingProfile = async () => {
+    if (profileBusy()) return;
+    setProfileBusy(true);
+    const res = await studioV5.resetSuperProfile();
+    setProfileBusy(false);
+    if (res.ok) {
+      const normalized = normalizeStandingProfile(res.data);
+      setStandingProfile(normalized);
+      setProfileNotesDraft(normalized.customNotes ?? '');
+      const msg = 'Standing User DNA Profile reset to all 8 defaults';
+      setStatusNote(msg);
+      flashNotice(msg);
+    } else {
+      setStandingProfile(DEFAULT_STANDING_PROFILE);
+      setProfileNotesDraft('');
+      setStatusNote(`Profile reset (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const activeDnaCount = createMemo(
+    () => STANDING_DNA_RULES.filter((r) => r.enabled(standingProfile())).length,
+  );
 
   const handleLaunchSuperPlan = async () => {
     if (superActionBusy()) return;
@@ -678,6 +873,144 @@ export function MissionLifecycleView() {
               <Square class="w-3.5 h-3.5" />
               <span>Cancel Active Run</span>
             </button>
+          </div>
+
+          {/* Standing User DNA Profile Card (8 Permanent Principles · POST /api/v5/super/profile) */}
+          <div
+            data-testid="standing-user-dna-card"
+            class="mt-2 pt-3 border-t border-[var(--border-subtle)] space-y-2.5 min-w-0"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <Fingerprint class="w-4 h-4 text-[var(--status-emerald)] shrink-0" />
+                <span class="font-bold text-[12.5px] text-[var(--ink-primary)]">
+                  Standing User DNA Profile (8 Active Principles)
+                </span>
+                <span
+                  data-testid="standing-dna-count-badge"
+                  class="omnia-badge font-mono-num text-[10px]"
+                  classList={{
+                    'text-[var(--status-emerald)]': standingProfile().alwaysOn && activeDnaCount() === 8,
+                    'text-[var(--accent-amber)]': !standingProfile().alwaysOn || activeDnaCount() < 8,
+                  }}
+                >
+                  {standingProfile().alwaysOn ? `ALWAYS-ON · ${activeDnaCount()}/8` : `PAUSED · ${activeDnaCount()}/8`}
+                </span>
+                <span
+                  class="font-mono-num text-[10px] text-[var(--ink-muted)] truncate max-w-[220px]"
+                  title={maskText(profilePath(), privacyMask())}
+                >
+                  {maskText(profilePath(), privacyMask())}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={standingProfile().alwaysOn}
+                  data-testid="standing-dna-always-on-toggle"
+                  disabled={profileBusy()}
+                  onClick={() =>
+                    void handleUpdateStandingProfile(
+                      { alwaysOn: !standingProfile().alwaysOn },
+                      `Always-On -> ${!standingProfile().alwaysOn ? 'ON' : 'OFF'}`,
+                    )
+                  }
+                  class="omnia-btn px-2 py-0.5 text-[10.5px] font-mono-num"
+                  classList={{
+                    'border-[var(--status-emerald)] text-[var(--status-emerald)]': standingProfile().alwaysOn,
+                    'border-[var(--border-subtle)] text-[var(--ink-muted)]': !standingProfile().alwaysOn,
+                  }}
+                >
+                  <span>Always-On: {standingProfile().alwaysOn ? 'ON' : 'OFF'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="standing-dna-reset-btn"
+                  disabled={profileBusy()}
+                  class="omnia-btn px-2 py-0.5 text-[10.5px]"
+                  title="POST /api/v5/super/profile/reset"
+                  onClick={() => void handleResetStandingProfile()}
+                >
+                  <RotateCcw class="w-3 h-3" />
+                  <span>Reset Defaults</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 min-w-0">
+              <For each={STANDING_DNA_RULES}>
+                {(rule) => {
+                  const isOn = () => rule.enabled(standingProfile());
+                  return (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isOn()}
+                      data-testid={`standing-dna-rule-${rule.id}`}
+                      disabled={profileBusy()}
+                      onClick={() =>
+                        void handleUpdateStandingProfile(
+                          rule.patch(!isOn()),
+                          `${rule.label} -> ${!isOn() ? 'ON' : 'OFF'}`,
+                        )
+                      }
+                      class="p-2 rounded border text-left cursor-pointer space-y-1 min-w-0 transition-colors"
+                      classList={{
+                        'border-[var(--border-accent)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]': isOn(),
+                        'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)]': !isOn(),
+                      }}
+                    >
+                      <div class="flex items-center justify-between gap-1.5 min-w-0">
+                        <span class="font-semibold text-[11px] truncate">{rule.label}</span>
+                        <span
+                          class="omnia-badge font-mono-num text-[9.5px] shrink-0"
+                          classList={{
+                            'text-[var(--status-emerald)] border-[var(--status-emerald)]': isOn(),
+                            'text-[var(--ink-muted)] border-[var(--border-subtle)]': !isOn(),
+                          }}
+                        >
+                          {isOn() ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <div class="text-[10px] text-[var(--ink-secondary)] leading-snug line-clamp-2">
+                        {rule.detail}
+                      </div>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+              <input
+                type="text"
+                data-testid="standing-dna-notes-input"
+                aria-label="Standing User DNA custom notes"
+                placeholder="Optional persistent customStanding notes injected with User DNA..."
+                value={profileNotesDraft()}
+                onInput={(e) => setProfileNotesDraft(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes');
+                  }
+                }}
+                class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] font-mono-num text-[var(--ink-primary)]"
+              />
+              <button
+                type="button"
+                data-testid="standing-dna-notes-save"
+                disabled={profileBusy()}
+                class="omnia-btn px-2.5 py-1 text-[11px] shrink-0"
+                onClick={() =>
+                  void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes')
+                }
+              >
+                Save Notes
+              </button>
+            </div>
           </div>
         </section>
 

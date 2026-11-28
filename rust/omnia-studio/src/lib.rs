@@ -14,6 +14,7 @@ pub mod routes_atelier_drive_v5;
 pub mod routes_capabilities;
 pub mod routes_computer_v5;
 pub mod routes_downloads;
+pub mod routes_inspect_v5;
 pub mod routes_legacy;
 pub mod routes_notebooks;
 pub mod routes_observatory_v5;

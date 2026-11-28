@@ -26,6 +26,399 @@ use std::time::{Duration, Instant};
 
 pub const GLOBAL_LESSONS_MAX_ENTRIES: usize = 100;
 pub const ENGINE_STATE_SCHEMA: &str = "omnia.super-engine-state.v1";
+pub const STANDING_USER_PROFILE_SCHEMA: &str = "omnia.standing-user-profile.v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StandingUserProfile {
+    pub schema: String,
+    pub always_on: bool,
+    pub tri_target_sync: Vec<String>,
+    pub two_command_entrypoints: Vec<String>,
+    pub auto_run_continuous: bool,
+    pub zero_lazy_exhaustive: bool,
+    pub proof_first_six_state: bool,
+    pub verbatim_fidelity_archival: bool,
+    pub ovtk_full_stack_surfaces: Vec<String>,
+    pub max_concurrent_swarm: u32,
+    pub auto_learn_three_host_sync: bool,
+    pub custom_notes: Vec<String>,
+    pub updated_at_ms: i64,
+}
+
+impl Default for StandingUserProfile {
+    fn default() -> Self {
+        Self {
+            schema: STANDING_USER_PROFILE_SCHEMA.to_string(),
+            always_on: true,
+            tri_target_sync: vec!["omnia".into(), "agy".into(), "agy-fast".into()],
+            two_command_entrypoints: vec!["/super-plan".into(), "/super-run".into()],
+            auto_run_continuous: true,
+            zero_lazy_exhaustive: true,
+            proof_first_six_state: true,
+            verbatim_fidelity_archival: true,
+            ovtk_full_stack_surfaces: vec![
+                "web-app".into(),
+                "cli".into(),
+                "tui".into(),
+                "api".into(),
+                "mcp".into(),
+            ],
+            max_concurrent_swarm: 32,
+            auto_learn_three_host_sync: true,
+            custom_notes: Vec::new(),
+            updated_at_ms: 0,
+        }
+    }
+}
+
+#[must_use]
+pub fn standing_user_profile_path_in_home(home: &Path) -> PathBuf {
+    home.join(".omnia").join("user_profile.json")
+}
+
+#[must_use]
+pub fn standing_user_profile_path() -> PathBuf {
+    if let Ok(explicit) = env::var("OMNIA_USER_PROFILE_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if let Some(home) = env::var("OMNIA_HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(user_home_dir)
+    {
+        return standing_user_profile_path_in_home(&home);
+    }
+    default_omnia_data_dir().join("user_profile.json")
+}
+
+#[must_use]
+pub fn load_standing_user_profile_from(path: &Path) -> StandingUserProfile {
+    let mut prof = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<StandingUserProfile>(&raw).ok())
+        .unwrap_or_default();
+    if prof.schema.trim().is_empty() {
+        prof.schema = STANDING_USER_PROFILE_SCHEMA.to_string();
+    }
+    prof.max_concurrent_swarm = prof.max_concurrent_swarm.clamp(1, 64);
+    prof
+}
+
+#[must_use]
+pub fn load_standing_user_profile() -> StandingUserProfile {
+    load_standing_user_profile_from(&standing_user_profile_path())
+}
+
+pub fn save_standing_user_profile_to(
+    path: &Path,
+    profile: &mut StandingUserProfile,
+) -> Result<PathBuf> {
+    profile.schema = STANDING_USER_PROFILE_SCHEMA.to_string();
+    profile.max_concurrent_swarm = profile.max_concurrent_swarm.clamp(1, 64);
+    profile.updated_at_ms = omnia_core::now_epoch_ms();
+    profile.custom_notes = profile
+        .custom_notes
+        .iter()
+        .map(|n| redact_secrets(n.trim()))
+        .filter(|n| !n.is_empty())
+        .take(32)
+        .collect();
+
+    let mut merged = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if let Value::Object(new_map) = serde_json::to_value(&*profile)? {
+        for (k, v) in new_map {
+            merged.insert(k, v);
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&Value::Object(merged))?;
+    text = text.replace("\r\n", "\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    atomic_write_with_retry(path, text.as_bytes()).map_err(|e| anyhow::anyhow!(e))?;
+    Ok(path.to_path_buf())
+}
+
+fn parse_bool_strict(raw: &str) -> Result<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "on" | "yes" | "enabled" => Ok(true),
+        "false" | "0" | "off" | "no" | "disabled" => Ok(false),
+        other => bail!("invalid boolean value '{other}' (expected true|false|on|off)"),
+    }
+}
+
+pub fn apply_standing_profile_patch(
+    profile: &mut StandingUserProfile,
+    patch: &Value,
+) -> Result<()> {
+    let Some(obj) = patch.as_object() else {
+        bail!("profile patch must be a JSON object");
+    };
+    if let Some(v) = obj.get("alwaysOn").and_then(Value::as_bool) {
+        profile.always_on = v;
+    }
+    if let Some(v) = obj.get("autoRunContinuous").and_then(Value::as_bool) {
+        profile.auto_run_continuous = v;
+    }
+    if let Some(v) = obj.get("zeroLazyExhaustive").and_then(Value::as_bool) {
+        profile.zero_lazy_exhaustive = v;
+    }
+    if let Some(v) = obj.get("proofFirstSixState").and_then(Value::as_bool) {
+        profile.proof_first_six_state = v;
+    }
+    if let Some(v) = obj.get("verbatimFidelityArchival").and_then(Value::as_bool) {
+        profile.verbatim_fidelity_archival = v;
+    }
+    if let Some(v) = obj.get("autoLearnThreeHostSync").and_then(Value::as_bool) {
+        profile.auto_learn_three_host_sync = v;
+    }
+    if let Some(v) = obj.get("maxConcurrentSwarm").and_then(Value::as_u64) {
+        profile.max_concurrent_swarm = (v as u32).clamp(1, 64);
+    }
+    for (json_key, slot) in [
+        ("triTargetSync", &mut profile.tri_target_sync),
+        ("twoCommandEntrypoints", &mut profile.two_command_entrypoints),
+        ("ovtkFullStackSurfaces", &mut profile.ovtk_full_stack_surfaces),
+        ("customNotes", &mut profile.custom_notes),
+    ] {
+        if let Some(arr) = obj.get(json_key).and_then(Value::as_array) {
+            *slot = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| redact_secrets(s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+    }
+    if let Some(note) = obj
+        .get("addNote")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let clean = redact_secrets(note);
+        if !profile.custom_notes.iter().any(|n| n == &clean) {
+            profile.custom_notes.push(clean);
+        }
+    }
+    Ok(())
+}
+
+pub fn apply_standing_profile_kv(
+    profile: &mut StandingUserProfile,
+    key: &str,
+    value: &str,
+) -> Result<()> {
+    let norm = key.trim().to_ascii_lowercase().replace(['-', '_'], "");
+    match norm.as_str() {
+        "alwayson" => profile.always_on = parse_bool_strict(value)?,
+        "autoruncontinuous" | "autorun" => profile.auto_run_continuous = parse_bool_strict(value)?,
+        "zerolazyexhaustive" | "zerolazy" => {
+            profile.zero_lazy_exhaustive = parse_bool_strict(value)?;
+        }
+        "prooffirstsixstate" | "prooffirst" => {
+            profile.proof_first_six_state = parse_bool_strict(value)?;
+        }
+        "verbatimfidelityarchival" | "verbatim" => {
+            profile.verbatim_fidelity_archival = parse_bool_strict(value)?;
+        }
+        "autolearnthreehostsync" | "autolearn" => {
+            profile.auto_learn_three_host_sync = parse_bool_strict(value)?;
+        }
+        "maxconcurrentswarm" | "swarm" => {
+            let n: u32 = value
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("invalid integer for maxConcurrentSwarm: `{value}`"))?;
+            profile.max_concurrent_swarm = n.clamp(1, 64);
+        }
+        "note" | "addnote" => {
+            let clean = redact_secrets(value.trim());
+            if !clean.is_empty() && !profile.custom_notes.iter().any(|n| n == &clean) {
+                profile.custom_notes.push(clean);
+            }
+        }
+        other => bail!(
+            "unknown profile key '{other}' (expected: alwaysOn | autoRunContinuous | zeroLazyExhaustive | proofFirstSixState | verbatimFidelityArchival | autoLearnThreeHostSync | maxConcurrentSwarm | addNote)"
+        ),
+    }
+    Ok(())
+}
+
+pub fn reset_standing_user_profile_at(path: &Path) -> Result<(StandingUserProfile, PathBuf)> {
+    let mut prof = StandingUserProfile::default();
+    let saved_path = save_standing_user_profile_to(path, &mut prof)?;
+    Ok((prof, saved_path))
+}
+
+#[must_use]
+pub fn format_standing_user_dna_tail(profile: &StandingUserProfile) -> Option<String> {
+    if !profile.always_on {
+        return None;
+    }
+    Some(format!(
+        "<omnia_user_dna alwaysOn=\"true\" triTarget=\"{}\" entrypoints=\"{}\" autoRun=\"{}\" zeroLazy=\"{}\" proofFirst6State=\"{}\" verbatimFidelity=\"{}\" surfaces=\"{}\" maxSwarm=\"{}\" learn3Host=\"{}\" />",
+        profile.tri_target_sync.join(","),
+        profile.two_command_entrypoints.join(","),
+        profile.auto_run_continuous,
+        profile.zero_lazy_exhaustive,
+        profile.proof_first_six_state,
+        profile.verbatim_fidelity_archival,
+        profile.ovtk_full_stack_surfaces.join(","),
+        profile.max_concurrent_swarm,
+        profile.auto_learn_three_host_sync
+    ))
+}
+
+#[must_use]
+pub fn format_standing_user_profile_lines(
+    profile: &StandingUserProfile,
+    path: &Path,
+) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "=== Standing User DNA Profile [alwaysOn={}] ===",
+            profile.always_on
+        ),
+        format!("  File            : {}", path.display()),
+        format!(
+            "  1. Tri-Target   : {}",
+            profile.tri_target_sync.join(" + ")
+        ),
+        format!(
+            "  2. Entrypoints  : {}",
+            profile.two_command_entrypoints.join(", ")
+        ),
+        format!(
+            "  3. Auto-Run     : {} | 4. Zero-Lazy Exhaustive: {}",
+            profile.auto_run_continuous, profile.zero_lazy_exhaustive
+        ),
+        format!(
+            "  5. Proof-First  : {} | 6. 100%-Fidelity Archival: {}",
+            profile.proof_first_six_state, profile.verbatim_fidelity_archival
+        ),
+        format!(
+            "  7. OVTK Surfaces: {}",
+            profile.ovtk_full_stack_surfaces.join(", ")
+        ),
+        format!(
+            "  8. Swarm / Learn: maxConcurrentSwarm={} | 3-Host /learn sync={}",
+            profile.max_concurrent_swarm, profile.auto_learn_three_host_sync
+        ),
+    ];
+    if !profile.custom_notes.is_empty() {
+        lines.push(format!("  Custom Notes    : {}", profile.custom_notes.join(" ; ")));
+    }
+    lines
+}
+
+/// Formats an `ArtifactInspectReport` JSON value into concise human/TUI lines.
+#[must_use]
+pub fn format_artifact_inspect_summary_lines(report: &Value) -> Vec<String> {
+    let mut out = vec![
+        format!(
+            "=== Omnia Artifact Inspector [{}] ===",
+            report["status"].as_str().unwrap_or("unknown").to_ascii_uppercase()
+        ),
+        format!(
+            "  File    : {} ({} B) | Format: {} | Arch: {}",
+            report["fileName"].as_str().unwrap_or("-"),
+            report["byteSize"].as_u64().unwrap_or(0),
+            report["format"].as_str().unwrap_or("unknown"),
+            report["arch"].as_str().unwrap_or("-")
+        ),
+        format!(
+            "  SHA-256 : {} | Entropy: {:.3} | Packed: {}",
+            report["sha256"]
+                .as_str()
+                .map_or("-", |s| &s[..s.len().min(24)]),
+            report["overallEntropy"].as_f64().unwrap_or(0.0),
+            report["packedSuspected"].as_bool().unwrap_or(false)
+        ),
+    ];
+    if let Some(summary) = report["summary"].as_str().filter(|s| !s.trim().is_empty()) {
+        out.push(format!("  Summary : {}", redact_secrets(summary)));
+    }
+    if let Some(secs) = report["sections"].as_array().filter(|a| !a.is_empty()) {
+        out.push(format!("  Sections ({}):", secs.len()));
+        for s in secs.iter().take(8) {
+            let ent = s["entropy"]
+                .as_f64()
+                .or_else(|| s["shannonEntropy"].as_f64())
+                .unwrap_or(0.0);
+            let packed = s["packedSuspected"].as_bool().unwrap_or(ent >= 7.2);
+            out.push(format!(
+                "    {:<10} raw={:<8} ent={:.2}{}",
+                s["name"].as_str().unwrap_or("-"),
+                s["rawSize"].as_u64().unwrap_or(0),
+                ent,
+                if packed { " [PACKED?]" } else { "" }
+            ));
+        }
+    }
+    if let Some(imps) = report["imports"].as_array().filter(|a| !a.is_empty()) {
+        let preview: Vec<&str> = imps.iter().filter_map(Value::as_str).take(10).collect();
+        out.push(format!(
+            "  Imports ({}): {}",
+            imps.len(),
+            preview.join(", ")
+        ));
+    }
+    if let Some(dimps) = report["delayLoadImports"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+    {
+        let preview: Vec<&str> = dimps.iter().filter_map(Value::as_str).take(8).collect();
+        out.push(format!(
+            "  DelayLd ({}): {}",
+            dimps.len(),
+            preview.join(", ")
+        ));
+    }
+    if let Some(cnt) = report["archiveEntryCount"].as_u64().filter(|c| *c > 0) {
+        out.push(format!("  Archive : {cnt} member(s)"));
+    }
+    if let Some(anoms) = report["anomalies"].as_array().filter(|a| !a.is_empty()) {
+        out.push(format!("  Anomalies ({}):", anoms.len()));
+        for a in anoms.iter().take(8) {
+            let txt = a
+                .as_str()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "[{}] {}",
+                        a["severity"].as_str().unwrap_or("warn"),
+                        a["detail"]
+                            .as_str()
+                            .or_else(|| a["message"].as_str())
+                            .or_else(|| a["kind"].as_str())
+                            .unwrap_or("-")
+                    )
+                });
+            out.push(format!("    - {}", redact_secrets(&txt)));
+        }
+    }
+    if let Some(actions) = report["nextActions"].as_array().filter(|a| !a.is_empty()) {
+        let joined: Vec<&str> = actions.iter().filter_map(Value::as_str).take(4).collect();
+        if !joined.is_empty() {
+            out.push(format!("  Next    : {}", joined.join(" | ")));
+        }
+    }
+    out
+}
 
 pub const OMNIA_WORKSPACE_CRATES: &[&str] = &[
     "omnia-winsqlite",
@@ -901,6 +1294,8 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "skills",
             "learn",
             "proceed",
+            "profile",
+            "inspect",
             "arena",
             "rewind",
             "--mcp",
@@ -915,7 +1310,8 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "omnia_super_engine",
             "omnia_deep_think",
             "omnia_net_lab",
-            "omnia_studio_bridge"
+            "omnia_studio_bridge",
+            "omnia_artifact_inspect"
         ],
         "studioBridgeRoutes": [
             "/api/v5/super/status",
@@ -923,8 +1319,11 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "/api/v5/super/plan",
             "/api/v5/super/run",
             "/api/v5/super/proceed",
+            "/api/v5/super/profile",
             "/api/v5/computer/status",
             "/api/v5/computer/dispatch",
+            "/api/v5/inspect/formats",
+            "/api/v5/inspect/artifact",
             "/api/v5/network/snapshot",
             "/api/v5/network/radar",
             "/api/v5/network/traceroute",
@@ -954,12 +1353,13 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "egressPolicy": "unrestricted",
             "drmSupported": false,
         },
+        "standingUserProfile": load_standing_user_profile(),
         "superState": state,
     })
 }
 
 /// Builds a compact Prefix-0-safe dynamic user-tail capability manifest for `/super-plan`
-/// and `/super-run` prompt dispatch.
+/// and `/super-run` prompt dispatch, auto-appending Standing User DNA when `alwaysOn == true`.
 #[must_use]
 pub fn format_super_capability_manifest(caps: &Value, mode: &str) -> String {
     let crates_n = caps["crates"]["count"].as_u64().unwrap_or(18);
@@ -974,9 +1374,18 @@ pub fn format_super_capability_manifest(caps: &Value, mode: &str) -> String {
     } else {
         "mode=super_plan | autoProceed=off | goalPersistence=false | tokenBudget=null | hydrate context + persist Goal/Spec/Blueprint/Plan/DoD via ArtifactOs | ask clarifications if needed"
     };
-    format!(
-        "[OMNIA SUPER CAPABILITY MANIFEST]\n{mode_rules}\nInventory: {crates_n} crates | 8 MCP tools | {active_skills} active + {vault_skills} Cold Vault skills | {plugins_n} plugins | {mcp_n} local MCP configs | agy-fast bridge={agy}\nLanes: swarm-32, boost, teamwork, goal-persistence, learn-3way, auto-proceed, deep-think, deep-research, computer-use(studio-bridge), browser-cdp, atelier-notebook, omnidrive-pro, network-lab."
-    )
+    let profile: StandingUserProfile = caps
+        .get("standingUserProfile")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_else(load_standing_user_profile);
+    let mut manifest = format!(
+        "[OMNIA SUPER CAPABILITY MANIFEST]\n{mode_rules}\nInventory: {crates_n} crates | 9 MCP tools | {active_skills} active + {vault_skills} Cold Vault skills | {plugins_n} plugins | {mcp_n} local MCP configs | agy-fast bridge={agy}\nLanes: swarm-32, boost, teamwork, goal-persistence, learn-3way, auto-proceed, deep-think, deep-research, computer-use(studio-bridge), browser-cdp, atelier-notebook, omnidrive-pro, network-lab, artifact-inspect."
+    );
+    if let Some(dna_tail) = format_standing_user_dna_tail(&profile) {
+        manifest.push('\n');
+        manifest.push_str(&dna_tail);
+    }
+    manifest
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1871,5 +2280,58 @@ mod tests {
         assert_eq!(hops[2]["hop"], json!(3));
         assert_eq!(hops[2]["ip"], json!("1.1.1.1"));
         assert_eq!(hops[2]["avgMs"], json!(13.0));
+    }
+
+    #[test]
+    fn standing_user_profile_roundtrips_hermetically_and_injects_dna_tail() {
+        let home = temp_dir_for("profile_home");
+        let prof_path = standing_user_profile_path_in_home(&home);
+        assert!(!prof_path.exists());
+
+        let mut prof = load_standing_user_profile_from(&prof_path);
+        assert!(prof.always_on);
+        assert_eq!(prof.max_concurrent_swarm, 32);
+        assert_eq!(prof.tri_target_sync, vec!["omnia", "agy", "agy-fast"]);
+        assert_eq!(prof.two_command_entrypoints, vec!["/super-plan", "/super-run"]);
+
+        // Seed foreign cross-host key to verify lossless merge
+        fs::create_dir_all(prof_path.parent().unwrap()).unwrap();
+        fs::write(&prof_path, "{\"agyFastExtra\": \"keep-me\"}\n").unwrap();
+
+        apply_standing_profile_kv(&mut prof, "maxConcurrentSwarm", "24").unwrap();
+        apply_standing_profile_kv(&mut prof, "addNote", "Always verify zero secrets").unwrap();
+        let saved = save_standing_user_profile_to(&prof_path, &mut prof).unwrap();
+        assert_eq!(saved, prof_path);
+
+        let disk: Value = serde_json::from_str(&fs::read_to_string(&prof_path).unwrap()).unwrap();
+        assert_eq!(disk["agyFastExtra"], json!("keep-me"));
+        assert_eq!(disk["maxConcurrentSwarm"], json!(24));
+        assert!(disk["alwaysOn"].as_bool().unwrap());
+
+        let tail = format_standing_user_dna_tail(&prof).unwrap();
+        assert!(tail.contains("<omnia_user_dna"));
+        assert!(tail.contains("maxSwarm=\"24\""));
+
+        let caps = json!({
+            "crates": { "count": 18 },
+            "skills": { "activeCount": 22, "coldVaultCount": 1001 },
+            "plugins": { "count": 8 },
+            "mcpServers": [],
+            "agyFastBridge": { "detected": true },
+            "standingUserProfile": prof
+        });
+        let manifest = format_super_capability_manifest(&caps, "super_run");
+        assert!(manifest.contains("<omnia_user_dna"));
+        assert!(manifest.contains("9 MCP tools"));
+
+        // Turning alwaysOn=false suppresses tail injection cleanly
+        apply_standing_profile_kv(&mut prof, "alwaysOn", "false").unwrap();
+        assert!(format_standing_user_dna_tail(&prof).is_none());
+
+        let (reset_prof, _) = reset_standing_user_profile_at(&prof_path).unwrap();
+        assert!(reset_prof.always_on);
+        assert_eq!(reset_prof.max_concurrent_swarm, 32);
+
+        let _ = fs::remove_dir_all(&home);
     }
 }

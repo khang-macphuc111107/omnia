@@ -22,6 +22,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod artifact_inspect;
 pub mod egress;
 pub mod fs_ops;
 pub mod hardware;

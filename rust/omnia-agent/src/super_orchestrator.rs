@@ -80,6 +80,181 @@ pub const SUPER_WORKFLOW_LANES: [&str; 13] = [
     "network-lab",
 ];
 
+/// Relative path under `<HOME>` storing the persistent standing user execution profile.
+pub const STANDING_USER_PROFILE_REL_PATH: &str = ".omnia/user_profile.json";
+
+/// Always-on personalized standing user execution DNA profile (`<HOME>/.omnia/user_profile.json`).
+///
+/// Codifies the 8 permanent execution principles across Omnia, Antigravity (`agy`), and `agy-fast`
+/// and injects a compact `<omnia_user_dna ...>` user-tail block without mutating Prefix-0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StandingUserProfile {
+    pub always_on: bool,
+    pub tri_target_sync: Vec<String>,
+    pub two_command_entrypoints: Vec<String>,
+    pub auto_run_continuous: bool,
+    pub zero_lazy_exhaustive: bool,
+    pub proof_first_six_state: bool,
+    pub verbatim_fidelity_archival: bool,
+    pub ovtk_full_stack_surfaces: Vec<String>,
+    pub max_concurrent_swarm: u32,
+    pub auto_learn_three_host_sync: bool,
+    pub custom_notes: Vec<String>,
+}
+
+impl Default for StandingUserProfile {
+    fn default() -> Self {
+        Self {
+            always_on: true,
+            tri_target_sync: vec!["omnia".into(), "agy".into(), "agy-fast".into()],
+            two_command_entrypoints: vec!["/super-plan".into(), "/super-run".into()],
+            auto_run_continuous: true,
+            zero_lazy_exhaustive: true,
+            proof_first_six_state: true,
+            verbatim_fidelity_archival: true,
+            ovtk_full_stack_surfaces: vec![
+                "web-app".into(),
+                "cli".into(),
+                "tui".into(),
+                "api".into(),
+                "mcp".into(),
+            ],
+            max_concurrent_swarm: 32,
+            auto_learn_three_host_sync: true,
+            custom_notes: Vec::new(),
+        }
+    }
+}
+
+impl StandingUserProfile {
+    /// Formats a compact Prefix-0-safe `<omnia_user_dna ...>` dynamic user-tail block.
+    /// Returns an empty string when `always_on` is `false`.
+    #[must_use]
+    pub fn format_dna_tail_block(&self) -> String {
+        if !self.always_on {
+            return String::new();
+        }
+        let targets = self.tri_target_sync.join(",");
+        let entrypoints = self.two_command_entrypoints.join(",");
+        let surfaces = self.ovtk_full_stack_surfaces.join(",");
+        let notes_line = if self.custom_notes.is_empty() {
+            String::new()
+        } else {
+            let joined = self
+                .custom_notes
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" | ");
+            if joined.is_empty() {
+                String::new()
+            } else {
+                format!("\n- Custom Standing Notes: {joined}")
+            }
+        };
+        let raw = format!(
+            "<omnia_user_dna always_on=\"true\" tri_target=\"{targets}\" entrypoints=\"{entrypoints}\" swarm_cap=\"{}\">\n\
+             - Standing DNA: auto_run_continuous={}, zero_lazy_exhaustive={}, proof_first_six_state={}, verbatim_fidelity_archival={}, auto_learn_3way={}\n\
+             - Full-Stack Surfaces: [{surfaces}] | Default Harness: ApprovalMode::Yolo, EffortLevel::Max, tokenBudget=null, ADDITIVE_INTAKE{notes_line}\n\
+             </omnia_user_dna>",
+            self.max_concurrent_swarm,
+            self.auto_run_continuous,
+            self.zero_lazy_exhaustive,
+            self.proof_first_six_state,
+            self.verbatim_fidelity_archival,
+            self.auto_learn_three_host_sync,
+        );
+        raw.chars().take(720).collect()
+    }
+}
+
+/// Resolves `<home>/.omnia/user_profile.json` cleanly for any supplied home directory.
+#[must_use]
+pub fn standing_user_profile_path_for_home(home_dir: &Path) -> PathBuf {
+    home_dir.join(".omnia").join("user_profile.json")
+}
+
+/// Resolves the dynamic standing user profile path via `OMNIA_USER_PROFILE_PATH` or `USERPROFILE`/`HOME`.
+#[must_use]
+pub fn default_standing_user_profile_path() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("OMNIA_USER_PROFILE_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)?;
+    if home.as_os_str().is_empty() {
+        return None;
+    }
+    Some(standing_user_profile_path_for_home(&home))
+}
+
+/// Loads a [`StandingUserProfile`] from an explicit file path, merging missing keys from [`Default`].
+#[must_use]
+pub fn load_standing_user_profile_from(path: &Path) -> StandingUserProfile {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return StandingUserProfile::default();
+    };
+    let clean = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    serde_json::from_str::<StandingUserProfile>(clean).unwrap_or_default()
+}
+
+/// Saves a [`StandingUserProfile`] to an explicit path with lossless JSON object merge and atomic UTF-8 LF write.
+pub fn save_standing_user_profile_to(
+    path: &Path,
+    profile: &StandingUserProfile,
+) -> std::result::Result<PathBuf, String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed creating profile directory {}: {e}", parent.display()))?;
+        }
+    }
+    let mut merged = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(s.strip_prefix('\u{FEFF}').unwrap_or(&s)).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let serialized = serde_json::to_value(profile)
+        .map_err(|e| format!("failed serializing StandingUserProfile: {e}"))?;
+    if let Some(obj) = serialized.as_object() {
+        for (k, v) in obj {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    merged.insert("updatedAtMs".to_string(), json!(Utc::now().timestamp_millis()));
+    let mut out = serde_json::to_string_pretty(&Value::Object(merged))
+        .map_err(|e| format!("failed formatting profile JSON: {e}"))?;
+    out.push('\n');
+    crate::sanitizer::atomic_write_bom_free(path, &out, false)
+        .map_err(|e| format!("failed writing standing profile {}: {e}", path.display()))?;
+    Ok(path.to_path_buf())
+}
+
+/// Loads the standing user execution profile from `<HOME>/.omnia/user_profile.json` (dynamic env).
+#[must_use]
+pub fn load_standing_user_profile() -> StandingUserProfile {
+    let Some(path) = default_standing_user_profile_path() else {
+        return StandingUserProfile::default();
+    };
+    load_standing_user_profile_from(&path)
+}
+
+/// Persists the standing user execution profile to `<HOME>/.omnia/user_profile.json` (dynamic env).
+pub fn save_standing_user_profile(
+    profile: &StandingUserProfile,
+) -> std::result::Result<PathBuf, String> {
+    let path = default_standing_user_profile_path()
+        .ok_or_else(|| "cannot resolve USERPROFILE or HOME for standing user profile".to_string())?;
+    save_standing_user_profile_to(&path, profile)
+}
+
 /// Active super-workflow mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -241,6 +416,7 @@ pub struct SuperOrchestrator {
     max_goal_continuations: u32,
     cancelled: bool,
     lessons_synced_on_complete: bool,
+    standing_profile: Option<StandingUserProfile>,
 }
 
 impl SuperOrchestrator {
@@ -267,6 +443,7 @@ impl SuperOrchestrator {
             max_goal_continuations: 12,
             cancelled: false,
             lessons_synced_on_complete: false,
+            standing_profile: None,
         }
     }
 
@@ -394,6 +571,26 @@ impl SuperOrchestrator {
 
     pub fn set_consecutive_failures(&mut self, strikes: u32) {
         self.consecutive_failures = strikes;
+    }
+
+    /// Attaches an explicit [`StandingUserProfile`] override (useful for hermetic tests or custom runs).
+    #[must_use]
+    pub fn with_standing_profile(mut self, profile: StandingUserProfile) -> Self {
+        self.standing_profile = Some(profile);
+        self
+    }
+
+    /// Updates the in-memory [`StandingUserProfile`] override on this orchestrator.
+    pub fn set_standing_profile(&mut self, profile: StandingUserProfile) {
+        self.standing_profile = Some(profile);
+    }
+
+    /// Resolves the effective standing user profile (explicit override or dynamic `<HOME>/.omnia/user_profile.json`).
+    #[must_use]
+    pub fn effective_standing_profile(&self) -> StandingUserProfile {
+        self.standing_profile
+            .clone()
+            .unwrap_or_else(load_standing_user_profile)
     }
 
     /// Computes consecutive passing (`findings == 0`) cleanroom audit rounds on the same
@@ -995,9 +1192,17 @@ impl SuperOrchestrator {
             "goalContinuations": self.goal_continuations,
             "cancelled": self.cancelled,
             "lessonsSyncedOnComplete": self.lessons_synced_on_complete,
+            "standingUserProfile": self.effective_standing_profile(),
             "engineStatePath": engine_state_path(&self.workspace_root).to_string_lossy().replace('\\', "/"),
             "engineState": Value::Object(disk_state),
         })
+    }
+
+    /// Alias for [`Self::build_dynamic_tail_hydration`] exposing the Prefix-0-safe dynamic
+    /// user-tail capability, lifecycle, and `<omnia_user_dna ...>` hydration block.
+    #[must_use]
+    pub fn format_dynamic_tail_hydration(&self) -> String {
+        self.build_dynamic_tail_hydration()
     }
 
     /// Prefix-0-safe dynamic user-tail capability & state hydration block.
@@ -1013,6 +1218,7 @@ impl SuperOrchestrator {
         let dyn_plugins = plugins_mgr.list();
         let (open_todos, open_dod_gates) = self.inspect_open_lifecycle_gates();
         let pending_steers = self.count_pending_steers();
+        let dna_block = self.effective_standing_profile().format_dna_tail_block();
 
         let mcp_names: Vec<&str> = mcp_rep.servers.iter().map(|s| s.name.as_str()).collect();
         let agy_tag = if mcp_rep.agy_fast_binary.is_some() {
@@ -1030,9 +1236,9 @@ impl SuperOrchestrator {
             SuperMode::Idle => "Standard Omnia mode (`token_budget=NULL`).",
         };
 
-        let raw = format!(
+        let mut raw = format!(
             "<omnia_super_context mode=\"{}\" phase=\"{}\" auto_proceed=\"{}\" goal_persistence=\"{}\" token_budget=\"null\">\n\
-             - Capabilities: {} Rust crates | deferred tools via `discover_tools`/`invoke_extension_tool` (LSP, Graph, AST, PTY, DAP, Deep Research/Think, Computer Use [feature={}], Browser CDP, Net Lab, Hardware, Notebook, Downloader, Super/Learn/Proceed/Boost/Arena)\n\
+             - Capabilities: {} Rust crates | deferred tools via `discover_tools`/`invoke_extension_tool` (LSP, Graph, AST, PTY, DAP, Deep Research/Think, Static Artifact Inspector, Computer Use [feature={}], Browser CDP, Net Lab, Hardware, Notebook, Downloader, Super/Learn/Proceed/Boost/Arena)\n\
              - Skills: {} workspace + {} Cold Vault + {} local/plugin (M2V={}) | Cordis dynamic plugins: {}\n\
              - MCP Auto-Discovered ({}): [{}] | agy-fast bridge: {}\n\
              - Lifecycle State: open_todos={}, open_dod_gates={}, pending_steers={}, audit_streak={}/{}\n\
@@ -1059,7 +1265,11 @@ impl SuperOrchestrator {
             self.required_audit_streak,
             mode_rules,
         );
-        raw.chars().take(2_200).collect()
+        if !dna_block.is_empty() {
+            raw.push('\n');
+            raw.push_str(&dna_block);
+        }
+        raw.chars().take(2_800).collect()
     }
 
     fn open_artifact_os(&self) -> Result<ArtifactOs, String> {
@@ -1263,6 +1473,9 @@ pub fn build_unified_capability_registry(workspace: &Path) -> Value {
             "effortDefault": "max",
             "drmSupported": false,
         },
+        "standingUserProfile": load_standing_user_profile(),
+        "standingUserProfilePath": default_standing_user_profile_path()
+            .map(|p| p.to_string_lossy().replace('\\', "/")),
         "engineStatePath": engine_state_path(workspace).to_string_lossy().replace('\\', "/"),
         "engineState": Value::Object(engine_state),
     })
@@ -1384,7 +1597,64 @@ mod tests {
         assert_eq!(caps["invariants"]["approvalModeDefault"], "yolo");
         assert_eq!(caps["invariants"]["tokenBudget"], Value::Null);
         assert_eq!(caps["invariants"]["drmSupported"], false);
+        assert_eq!(caps["standingUserProfile"]["alwaysOn"], true);
 
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn standing_user_profile_roundtrips_hermetically_and_hydrates_user_tail_without_prefix0_mutation() {
+        let tmp = std::env::temp_dir().join(format!("omnia-dna-prof-{}", uuid::Uuid::new_v4()));
+        let ws = tmp.join("ws");
+        let fake_home = tmp.join("home");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&fake_home).unwrap();
+
+        let prof_path = standing_user_profile_path_for_home(&fake_home);
+        let default_prof = load_standing_user_profile_from(&prof_path);
+        assert!(default_prof.always_on);
+        assert_eq!(default_prof.tri_target_sync, vec!["omnia", "agy", "agy-fast"]);
+        assert_eq!(default_prof.two_command_entrypoints, vec!["/super-plan", "/super-run"]);
+        assert_eq!(default_prof.max_concurrent_swarm, 32);
+        assert!(default_prof.zero_lazy_exhaustive);
+        assert!(default_prof.proof_first_six_state);
+        assert!(default_prof.verbatim_fidelity_archival);
+        assert!(default_prof.auto_learn_three_host_sync);
+
+        // Seed an extra sibling key on disk to verify lossless JSON merge!
+        std::fs::create_dir_all(prof_path.parent().unwrap()).unwrap();
+        std::fs::write(&prof_path, "{\"externalFlag\": \"keep-me\"}\n").unwrap();
+
+        let mut custom = default_prof.clone();
+        custom.custom_notes.push("Verify all 5 surfaces live".into());
+        let saved = save_standing_user_profile_to(&prof_path, &custom).unwrap();
+        assert_eq!(saved, prof_path);
+
+        let raw_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&prof_path).unwrap()).unwrap();
+        assert_eq!(raw_json["externalFlag"], "keep-me");
+        assert_eq!(raw_json["alwaysOn"], true);
+
+        let reloaded = load_standing_user_profile_from(&prof_path);
+        assert_eq!(reloaded.custom_notes, vec!["Verify all 5 surfaces live"]);
+
+        let orch = SuperOrchestrator::new(&ws).with_standing_profile(reloaded.clone());
+        let tail = orch.format_dynamic_tail_hydration();
+        assert!(tail.contains("<omnia_user_dna"), "{tail}");
+        assert!(tail.contains("tri_target=\"omnia,agy,agy-fast\""), "{tail}");
+        assert!(tail.contains("swarm_cap=\"32\""), "{tail}");
+        assert!(tail.contains("Verify all 5 surfaces live"), "{tail}");
+
+        let mut disabled = reloaded;
+        disabled.always_on = false;
+        assert!(disabled.format_dna_tail_block().is_empty());
+
+        // Prefix-0 BLAKE3 invariance stays untouched!
+        let reg = PluginRegistry::with_default_pillars();
+        let tools = canonicalize_openai_tools(&reg.active_tools_with_deferred(false, true));
+        let mut guard = PrefixCacheGuard::new(Some("dna-p0".into()), BASE_SYSTEM_PROMPT, &tools);
+        assert!(guard.verify_turn_prefix(BASE_SYSTEM_PROMPT, &tools));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

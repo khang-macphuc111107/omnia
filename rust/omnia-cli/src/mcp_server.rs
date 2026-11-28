@@ -4,7 +4,7 @@
 //! - Negotiates MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
 //! - Handles `roots/list` cleanly
 //! - Accepts optional per-call `cwd` on EVERY tool (falling back to startup workspace)
-//! - Exposes 8 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
+//! - Exposes 9 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
 //!   1. `omni_search_skills`
 //!   2. `omni_load_skill`
 //!   3. `graphify_query`
@@ -13,13 +13,17 @@
 //!   6. `omnia_deep_think`
 //!   7. `omnia_net_lab`
 //!   8. `omnia_studio_bridge` (loopback HTTP bridge to `omnia-studio`, zero binary bloat)
+//!   9. `omnia_artifact_inspect` (static binary/package/model/entropy/anomaly inspector)
 
 use crate::super_cmds::{
-    activate_super_plan, activate_super_run, build_cli_unified_capabilities,
-    build_custom_endpoint_target, complete_super_workflow, discover_cross_host_lessons_path,
-    engine_state_path, global_lessons_path, probe_custom_dns_resolver, read_engine_state,
-    record_super_audit, run_bounded_traceroute_cli, run_global_radar_snapshot, set_auto_proceed,
-    sync_lessons_to_paths, AutoProceedMode, GLOBAL_LESSONS_MAX_ENTRIES,
+    activate_super_plan, activate_super_run, apply_standing_profile_patch,
+    build_cli_unified_capabilities, build_custom_endpoint_target, complete_super_workflow,
+    discover_cross_host_lessons_path, engine_state_path, format_standing_user_dna_tail,
+    global_lessons_path, load_standing_user_profile_from, probe_custom_dns_resolver,
+    read_engine_state, record_super_audit, reset_standing_user_profile_at,
+    run_bounded_traceroute_cli, run_global_radar_snapshot, save_standing_user_profile_to,
+    set_auto_proceed, standing_user_profile_path, sync_lessons_to_paths, AutoProceedMode,
+    GLOBAL_LESSONS_MAX_ENTRIES,
 };
 use anyhow::{bail, Context, Result};
 use omnia_agent::{
@@ -167,7 +171,7 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     (out, true)
 }
 
-/// Returns the 8 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
+/// Returns the 9 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
 #[must_use]
 pub fn mcp_tool_definitions() -> Value {
     json!([
@@ -233,7 +237,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["status", "plan", "run", "capabilities", "learn", "proceed", "record_audit", "complete"]
+                        "enum": ["status", "plan", "run", "capabilities", "learn", "proceed", "profile", "record_audit", "complete"]
                     },
                     "cwd": { "type": "string" },
                     "prompt": { "type": "string" },
@@ -288,6 +292,19 @@ pub fn mcp_tool_definitions() -> Value {
                     "payload": { "type": "object" }
                 },
                 "required": ["action"]
+            }
+        },
+        {
+            "name": "omnia_artifact_inspect",
+            "description": "Inspect static binary, package, model, or script for format, entropy, imports, and anomalies.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "cwd": { "type": "string" },
+                    "maxBytes": { "type": "integer", "minimum": 1024, "maximum": 134217728 },
+                    "formats": { "type": "boolean" }
+                }
             }
         }
     ])
@@ -761,6 +778,62 @@ fn exec_omnia_super_engine(ctx: &McpServerContext, args: &Value) -> Value {
                 Err(e) => tool_err_text(&format!("record_audit failed: {e}")),
             }
         }
+        "profile" => {
+            let prof_path = data
+                .get("profilePath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(standing_user_profile_path);
+            let op = data
+                .get("op")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("status")
+                .to_ascii_lowercase();
+            match op.as_str() {
+                "status" | "show" | "get" => {
+                    let prof = load_standing_user_profile_from(&prof_path);
+                    tool_ok_json(&json!({
+                        "ok": true,
+                        "path": prof_path.display().to_string(),
+                        "exists": prof_path.is_file(),
+                        "profile": prof,
+                        "dnaTail": format_standing_user_dna_tail(&prof),
+                    }))
+                }
+                "set" | "update" => {
+                    let mut prof = load_standing_user_profile_from(&prof_path);
+                    let patch = data.get("patch").unwrap_or(&data);
+                    if let Err(e) = apply_standing_profile_patch(&mut prof, patch) {
+                        return tool_err_text(&format!("profile update failed: {e}"));
+                    }
+                    match save_standing_user_profile_to(&prof_path, &mut prof) {
+                        Ok(saved) => tool_ok_json(&json!({
+                            "ok": true,
+                            "updated": true,
+                            "path": saved.display().to_string(),
+                            "profile": prof,
+                            "dnaTail": format_standing_user_dna_tail(&prof),
+                        })),
+                        Err(e) => tool_err_text(&format!("profile save failed: {e}")),
+                    }
+                }
+                "reset" => match reset_standing_user_profile_at(&prof_path) {
+                    Ok((prof, saved)) => tool_ok_json(&json!({
+                        "ok": true,
+                        "reset": true,
+                        "path": saved.display().to_string(),
+                        "profile": prof,
+                    })),
+                    Err(e) => tool_err_text(&format!("profile reset failed: {e}")),
+                },
+                other => tool_err_text(&format!(
+                    "Unknown profile op `{other}` (expected: status|show|set|reset)."
+                )),
+            }
+        }
         "complete" => {
             let status = data
                 .get("status")
@@ -782,7 +855,7 @@ fn exec_omnia_super_engine(ctx: &McpServerContext, args: &Value) -> Value {
             }
         }
         other => tool_err_text(&format!(
-            "Unknown omnia_super_engine action `{other}` (expected: status|plan|run|capabilities|learn|proceed|record_audit|complete)."
+            "Unknown omnia_super_engine action `{other}` (expected: status|plan|run|capabilities|learn|proceed|profile|record_audit|complete)."
         )),
     }
 }
@@ -1229,6 +1302,55 @@ fn exec_omnia_studio_bridge(ctx: &McpServerContext, args: &Value) -> Value {
     }
 }
 
+fn exec_omnia_artifact_inspect(ctx: &McpServerContext, args: &Value) -> Value {
+    let call_ws = resolve_call_workspace(ctx, args);
+    let list_formats = args
+        .get("formats")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if list_formats {
+        let formats = omnia_workspace_ops::artifact_inspect::supported_formats();
+        return tool_ok_json(&json!({
+            "ok": true,
+            "workspace": call_ws.display().to_string(),
+            "count": formats.len(),
+            "formats": formats,
+        }));
+    }
+    let raw_path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if raw_path.is_empty() {
+        return tool_err_text(
+            "omnia_artifact_inspect requires `path` (or `formats: true`).",
+        );
+    }
+    let max_bytes = args
+        .get("maxBytes")
+        .or_else(|| args.get("max_bytes"))
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1_024, 128 * 1024 * 1024));
+    let candidate = PathBuf::from(raw_path);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        call_ws.join(candidate)
+    };
+    match omnia_workspace_ops::artifact_inspect::inspect_artifact_path(&resolved, max_bytes) {
+        Ok(report) => match serde_json::to_value(&report) {
+            Ok(val) => tool_ok_json(&json!({
+                "ok": true,
+                "workspace": call_ws.display().to_string(),
+                "report": val,
+            })),
+            Err(e) => tool_err_text(&format!("artifact_inspect serialize failed: {e}")),
+        },
+        Err(e) => tool_err_text(&format!("omnia_artifact_inspect failed: {e}")),
+    }
+}
+
 fn jsonrpc_ok(id: Value, result: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -1322,6 +1444,7 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                 "omnia_deep_think" => exec_omnia_deep_think(ctx, &tool_args),
                 "omnia_net_lab" => exec_omnia_net_lab(ctx, &tool_args),
                 "omnia_studio_bridge" => exec_omnia_studio_bridge(ctx, &tool_args),
+                "omnia_artifact_inspect" => exec_omnia_artifact_inspect(ctx, &tool_args),
                 other => {
                     return Some(jsonrpc_err(
                         req_id,
@@ -1473,14 +1596,14 @@ mod tests {
         let root_uri = roots["result"]["roots"][0]["uri"].as_str().unwrap();
         assert!(root_uri.starts_with("file:///"));
 
-        // 2. tools/list: exactly 8 tools, EVERY schema <= 800 B and accepting `cwd`!
+        // 2. tools/list: exactly 9 tools, EVERY schema <= 800 B and accepting `cwd`!
         let list = handle_jsonrpc_message(
             &mut ctx,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 9);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -1492,7 +1615,8 @@ mod tests {
                 "omnia_super_engine",
                 "omnia_deep_think",
                 "omnia_net_lab",
-                "omnia_studio_bridge"
+                "omnia_studio_bridge",
+                "omnia_artifact_inspect"
             ]
         );
         for tool in tools {
@@ -1709,6 +1833,63 @@ mod tests {
         let btxt = bridge_resp["result"]["content"][0]["text"].as_str().unwrap();
         assert!(btxt.contains("\"studioRunning\": true"));
         assert!(btxt.contains("\"toolCount\": 21"));
+
+        // omnia_super_engine action="profile" works hermetically via temp profilePath
+        let tmp_prof = ws_b.join(".omnia").join("user_profile.json");
+        let prof_req = json!({
+            "jsonrpc": "2.0",
+            "id": 26,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_super_engine",
+                "arguments": {
+                    "action": "profile",
+                    "cwd": ws_b.display().to_string(),
+                    "data": {
+                        "op": "set",
+                        "profilePath": tmp_prof.display().to_string(),
+                        "patch": { "maxConcurrentSwarm": 28 }
+                    }
+                }
+            }
+        });
+        let prof_resp = handle_jsonrpc_message(&mut ctx, &prof_req.to_string()).unwrap();
+        assert_eq!(prof_resp["result"]["isError"], json!(false));
+        let ptxt = prof_resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(ptxt.contains("\"maxConcurrentSwarm\": 28"));
+        assert!(tmp_prof.is_file());
+
+        // omnia_artifact_inspect inspects synthetic WASM file via per-call cwd and lists formats
+        let wasm_path = ws_b.join("demo.wasm");
+        fs::write(&wasm_path, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).unwrap();
+        let insp_req = json!({
+            "jsonrpc": "2.0",
+            "id": 27,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_artifact_inspect",
+                "arguments": {
+                    "cwd": ws_b.display().to_string(),
+                    "path": "demo.wasm"
+                }
+            }
+        });
+        let insp_resp = handle_jsonrpc_message(&mut ctx, &insp_req.to_string()).unwrap();
+        assert_eq!(insp_resp["result"]["isError"], json!(false));
+        let itxt = insp_resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(itxt.to_ascii_lowercase().contains("wasm") || itxt.contains("demo.wasm"));
+
+        let fmts_req = json!({
+            "jsonrpc": "2.0",
+            "id": 28,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_artifact_inspect",
+                "arguments": { "formats": true }
+            }
+        });
+        let fmts_resp = handle_jsonrpc_message(&mut ctx, &fmts_req.to_string()).unwrap();
+        assert_eq!(fmts_resp["result"]["isError"], json!(false));
 
         let _ = fs::remove_dir_all(&ws_a);
         let _ = fs::remove_dir_all(&ws_b);

@@ -246,6 +246,20 @@ fn main() -> ExitCode {
         "super-plan" => run_super_workflow_cmd("super_plan", &args[1..]),
         "super-run" => run_super_workflow_cmd("super_run", &args[1..]),
         "super" => run_super_dispatch_cmd(&args[1..]),
+        "profile" => match run_profile_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("omnia profile error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
+        "inspect" => match run_inspect_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("omnia inspect error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
         "arena" => match run_arena_cmd(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -305,6 +319,8 @@ USAGE:
   omnia super-plan [prompt...] [--cwd <dir>] [--json] [--dry-run]
   omnia super-run [prompt...] [--cwd <dir>] [--json] [--dry-run]
   omnia super <plan|run|capabilities|status|audit|complete> [--cwd <dir>] [--json]
+  omnia profile [status|show|set <key> <value>|reset] [--json]
+  omnia inspect <path> [--json] [--max-bytes <n>] | omnia inspect --formats [--json]
   omnia rewind --workspace <dir> --turn <n> [--session <id>] [--preview]
   omnia net [--dns] [--proxy] [--all] [--full|--exhaustive] [--single-stream] [--radar] [--trace <host>] [--custom-dns <ip>] [--custom-host <host>] [--monitor] [--offline] [--json] [--privacy-mask]
   omnia speedtest [--quick | --standard | --exhaustive | --full] [--single-stream] [--url <override>] [--json] [--privacy-mask]
@@ -419,6 +435,9 @@ fn extract_positional_prompt(args: &[String]) -> Option<String> {
         "--notes",
         "--status",
         "--reason",
+        "--max-bytes",
+        "--patch",
+        "--profile-file",
     ];
     let mut i = 0;
     let mut positionals = Vec::new();
@@ -1925,7 +1944,7 @@ fn run_skills_cmd(args: &[String]) -> Result<()> {
 fn run_mcp_cmd(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 8 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge"
+            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 9 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect"
         );
         return Ok(());
     }
@@ -2450,6 +2469,204 @@ fn run_super_dispatch_cmd(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_profile_cmd(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Usage: omnia profile [status|show|set <key> <value>|set --patch '<json>'|reset] [--json] [--profile-file <path>]"
+        );
+        return Ok(());
+    }
+    let json_out = args.iter().any(|a| a == "--json");
+    let profile_path = arg_value(args, "--profile-file")
+        .map(PathBuf::from)
+        .unwrap_or_else(super_cmds::standing_user_profile_path);
+    let (sub, rest) = match args.first().map(String::as_str) {
+        None => ("status", args),
+        Some("status" | "show") => ("status", &args[1..]),
+        Some("set") => ("set", &args[1..]),
+        Some("reset") => ("reset", &args[1..]),
+        Some(flag) if flag.starts_with("--") => ("status", args),
+        Some(other) => bail!("unknown omnia profile subcommand `{other}` (expected: status|show|set|reset)"),
+    };
+
+    match sub {
+        "status" => {
+            let prof = super_cmds::load_standing_user_profile_from(&profile_path);
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": true,
+                        "path": profile_path.display().to_string(),
+                        "exists": profile_path.is_file(),
+                        "profile": prof,
+                        "dnaTail": super_cmds::format_standing_user_dna_tail(&prof),
+                    }))?
+                );
+            } else {
+                for l in super_cmds::format_standing_user_profile_lines(&prof, &profile_path) {
+                    println!("{l}");
+                }
+            }
+        }
+        "set" => {
+            let mut prof = super_cmds::load_standing_user_profile_from(&profile_path);
+            if let Some(raw_patch) = arg_value(rest, "--patch") {
+                let patch: serde_json::Value =
+                    serde_json::from_str(&raw_patch).context("invalid JSON for --patch")?;
+                super_cmds::apply_standing_profile_patch(&mut prof, &patch)?;
+            } else {
+                let positional = extract_positional_prompt(rest).unwrap_or_default();
+                let mut parts = positional.splitn(2, char::is_whitespace);
+                let key = parts
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .context("omnia profile set requires `<key> <value>` or `--patch '<json>'`")?;
+                let val = parts
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .context("omnia profile set requires a value after `<key>`")?;
+                super_cmds::apply_standing_profile_kv(&mut prof, key, val)?;
+            }
+            let saved = super_cmds::save_standing_user_profile_to(&profile_path, &mut prof)?;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": true,
+                        "updated": true,
+                        "path": saved.display().to_string(),
+                        "profile": prof,
+                        "dnaTail": super_cmds::format_standing_user_dna_tail(&prof),
+                    }))?
+                );
+            } else {
+                for l in super_cmds::format_standing_user_profile_lines(&prof, &saved) {
+                    println!("{l}");
+                }
+            }
+        }
+        "reset" => {
+            let (prof, saved) = super_cmds::reset_standing_user_profile_at(&profile_path)?;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": true,
+                        "reset": true,
+                        "path": saved.display().to_string(),
+                        "profile": prof,
+                    }))?
+                );
+            } else {
+                println!("Reset Standing User DNA profile to defaults in {}", saved.display());
+                for l in super_cmds::format_standing_user_profile_lines(&prof, &saved) {
+                    println!("{l}");
+                }
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InspectCliArgs {
+    target_path: Option<String>,
+    list_formats: bool,
+    max_bytes: Option<usize>,
+    json_out: bool,
+}
+
+fn parse_inspect_cli_args(args: &[String]) -> Result<InspectCliArgs> {
+    let list_formats = args.iter().any(|a| a == "--formats");
+    let json_out = args.iter().any(|a| a == "--json");
+    let max_bytes = match arg_value(args, "--max-bytes") {
+        Some(raw) => {
+            let n: usize = raw.parse().context("invalid integer for --max-bytes")?;
+            Some(n.clamp(1_024, 128 * 1024 * 1024))
+        }
+        None => None,
+    };
+    let target_path = extract_positional_prompt(args)
+        .or_else(|| arg_value(args, "--file"))
+        .filter(|s| !s.trim().is_empty());
+    Ok(InspectCliArgs {
+        target_path,
+        list_formats,
+        max_bytes,
+        json_out,
+    })
+}
+
+fn run_inspect_cmd(args: &[String]) -> Result<()> {
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Usage: omnia inspect <path> [--json] [--max-bytes <n>] [--cwd <dir>]\n       omnia inspect --formats [--json]"
+        );
+        return Ok(());
+    }
+    let parsed = parse_inspect_cli_args(args)?;
+    if parsed.list_formats {
+        let formats = omnia_workspace_ops::artifact_inspect::supported_formats();
+        if parsed.json_out {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "ok": true,
+                    "count": formats.len(),
+                    "formats": formats,
+                }))?
+            );
+        } else {
+            let val = serde_json::to_value(&formats)?;
+            println!("Omnia Artifact Inspector Supported Formats ({}):", formats.len());
+            if let Some(arr) = val.as_array() {
+                for f in arr {
+                    println!(
+                        "  {:<14} — {}",
+                        f["id"]
+                            .as_str()
+                            .or_else(|| f["name"].as_str())
+                            .unwrap_or("-"),
+                        f["description"]
+                            .as_str()
+                            .or_else(|| f["summary"].as_str())
+                            .unwrap_or("")
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    let raw_target = parsed
+        .target_path
+        .context("omnia inspect requires `<path>` (or `--formats`)")?;
+    let candidate = PathBuf::from(&raw_target);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        resolve_workspace_arg(args).join(candidate)
+    };
+    let report = omnia_workspace_ops::artifact_inspect::inspect_artifact_path(
+        &resolved,
+        parsed.max_bytes,
+    )
+    .map_err(|e| anyhow::anyhow!(e))?;
+    let val = redact_json_value(serde_json::to_value(&report)?);
+    if parsed.json_out {
+        println!("{}", serde_json::to_string_pretty(&val)?);
+    } else {
+        for line in super_cmds::format_artifact_inspect_summary_lines(&val) {
+            println!("{line}");
+        }
+    }
+    Ok(())
 }
 
 fn parse_cli_arena_models(raw: Option<&str>) -> Result<Vec<String>> {
@@ -3080,5 +3297,46 @@ mod tests {
         assert!(fwd.contains(&"--auto-approve".to_string()));
         assert!(fwd.contains(&"json".to_string()));
         assert!(fwd.iter().any(|s| s.contains("[MANIFEST]")));
+    }
+
+    #[test]
+    fn cli_steer29_profile_and_inspect_args_work_hermetically() {
+        let insp_args: Vec<String> = vec![
+            "sample.wasm".into(),
+            "--max-bytes".into(),
+            "65536".into(),
+            "--json".into(),
+        ];
+        let parsed = parse_inspect_cli_args(&insp_args).unwrap();
+        assert_eq!(parsed.target_path.as_deref(), Some("sample.wasm"));
+        assert_eq!(parsed.max_bytes, Some(65_536));
+        assert!(parsed.json_out);
+        assert!(!parsed.list_formats);
+
+        let fmt_args: Vec<String> = vec!["--formats".into(), "--json".into()];
+        let fmt_parsed = parse_inspect_cli_args(&fmt_args).unwrap();
+        assert!(fmt_parsed.list_formats);
+        assert!(fmt_parsed.json_out);
+
+        let tmp_home = env::temp_dir().join(format!(
+            "omnia_cli_profile_test_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        let _ = fs::create_dir_all(&tmp_home);
+        let prof_file = super_cmds::standing_user_profile_path_in_home(&tmp_home);
+        let set_args: Vec<String> = vec![
+            "set".into(),
+            "maxConcurrentSwarm".into(),
+            "16".into(),
+            "--profile-file".into(),
+            prof_file.display().to_string(),
+            "--json".into(),
+        ];
+        run_profile_cmd(&set_args).unwrap();
+        let reloaded = super_cmds::load_standing_user_profile_from(&prof_file);
+        assert_eq!(reloaded.max_concurrent_swarm, 16);
+        assert!(reloaded.always_on);
+        let _ = fs::remove_dir_all(&tmp_home);
     }
 }

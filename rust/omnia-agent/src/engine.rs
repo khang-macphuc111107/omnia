@@ -1276,6 +1276,9 @@ pub struct NativeSuperEngine {
     /// Optional executable unified `/super-plan` & `/super-run` orchestrator (`None` by default;
     /// preserves 100% backward compatibility for `NativeSuperEngine::new`).
     pub super_orchestrator: Option<crate::super_orchestrator::SuperOrchestrator>,
+    /// Optional explicit standing user DNA profile override (`None` loads `<HOME>/.omnia/user_profile.json`
+    /// dynamically on live runs without breaking hermetic unit tests or `NativeSuperEngine::new`).
+    pub standing_user_profile: Option<crate::super_orchestrator::StandingUserProfile>,
     pub system_prompt: String,
     pub canonical_tools: Vec<Value>,
     pub tool_schemas_by_name: HashMap<String, Value>,
@@ -1494,6 +1497,7 @@ impl NativeSuperEngine {
             dynamic_router: None,
             role_endpoints: BTreeMap::new(),
             super_orchestrator: None,
+            standing_user_profile: None,
             system_prompt,
             canonical_tools,
             tool_schemas_by_name,
@@ -1556,6 +1560,25 @@ impl NativeSuperEngine {
         orchestrator: crate::super_orchestrator::SuperOrchestrator,
     ) {
         self.super_orchestrator = Some(orchestrator);
+    }
+
+    /// Attach an explicit `StandingUserProfile` override for Prefix-0-safe user-tail DNA hydration.
+    pub fn attach_standing_user_profile(
+        &mut self,
+        profile: crate::super_orchestrator::StandingUserProfile,
+    ) {
+        if let Some(ref mut orch) = self.super_orchestrator {
+            orch.set_standing_profile(profile.clone());
+        }
+        self.standing_user_profile = Some(profile);
+    }
+
+    /// Returns the effective `StandingUserProfile` (explicit override or dynamic `<HOME>/.omnia/user_profile.json`).
+    #[must_use]
+    pub fn effective_standing_user_profile(&self) -> crate::super_orchestrator::StandingUserProfile {
+        self.standing_user_profile
+            .clone()
+            .unwrap_or_else(crate::super_orchestrator::load_standing_user_profile)
     }
 
     /// Read-only reference to the attached `SuperOrchestrator`, if active.
@@ -2274,10 +2297,26 @@ impl NativeSuperEngine {
         }
         if let Some(ref orch) = self.super_orchestrator {
             if orch.mode() != crate::super_orchestrator::SuperMode::Idle {
-                let super_tail = orch.build_dynamic_tail_hydration();
+                let super_tail = orch.format_dynamic_tail_hydration();
                 if !super_tail.trim().is_empty() {
                     user_content.push_str("\n\n");
                     user_content.push_str(&super_tail);
+                }
+            }
+        }
+        if !user_content.contains("<omnia_user_dna") {
+            let dna_opt = match &self.standing_user_profile {
+                Some(explicit) => Some(explicit.clone()),
+                None if !cfg!(test) => {
+                    Some(crate::super_orchestrator::load_standing_user_profile())
+                }
+                None => None,
+            };
+            if let Some(profile) = dna_opt {
+                let dna_tail = profile.format_dna_tail_block();
+                if !dna_tail.is_empty() {
+                    user_content.push_str("\n\n");
+                    user_content.push_str(&dna_tail);
                 }
             }
         }

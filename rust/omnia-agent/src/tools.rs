@@ -251,6 +251,22 @@ pub fn builtin_deferred_18crate_tools() -> Vec<ToolSpec> {
             }),
             read_only: false,
         },
+        ToolSpec {
+            name: "omnia_artifact_inspect".into(),
+            description: "Pure-Rust static binary, package, model & entropy/anomaly inspector (PE32/PE32+, ELF, Mach-O, WASM, GGUF, Safetensors, .pyc, ZIP/APK/JAR/Office, SQLite, JS/HTML/Text; Shannon entropy, imports/delay-load, security signals, anomalies & nextActions).".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path to inspect statically (relative to workspace or absolute in YOLO mode)" },
+                    "inline_name": { "type": "string", "description": "Optional virtual filename when passing inline_text instead of path" },
+                    "inline_text": { "type": "string", "description": "Optional inline text/JS/HTML content to inspect offline without reading disk" },
+                    "max_bytes": { "type": "integer", "description": "Optional max byte cap to read (default 33554432 = 32 MiB)" },
+                    "list_formats": { "type": "boolean", "description": "If true, return supported static inspection formats" }
+                },
+                "additionalProperties": false
+            }),
+            read_only: true,
+        },
     ];
 
     #[cfg(feature = "computer-use")]
@@ -622,6 +638,7 @@ impl ToolRuntime {
                 | "omnia_notebook_query"
                 | "omnia_net_lab"
                 | "omnia_hardware_snapshot"
+                | "omnia_artifact_inspect"
                 | "omnia_computer_windows"
                 | "omnia_computer_snapshot"
                 | "omnia_computer_screenshot"
@@ -922,6 +939,9 @@ impl ToolRuntime {
                 }
             }
             Err(err) => {
+                let err_str = err.to_string();
+                let (recovery_hint, next_actions) =
+                    structured_error_recovery_hint(tool_name, &err_str);
                 let _ = self
                     .hook_registry
                     .dispatch(
@@ -929,13 +949,25 @@ impl ToolRuntime {
                         Some(tool_name),
                         json!({
                             "tool": tool_name,
-                            "error": err.to_string(),
+                            "error": err_str,
+                            "recoveryHint": recovery_hint,
+                            "nextActions": next_actions,
                             "duration_ms": duration_ms
                         }),
                     )
                     .await;
+                let content = if err_str.trim_start().starts_with('{')
+                    || err_str.contains("recovery_hint:")
+                {
+                    format!("Error: {err_str}")
+                } else {
+                    format!(
+                        "Error: {err_str}\n[recovery_hint: {recovery_hint} | next_actions: {}]",
+                        next_actions.join(", ")
+                    )
+                };
                 ToolExecOutput {
-                    content: format!("Error: {err}"),
+                    content,
                     is_error: true,
                     is_host_tool: is_host,
                     duration_ms,
@@ -1004,6 +1036,7 @@ impl ToolRuntime {
             "omnia_learn_sync" => self.exec_omnia_learn_sync(args).await,
             "omnia_proceed_policy" => self.exec_omnia_proceed_policy(args).await,
             "omnia_boost_escalate" => self.exec_omnia_boost_escalate(args).await,
+            "omnia_artifact_inspect" => self.exec_omnia_artifact_inspect(args).await,
             name if name == "omnia_computer_dispatch" || name.starts_with("omnia_computer_") => {
                 self.exec_omnia_computer_tool(name, args).await
             }
@@ -1964,6 +1997,7 @@ impl ToolRuntime {
                 | "omnia_proceed_policy"
                 | "omnia_boost_escalate"
                 | "omnia_arena_run"
+                | "omnia_artifact_inspect"
         ) || name == "omnia_computer_dispatch"
             || name.starts_with("omnia_computer_");
         if known_builtin {
@@ -4292,6 +4326,64 @@ impl ToolRuntime {
         Ok(serde_json::to_string_pretty(&dec)?)
     }
 
+    async fn exec_omnia_artifact_inspect(&self, args: &Value) -> Result<String> {
+        if args
+            .get("list_formats")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            self.authorize("read", "omnia_artifact_inspect:formats")
+                .await?;
+            let formats = omnia_workspace_ops::artifact_inspect::supported_formats();
+            return Ok(serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "count": formats.len(),
+                "formats": formats,
+            }))?);
+        }
+
+        if let Some(inline_text) = args.get("inline_text").and_then(Value::as_str) {
+            let name = args
+                .get("inline_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("inline_artifact.txt")
+                .to_owned();
+            self.authorize("read", &format!("omnia_artifact_inspect:inline:{name}"))
+                .await?;
+            let report = omnia_workspace_ops::artifact_inspect::inspect_artifact_bytes(
+                &name,
+                inline_text.as_bytes(),
+            );
+            let serialized = serde_json::to_string_pretty(&report)?;
+            return Ok(bound_head_tail_chars(&serialized, 15_500));
+        }
+
+        let rel = args
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .context(
+                "omnia_artifact_inspect requires 'path', 'inline_text', or 'list_formats: true'",
+            )?;
+        let abs = resolve_tool_path(&self.workspace_root, rel, self.is_unrestricted_paths())?;
+        self.authorize("read", &abs.to_string_lossy()).await?;
+        let max_bytes = args
+            .get("max_bytes")
+            .and_then(Value::as_u64)
+            .map(|n| (n as usize).clamp(1, 64 * 1024 * 1024));
+        let serialized = tokio::task::spawn_blocking(move || -> Result<String> {
+            let report =
+                omnia_workspace_ops::artifact_inspect::inspect_artifact_path(&abs, max_bytes)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            Ok(serde_json::to_string_pretty(&report)?)
+        })
+        .await??;
+        Ok(bound_head_tail_chars(&serialized, 15_500))
+    }
+
     async fn exec_omnia_computer_tool(&self, tool_name: &str, args: &Value) -> Result<String> {
         if Self::is_read_only_tool(tool_name) {
             self.authorize("read", tool_name).await?;
@@ -4396,6 +4488,78 @@ impl ToolRuntime {
         }
         anyhow::bail!(
             "host/extension tool `{tool_name}` has no registered live MCP or extension handler (fail-closed)"
+        )
+    }
+}
+
+/// Derives concise structured `(recovery_hint, next_actions)` guidance for tool error envelopes
+/// (inspired by `agent-harness-construction`) without altering underlying error semantics.
+#[must_use]
+pub fn structured_error_recovery_hint(
+    tool_name: &str,
+    err_msg: &str,
+) -> (&'static str, Vec<&'static str>) {
+    let low = err_msg.to_ascii_lowercase();
+    if low.contains("unknown tool")
+        || low.contains("unknown deferred")
+        || low.contains("no registered live mcp")
+        || low.contains("no registered executable handler")
+    {
+        (
+            "Query discover_tools first to verify exact tool names and active handlers.",
+            vec!["discover_tools", "mcp_manage"],
+        )
+    } else if low.contains("requires string parameter")
+        || low.contains("requires '")
+        || low.contains("unsupported ")
+        || low.contains("missing field")
+    {
+        (
+            "Verify required typed parameters against the tool schema before retrying.",
+            vec!["discover_tools"],
+        )
+    } else if low.contains("failed to stat")
+        || low.contains("failed to read")
+        || low.contains("not found")
+        || low.contains("no such file")
+    {
+        (
+            "Locate the exact target path via workspace_map or search_code before retrying.",
+            vec!["workspace_map", "search_code"],
+        )
+    } else if low.contains("hash")
+        || low.contains("stale")
+        || low.contains("conflict")
+        || low.contains("hunk")
+        || low.contains("did not match")
+    {
+        (
+            "Re-read the file via read_file to refresh line anchors/hashes, then reapply edit_file or apply_patch.",
+            vec!["read_file", "edit_file"],
+        )
+    } else if low.contains("permission denied")
+        || low.contains("interactive approval")
+        || low.contains("blocked by pretooluse")
+        || low.contains("untrusted workspace")
+    {
+        (
+            "Respect active permission/hook boundaries or inspect policy constraints before proceeding.",
+            vec!["read_file"],
+        )
+    } else if low.contains("timed out") || low.contains("cancelled") {
+        (
+            "Reduce command/inspection scope or split into smaller bounded calls.",
+            vec!["shell"],
+        )
+    } else if tool_name == "omnia_artifact_inspect" {
+        (
+            "Confirm the target file exists and lies within safe path rules, or pass list_formats: true.",
+            vec!["workspace_map", "omnia_artifact_inspect"],
+        )
+    } else {
+        (
+            "Inspect the error detail, verify preconditions, and retry with narrower arguments.",
+            vec!["discover_tools"],
         )
     }
 }
@@ -6477,6 +6641,107 @@ mod tests {
             .execute("mcp_manage", &json!({ "action": "discover" }))
             .await;
         assert!(!mcp_disc.is_error && mcp_disc.content.contains("servers"), "{}", mcp_disc.content);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn steer29_artifact_inspect_deferred_tool_and_structured_recovery_hints_work() {
+        let tmp = std::env::temp_dir().join(format!("omni_s29_insp_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        // Synthetic minimal WebAssembly header (`\0asm` + version 1) for offline file-path inspection.
+        let wasm_path = tmp.join("sample.wasm");
+        fs::write(&wasm_path, b"\x00asm\x01\x00\x00\x00").unwrap();
+
+        let graph = Arc::new(Mutex::new(WorkspaceGraphIndex::new(&tmp)));
+        let ctx = Arc::new(WorkspaceContextBundle::discover(&tmp));
+        let rt = ToolRuntime::new(
+            tmp.clone(),
+            ApprovalMode::Yolo,
+            true,
+            PermissionsEngine::default_rules(),
+            graph,
+            ctx,
+            None,
+            None,
+            Arc::new(AtomicBool::new(false)),
+        );
+
+        // 1. Registered as read-only deferred tool with zero Token-0 active tool bloat.
+        assert!(ToolRuntime::is_read_only_tool("omnia_artifact_inspect"));
+        assert!(rt.deferred_tools.get("omnia_artifact_inspect").is_some());
+        let disc = rt
+            .execute(
+                "discover_tools",
+                &json!({ "query": "omnia_artifact_inspect entropy binary wasm", "limit": 5 }),
+            )
+            .await;
+        assert!(
+            !disc.is_error && disc.content.contains("omnia_artifact_inspect"),
+            "{}",
+            disc.content
+        );
+
+        // 2. list_formats + path inspection + inline JS anomaly inspection all succeed cleanly.
+        let fmts = rt
+            .execute(
+                "invoke_extension_tool",
+                &json!({
+                    "name": "omnia_artifact_inspect",
+                    "arguments": { "list_formats": true }
+                }),
+            )
+            .await;
+        assert!(!fmts.is_error && fmts.content.contains("formats"), "{}", fmts.content);
+
+        let inspected = rt
+            .execute(
+                "invoke_extension_tool",
+                &json!({
+                    "name": "omnia_artifact_inspect",
+                    "arguments": { "path": "sample.wasm", "max_bytes": 1024 }
+                }),
+            )
+            .await;
+        assert!(!inspected.is_error, "wasm inspect failed: {}", inspected.content);
+        let inspected_v: Value = serde_json::from_str(&inspected.content).unwrap();
+        assert!(
+            inspected_v["sha256"].as_str().is_some_and(|s| s.len() == 64),
+            "expected sha256 in report: {}",
+            inspected.content
+        );
+
+        let inline_js = rt
+            .execute(
+                "invoke_extension_tool",
+                &json!({
+                    "name": "omnia_artifact_inspect",
+                    "arguments": {
+                        "inline_name": "tracker.js",
+                        "inline_text": "const fp = canvas.toDataURL(); navigator.sendBeacon('/t', fp);"
+                    }
+                }),
+            )
+            .await;
+        assert!(!inline_js.is_error, "inline js inspect failed: {}", inline_js.content);
+
+        // 3. Structured recovery_hint & next_actions enrich tool error envelopes without losing error text.
+        let bad = rt
+            .execute("read_file", &json!({ "path": "definitely_missing_xyz.rs" }))
+            .await;
+        assert!(bad.is_error);
+        assert!(bad.content.contains("recovery_hint:"), "{}", bad.content);
+        assert!(bad.content.contains("next_actions:"), "{}", bad.content);
+
+        let bad_ext = rt
+            .execute(
+                "invoke_extension_tool",
+                &json!({ "name": "nonexistent_tool_xyz", "arguments": {} }),
+            )
+            .await;
+        assert!(bad_ext.is_error);
+        assert!(bad_ext.content.contains("recovery_hint:"), "{}", bad_ext.content);
+        assert!(bad_ext.content.contains("discover_tools"), "{}", bad_ext.content);
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -2,9 +2,11 @@ import { For, Show, createEffect, createMemo, createSignal, onMount } from 'soli
 import {
   Activity,
   AlertTriangle,
+  Binary,
   CheckCircle2,
   Cpu,
   Database,
+  FileSearch,
   HardDrive,
   Network,
   RefreshCw,
@@ -13,7 +15,14 @@ import {
   XCircle,
 } from 'lucide-solid';
 import { api } from '@/api/client';
-import { type ComputerStatusResponse, type SuperStatusResponse, studioV5 } from '@/lib/studio';
+import {
+  type ArtifactInspectReport,
+  type ArtifactSectionEntropy,
+  type ComputerStatusResponse,
+  type InspectFormatCapability,
+  type SuperStatusResponse,
+  studioV5,
+} from '@/lib/studio';
 import { privacyMask } from '@/state/studio';
 import { maskText } from '@/utils/privacy';
 import { formatBytes } from '@/utils/stats';
@@ -103,6 +112,104 @@ function normalizeCapabilities(rawList: unknown, checkedAtIso: string): Capabili
   });
 }
 
+const DEFAULT_INSPECT_FORMATS: InspectFormatCapability[] = [
+  { id: 'pe', name: 'PE32/PE32+', extensions: ['.exe', '.dll', '.sys'] },
+  { id: 'elf', name: 'ELF32/ELF64', extensions: ['.so', '.elf'] },
+  { id: 'macho', name: 'Mach-O', extensions: ['.dylib'] },
+  { id: 'wasm', name: 'WebAssembly', extensions: ['.wasm'] },
+  { id: 'gguf', name: 'GGUF', extensions: ['.gguf'] },
+  { id: 'safetensors', name: 'Safetensors', extensions: ['.safetensors'] },
+  { id: 'pyc', name: 'Python .pyc', extensions: ['.pyc'] },
+  { id: 'zip', name: 'ZIP/APK/JAR/Office', extensions: ['.zip', '.apk', '.jar', '.docx'] },
+  { id: 'sqlite', name: 'SQLite', extensions: ['.db', '.sqlite'] },
+  { id: 'text', name: 'JS/HTML/Text', extensions: ['.js', '.ts', '.html', '.json'] },
+];
+
+const QUICK_INSPECT_PRESETS = [
+  { label: 'Cargo.toml', mode: 'path' as const, path: 'D:\\Omnia\\Cargo.toml' },
+  { label: 'omnia.exe', mode: 'path' as const, path: 'D:\\OmniaData\\build\\omnia-rust-native-release\\omnia.exe' },
+  {
+    label: 'omnia-studio.exe',
+    mode: 'path' as const,
+    path: 'D:\\OmniaData\\build\\omnia-rust-native-release\\omnia-studio.exe',
+  },
+  {
+    label: 'JS Tracker Probe',
+    mode: 'inline' as const,
+    inlineName: 'sample-beacon-probe.js',
+    inlineText:
+      'const fp = canvas.toDataURL("image/png"); navigator.sendBeacon("https://metrics.example.test/collect", fp);',
+  },
+];
+
+function unwrapInspectReport(raw: ArtifactInspectReport | null): ArtifactInspectReport | null {
+  if (!raw) return null;
+  if (raw.report && typeof raw.report === 'object') return raw.report;
+  return raw;
+}
+
+function formatAnomalyItem(item: string | Record<string, unknown>): { label: string; severe: boolean } {
+  if (typeof item === 'string') return { label: item, severe: true };
+  const sev = String(item.severity ?? '').trim().toLowerCase();
+  const kind = String(item.kind ?? item.code ?? item.name ?? item.id ?? '').trim();
+  const msg = String(item.message ?? item.detail ?? item.description ?? item.summary ?? '').trim();
+  const offset = typeof item.offset === 'number' ? ` @0x${item.offset.toString(16)}` : '';
+  const prefix = sev ? `[${sev.toUpperCase()}] ` : '';
+  const body = kind && msg ? `${kind}: ${msg}` : kind || msg || JSON.stringify(item);
+  return {
+    label: `${prefix}${body}${offset}`,
+    severe: sev === 'high' || sev === 'critical' || sev === 'error' || !sev,
+  };
+}
+
+function normalizeSecuritySignals(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => (typeof x === 'string' ? x : formatAnomalyItem(x as Record<string, unknown>).label));
+  }
+  if (!raw || typeof raw !== 'object') return [];
+  const sig = raw as Record<string, unknown>;
+  const chips: string[] = [];
+  if (sig.authenticodePresent === true) {
+    const sz = Number(sig.authenticodeSize ?? 0);
+    chips.push(sz > 0 ? `Authenticode (${formatBytes(sz)})` : 'Authenticode');
+  }
+  if (sig.nxCompat === true) chips.push('NX/DEP');
+  if (sig.nxCompat === false) chips.push('NO-NX');
+  if (sig.dynamicBaseAslr === true) chips.push('ASLR');
+  if (sig.dynamicBaseAslr === false) chips.push('NO-ASLR');
+  if (sig.highEntropyVa === true) chips.push('High-Entropy VA');
+  if (sig.controlFlowGuard === true) chips.push('CFG');
+  if (sig.tlsDirPresent === true) chips.push('TLS Directory');
+  if (sig.loadConfigPresent === true) chips.push('LoadConfig');
+  if (sig.notePresent === true) chips.push('ELF Note');
+  if (Array.isArray(sig.details)) {
+    for (const d of sig.details) {
+      const text = String(d ?? '').trim();
+      if (text && !chips.includes(text)) chips.push(text);
+    }
+  }
+  return chips;
+}
+
+function normalizeArchiveSample(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    if (typeof entry === 'string') return entry;
+    if (entry && typeof entry === 'object') {
+      const e = entry as Record<string, unknown>;
+      const name = String(e.name ?? 'entry');
+      const comp = Number(e.compressedSize ?? e.compressed_size ?? 0);
+      const uncomp = Number(e.uncompressedSize ?? e.uncompressed_size ?? 0);
+      const ratio = Number(e.ratio ?? 0);
+      if (uncomp > 0 || comp > 0) {
+        return `${name} (${formatBytes(comp)} -> ${formatBytes(uncomp)}${ratio > 0 ? `, ${ratio.toFixed(1)}x` : ''})`;
+      }
+      return name;
+    }
+    return String(entry);
+  });
+}
+
 export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [snapshot, setSnapshot] = createSignal<Record<string, unknown> | null>(null);
   const [nvidia, setNvidia] = createSignal<Record<string, unknown> | null>(null);
@@ -110,6 +217,17 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [superStatus, setSuperStatus] = createSignal<SuperStatusResponse | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [note, setNote] = createSignal('');
+
+  // Steer #29 Static Artifact & Entropy Inspector state (/api/v5/inspect/{formats,artifact})
+  const [inspectFormats, setInspectFormats] = createSignal<InspectFormatCapability[]>(DEFAULT_INSPECT_FORMATS);
+  const [inspectMode, setInspectMode] = createSignal<'path' | 'inline'>('path');
+  const [inspectPath, setInspectPath] = createSignal('D:\\OmniaData\\build\\omnia-rust-native-release\\omnia.exe');
+  const [inspectMaxBytes, setInspectMaxBytes] = createSignal(33554432);
+  const [inlineName, setInlineName] = createSignal('probe-snippet.js');
+  const [inlineText, setInlineText] = createSignal('');
+  const [inspectBusy, setInspectBusy] = createSignal(false);
+  const [inspectError, setInspectError] = createSignal('');
+  const [inspectReport, setInspectReport] = createSignal<ArtifactInspectReport | null>(null);
 
   // AUD-25 Studio Capability Matrix state (Transport Reachability vs Service Health vs Capabilities)
   const [capRows, setCapRows] = createSignal<CapabilityMatrixRow[]>([]);
@@ -204,11 +322,12 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
 
   const loadSystem = async () => {
     setLoading(true);
-    const [sysRes, nvRes, compRes, supRes] = await Promise.all([
+    const [sysRes, nvRes, compRes, supRes, fmtRes] = await Promise.all([
       api.getSystemSnapshot(privacyMask()),
       api.getNvidiaHardware(),
       studioV5.getComputerStatus(),
       studioV5.getSuperStatus(),
+      studioV5.inspectFormats(),
       probeCapabilitiesAndHealth(),
     ]);
     if (sysRes.ok) {
@@ -220,8 +339,107 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
     if (nvRes.ok) setNvidia(nvRes.data);
     if (compRes.ok) setComputerStatus(compRes.data);
     if (supRes.ok) setSuperStatus(supRes.data);
+    if (fmtRes.ok && Array.isArray(fmtRes.data.formats) && fmtRes.data.formats.length > 0) {
+      setInspectFormats(fmtRes.data.formats);
+    }
     setLoading(false);
   };
+
+  const runArtifactInspection = async (override?: {
+    mode: 'path' | 'inline';
+    path?: string;
+    inlineName?: string;
+    inlineText?: string;
+  }) => {
+    if (inspectBusy()) return;
+    const mode = override?.mode ?? inspectMode();
+    const targetPath = (override?.path ?? inspectPath()).trim();
+    const targetInlineName = (override?.inlineName ?? inlineName()).trim() || 'inline-probe.txt';
+    const targetInlineText = override?.inlineText ?? inlineText();
+
+    if (mode === 'path' && !targetPath) {
+      setInspectError('Enter a local file path to inspect.');
+      return;
+    }
+    if (mode === 'inline' && !targetInlineText.trim()) {
+      setInspectError('Paste text, JS, HTML, or JSON content to inspect.');
+      return;
+    }
+
+    setInspectBusy(true);
+    setInspectError('');
+    const res = await studioV5.inspectArtifact(
+      mode === 'path'
+        ? { path: targetPath, maxBytes: inspectMaxBytes() }
+        : { inlineName: targetInlineName, inlineText: targetInlineText, maxBytes: inspectMaxBytes() },
+    );
+    setInspectBusy(false);
+    if (res.ok) {
+      setInspectReport(unwrapInspectReport(res.data));
+    } else {
+      setInspectError(`Inspect failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const normalizedInspect = createMemo(() => {
+    const r = inspectReport();
+    if (!r) return null;
+    const overallEntropy = Number(r.overallEntropy ?? r.overall_entropy ?? 0);
+    const packedSuspected = Boolean(r.packedSuspected ?? r.packed_suspected ?? overallEntropy >= 7.2);
+    const rawSections: ArtifactSectionEntropy[] = Array.isArray(r.sections) ? r.sections : [];
+    const chartSections =
+      rawSections.length > 0
+        ? rawSections.slice(0, 14).map((sec, idx) => {
+            const ent = Math.max(0, Math.min(8, Number(sec.entropy ?? 0)));
+            return {
+              name: String(sec.name ?? `sec_${idx}`),
+              entropy: ent,
+              packed: Boolean(sec.packedSuspected ?? sec.packed_suspected ?? ent >= 7.2),
+              rawSize: Number(sec.rawSize ?? sec.raw_size ?? 0),
+              virtualSize: Number(sec.virtualSize ?? sec.virtual_size ?? 0),
+            };
+          })
+        : [
+            {
+              name: 'overall',
+              entropy: Math.max(0, Math.min(8, overallEntropy)),
+              packed: packedSuspected,
+              rawSize: Number(r.byteSize ?? r.byte_size ?? 0),
+              virtualSize: Number(r.byteSize ?? r.byte_size ?? 0),
+            },
+          ];
+
+    const rawArchiveCount = Number(r.archiveEntryCount ?? r.archive_entry_count ?? 0);
+    return {
+      status: String(r.status ?? 'success'),
+      summary: String(r.summary ?? ''),
+      format: String(r.format ?? 'unknown'),
+      fileName: String(r.fileName ?? r.file_name ?? 'artifact'),
+      byteSize: Number(r.byteSize ?? r.byte_size ?? 0),
+      sha256: String(r.sha256 ?? ''),
+      overallEntropy,
+      packedSuspected,
+      arch: r.arch ? String(r.arch) : '',
+      chartSections,
+      imports: Array.isArray(r.imports) ? r.imports.map(String) : [],
+      delayLoadImports: Array.isArray(r.delayLoadImports ?? r.delay_load_imports)
+        ? ((r.delayLoadImports ?? r.delay_load_imports) as unknown[]).map(String)
+        : [],
+      exportsCount: Number(r.exportsCount ?? r.exports_count ?? 0) || 0,
+      exportDllName: r.exportDllName ? String(r.exportDllName) : '',
+      securitySignals: normalizeSecuritySignals(r.securitySignals ?? r.security_signals),
+      archiveEntryCount: rawArchiveCount > 0 ? rawArchiveCount : null,
+      archiveSample: normalizeArchiveSample(r.archiveSample ?? r.archive_sample),
+      modelMeta: (r.modelMeta ?? r.model_meta ?? null) as Record<string, unknown> | null,
+      anomalies: Array.isArray(r.anomalies)
+        ? (r.anomalies as Array<string | Record<string, unknown>>).map(formatAnomalyItem)
+        : [],
+      nextActions: Array.isArray(r.nextActions ?? r.next_actions)
+        ? ((r.nextActions ?? r.next_actions) as unknown[]).map(String)
+        : [],
+      unknowns: Array.isArray(r.unknowns) ? r.unknowns.map(String) : [],
+    };
+  });
 
   onMount(() => {
     void loadSystem();
@@ -564,6 +782,533 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
           </div>
         </div>
       </Show>
+
+      {/* Steer #29 Static Binary, Package, Model & Entropy/Anomaly Inspector */}
+      <section
+        data-testid="artifact-inspector-card"
+        class="omnia-surface-panel rounded-lg p-4 space-y-3 border-[var(--border-accent)] min-w-0"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <Binary class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+            <span class="font-bold text-[13px] text-[var(--ink-primary)]">
+              Static Binary, Package, Model &amp; Entropy/Anomaly Inspector
+            </span>
+            <span class="omnia-badge font-mono-num text-[10px] text-[var(--accent-cyan)]">
+              Pure-Rust Offline · {inspectFormats().length} Formats
+            </span>
+          </div>
+          <div class="omp-segmented text-[11px] shrink-0">
+            <button
+              type="button"
+              aria-pressed={inspectMode() === 'path'}
+              onClick={() => setInspectMode('path')}
+            >
+              File Path
+            </button>
+            <button
+              type="button"
+              aria-pressed={inspectMode() === 'inline'}
+              onClick={() => setInspectMode('inline')}
+            >
+              Inline Snippet
+            </button>
+          </div>
+        </div>
+
+        {/* Supported Formats Strip */}
+        <div class="flex flex-wrap items-center gap-1 text-[10px] font-mono-num">
+          <For each={inspectFormats()}>
+            {(fmt) => (
+              <span
+                class="omnia-badge text-[var(--ink-secondary)]"
+                title={fmt.magic ? `Magic: ${fmt.magic}` : undefined}
+              >
+                {String(fmt.label ?? fmt.name ?? fmt.format ?? fmt.id ?? 'format')}
+              </span>
+            )}
+          </For>
+        </div>
+
+        {/* Quick-Inspect Preset Buttons */}
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="font-mono-num text-[10.5px] text-[var(--ink-muted)]">Quick Inspect:</span>
+          <For each={QUICK_INSPECT_PRESETS}>
+            {(preset) => (
+              <button
+                type="button"
+                disabled={inspectBusy()}
+                class="omnia-btn px-2 py-0.5 text-[10.5px] font-mono-num"
+                onClick={() => {
+                  if (preset.mode === 'path') {
+                    setInspectMode('path');
+                    setInspectPath(preset.path);
+                    void runArtifactInspection({ mode: 'path', path: preset.path });
+                  } else {
+                    setInspectMode('inline');
+                    setInlineName(preset.inlineName);
+                    setInlineText(preset.inlineText);
+                    void runArtifactInspection({
+                      mode: 'inline',
+                      inlineName: preset.inlineName,
+                      inlineText: preset.inlineText,
+                    });
+                  }
+                }}
+              >
+                <FileSearch class="w-3 h-3 text-[var(--accent-cyan)]" />
+                <span>{preset.label}</span>
+              </button>
+            )}
+          </For>
+        </div>
+
+        {/* Path or Inline Input Controls */}
+        <Show
+          when={inspectMode() === 'path'}
+          fallback={
+            <div class="space-y-2 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="artifact-inspect-inline-name"
+                  aria-label="Inline artifact filename"
+                  value={inlineName()}
+                  onInput={(e) => setInlineName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                  }}
+                  placeholder="probe-snippet.js"
+                  class="w-56 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] font-mono-num text-[var(--ink-primary)]"
+                />
+                <button
+                  type="button"
+                  data-testid="artifact-inspect-submit-btn"
+                  disabled={inspectBusy()}
+                  class="omnia-btn omnia-btn-primary text-[11.5px]"
+                  onClick={() => void runArtifactInspection()}
+                >
+                  <FileSearch class="w-3.5 h-3.5" />
+                  <span>{inspectBusy() ? 'Inspecting...' : 'Inspect Snippet'}</span>
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                data-testid="artifact-inspect-inline-text"
+                aria-label="Inline text or script to inspect"
+                value={inlineText()}
+                onInput={(e) => setInlineText(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    void runArtifactInspection();
+                  }
+                }}
+                placeholder="Paste JS/HTML/JSON/text to scan static trackers, canvas/WebGL fingerprinting, and Shannon entropy..."
+                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] font-mono-num text-[var(--ink-primary)]"
+              />
+            </div>
+          }
+        >
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <input
+              type="text"
+              data-testid="artifact-inspect-path-input"
+              aria-label="Artifact file path"
+              value={inspectPath()}
+              onInput={(e) => setInspectPath(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void runArtifactInspection();
+                }
+              }}
+              placeholder="D:\OmniaData\build\omnia-rust-native-release\omnia.exe"
+              class="flex-1 min-w-[220px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] font-mono-num text-[var(--ink-primary)]"
+            />
+            <select
+              aria-label="Max inspection bytes"
+              value={String(inspectMaxBytes())}
+              onChange={(e) => setInspectMaxBytes(Number(e.currentTarget.value) || 33554432)}
+              class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[11px] font-mono-num text-[var(--ink-primary)]"
+            >
+              <option value={4194304}>Max 4 MiB</option>
+              <option value={16777216}>Max 16 MiB</option>
+              <option value={33554432}>Max 32 MiB</option>
+            </select>
+            <button
+              type="button"
+              data-testid="artifact-inspect-submit-btn"
+              disabled={inspectBusy()}
+              class="omnia-btn omnia-btn-primary text-[11.5px] shrink-0"
+              onClick={() => void runArtifactInspection()}
+            >
+              <FileSearch class="w-3.5 h-3.5" />
+              <span>{inspectBusy() ? 'Inspecting...' : 'Inspect Artifact'}</span>
+            </button>
+          </div>
+        </Show>
+
+        <Show when={inspectError()}>
+          <div class="px-3 py-1.5 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[11.5px] font-mono-num text-[var(--status-coral)]">
+            {maskText(inspectError(), privacyMask())}
+          </div>
+        </Show>
+
+        {/* Inspection Report Output */}
+        <Show when={normalizedInspect()}>
+          {(rep) => {
+            const chartHeight = () => Math.max(44, rep().chartSections.length * 24 + 28);
+            const barMaxWidth = 320;
+            const labelCol = 112;
+            const thresholdX = labelCol + (7.2 / 8.0) * barMaxWidth;
+            return (
+              <div
+                data-testid="artifact-inspect-report"
+                class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-3 text-[11.5px] font-mono-num min-w-0"
+              >
+                {/* Header Badges + SHA-256 */}
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span
+                      class="omnia-badge uppercase font-bold"
+                      classList={{
+                        'text-[var(--status-emerald)]': rep().status === 'success' && !rep().packedSuspected,
+                        'text-[var(--accent-amber)]': rep().status !== 'success' || rep().packedSuspected,
+                      }}
+                    >
+                      {rep().status}
+                    </span>
+                    <span class="omnia-badge text-[var(--accent-cyan)]">{rep().format}</span>
+                    <Show when={rep().arch}>
+                      <span class="omnia-badge text-[var(--ink-secondary)]">{rep().arch}</span>
+                    </Show>
+                    <span class="omnia-badge text-[var(--ink-secondary)]">{formatBytes(rep().byteSize)}</span>
+                    <span
+                      class="omnia-badge"
+                      classList={{
+                        'text-[var(--status-coral)] border-[var(--status-coral)] font-bold': rep().packedSuspected,
+                        'text-[var(--status-emerald)]': !rep().packedSuspected,
+                      }}
+                    >
+                      Entropy: {rep().overallEntropy.toFixed(2)} / 8.00
+                      {rep().packedSuspected ? ' · PACKED SUSPECTED (>=7.2)' : ''}
+                    </span>
+                    <Show when={rep().exportsCount > 0}>
+                      <span class="omnia-badge text-[var(--ink-secondary)]">
+                        Exports: {rep().exportsCount}
+                        {rep().exportDllName ? ` (${rep().exportDllName})` : ''}
+                      </span>
+                    </Show>
+                    <Show when={rep().archiveEntryCount !== null}>
+                      <span class="omnia-badge text-[var(--ink-secondary)]">
+                        Archive Entries: {String(rep().archiveEntryCount)}
+                      </span>
+                    </Show>
+                  </div>
+                  <span class="text-[var(--ink-primary)] font-semibold truncate">
+                    {maskText(rep().fileName, privacyMask())}
+                  </span>
+                </div>
+
+                <Show when={rep().sha256}>
+                  <div
+                    data-testid="artifact-inspect-sha256"
+                    class="px-2.5 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--ink-secondary)] break-all"
+                  >
+                    SHA-256: <strong class="text-[var(--ink-primary)]">{rep().sha256}</strong>
+                  </div>
+                </Show>
+
+                <Show when={rep().summary}>
+                  <div class="text-[var(--ink-secondary)] leading-relaxed">
+                    {maskText(rep().summary, privacyMask())}
+                  </div>
+                </Show>
+
+                {/* Pure-SVG Per-Section Shannon Entropy Bars (0.0..8.0, Packed >= 7.2 Highlight) */}
+                <div class="space-y-1.5 min-w-0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[var(--ink-muted)]">
+                    <span class="uppercase font-semibold">
+                      Per-Section Shannon Entropy (0.0 .. 8.0 bits · Packed Threshold = 7.2)
+                    </span>
+                    <span>{rep().chartSections.length} section(s)</span>
+                  </div>
+                  <div class="overflow-x-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-2">
+                    <svg
+                      data-testid="artifact-entropy-svg"
+                      role="img"
+                      aria-label="Per-section Shannon entropy bar chart from 0.0 to 8.0 bits"
+                      viewBox={`0 0 560 ${chartHeight()}`}
+                      class="w-full max-w-[680px] h-auto block"
+                    >
+                      {/* Scale Gridlines: 0, 4, 6, 7.2 (packed), 8 */}
+                      {[0, 4, 6, 8].map((tick) => {
+                        const x = labelCol + (tick / 8.0) * barMaxWidth;
+                        return (
+                          <g>
+                            <line
+                              x1={x}
+                              y1={14}
+                              x2={x}
+                              y2={chartHeight() - 10}
+                              stroke="var(--border-subtle)"
+                              stroke-width="1"
+                            />
+                            <text
+                              x={x}
+                              y={10}
+                              text-anchor="middle"
+                              fill="var(--ink-muted)"
+                              font-size="9"
+                            >
+                              {tick.toFixed(1)}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      <line
+                        x1={thresholdX}
+                        y1={14}
+                        x2={thresholdX}
+                        y2={chartHeight() - 10}
+                        stroke="var(--status-coral)"
+                        stroke-width="1.5"
+                        stroke-dasharray="3 2"
+                      />
+                      <text
+                        x={thresholdX}
+                        y={10}
+                        text-anchor="middle"
+                        fill="var(--status-coral)"
+                        font-size="9"
+                        font-weight="700"
+                      >
+                        7.2
+                      </text>
+
+                      <For each={rep().chartSections}>
+                        {(sec, idx) => {
+                          const y = 20 + idx() * 24;
+                          const w = Math.max(2, (sec.entropy / 8.0) * barMaxWidth);
+                          const fill = sec.packed
+                            ? 'var(--status-coral)'
+                            : sec.entropy >= 6.2
+                              ? 'var(--accent-amber)'
+                              : 'var(--accent-cyan)';
+                          return (
+                            <g>
+                              <text
+                                x={labelCol - 6}
+                                y={y + 11}
+                                text-anchor="end"
+                                fill="var(--ink-primary)"
+                                font-size="10.5"
+                              >
+                                {sec.name.slice(0, 14)}
+                              </text>
+                              <rect
+                                x={labelCol}
+                                y={y}
+                                width={barMaxWidth}
+                                height={14}
+                                rx={2}
+                                fill="var(--bg-canvas)"
+                                stroke="var(--border-subtle)"
+                                stroke-width="1"
+                              />
+                              <rect
+                                x={labelCol}
+                                y={y}
+                                width={w}
+                                height={14}
+                                rx={2}
+                                fill={fill}
+                                stroke="currentColor"
+                                stroke-opacity="0.25"
+                                stroke-width="0.75"
+                              />
+                              <text
+                                x={labelCol + barMaxWidth + 8}
+                                y={y + 11}
+                                fill={sec.packed ? 'var(--status-coral)' : 'var(--ink-secondary)'}
+                                font-size="10"
+                                font-weight={sec.packed ? '700' : '400'}
+                              >
+                                {sec.entropy.toFixed(2)} {sec.packed ? 'PACKED' : formatBytes(sec.rawSize)}
+                              </text>
+                            </g>
+                          );
+                        }}
+                      </For>
+                    </svg>
+                  </div>
+                </div>
+
+                {/* Imports & Delay-Load DLL Chips */}
+                <Show when={rep().imports.length > 0 || rep().delayLoadImports.length > 0}>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1.5">
+                      <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">
+                        Standard Imports ({rep().imports.length})
+                      </div>
+                      <div class="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                        <For each={rep().imports.slice(0, 40)}>
+                          {(dll) => <span class="omnia-badge text-[10px] text-[var(--accent-cyan)]">{dll}</span>}
+                        </For>
+                      </div>
+                    </div>
+                    <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1.5">
+                      <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">
+                        Delay-Load Imports ({rep().delayLoadImports.length})
+                      </div>
+                      <Show
+                        when={rep().delayLoadImports.length > 0}
+                        fallback={<div class="text-[10.5px] text-[var(--ink-muted)]">None detected.</div>}
+                      >
+                        <div class="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                          <For each={rep().delayLoadImports.slice(0, 30)}>
+                            {(dll) => (
+                              <span
+                                class="omnia-badge text-[10px]"
+                                classList={{
+                                  'text-[var(--status-coral)] border-[var(--status-coral)] font-bold':
+                                    dll.toLowerCase() === 'ws2_32.dll',
+                                  'text-[var(--accent-amber)]': dll.toLowerCase() !== 'ws2_32.dll',
+                                }}
+                              >
+                                {dll}
+                              </span>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* Security Signals, Anomalies & Model/Archive Metadata */}
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1.5">
+                    <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">
+                      Security Signals ({rep().securitySignals.length})
+                    </div>
+                    <Show
+                      when={rep().securitySignals.length > 0}
+                      fallback={<div class="text-[10.5px] text-[var(--ink-muted)]">No extra security directory flags.</div>}
+                    >
+                      <div class="flex flex-wrap gap-1">
+                        <For each={rep().securitySignals}>
+                          {(sig) => (
+                            <span class="omnia-badge text-[10px] text-[var(--status-emerald)]">
+                              {maskText(sig, privacyMask())}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+
+                  <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1.5">
+                    <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">
+                      Static Trackers &amp; Anomalies ({rep().anomalies.length})
+                    </div>
+                    <Show
+                      when={rep().anomalies.length > 0}
+                      fallback={<div class="text-[10.5px] text-[var(--status-emerald)]">0 static anomalies detected.</div>}
+                    >
+                      <div class="flex flex-wrap gap-1">
+                        <For each={rep().anomalies}>
+                          {(anom) => (
+                            <span
+                              class="omnia-badge text-[10px]"
+                              classList={{
+                                'text-[var(--status-coral)] border-[var(--status-coral)]': anom.severe,
+                                'text-[var(--accent-amber)] border-[var(--accent-amber)]': !anom.severe,
+                              }}
+                            >
+                              {maskText(anom.label, privacyMask())}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+
+                <Show when={rep().modelMeta && Object.keys(rep().modelMeta!).length > 0}>
+                  <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1">
+                    <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">Model Metadata</div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <For each={Object.entries(rep().modelMeta!).filter(([, v]) => v !== null && v !== undefined)}>
+                        {([k, v]) => (
+                          <span class="omnia-badge text-[10px] text-[var(--accent-cyan)]">
+                            {k}:{' '}
+                            {Array.isArray(v)
+                              ? v.length > 6
+                                ? `${v.slice(0, 6).map(String).join(', ')} (+${v.length - 6})`
+                                : v.map(String).join(', ') || '0'
+                              : String(v)}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
+                <Show when={rep().archiveSample.length > 0}>
+                  <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1">
+                    <div class="text-[10.5px] uppercase font-semibold text-[var(--ink-muted)]">
+                      Archive Inventory Sample ({rep().archiveSample.length})
+                    </div>
+                    <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                      <For each={rep().archiveSample.slice(0, 24)}>
+                        {(entry) => (
+                          <span class="omnia-badge text-[10px] text-[var(--ink-secondary)]">
+                            {maskText(entry, privacyMask())}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* Structured Next Actions & Unknowns */}
+                <Show when={rep().nextActions.length > 0 || rep().unknowns.length > 0}>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <Show when={rep().nextActions.length > 0}>
+                      <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1">
+                        <div class="text-[10.5px] uppercase font-semibold text-[var(--accent-cyan)]">
+                          Next Actions ({rep().nextActions.length})
+                        </div>
+                        <ul class="list-disc pl-4 space-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+                          <For each={rep().nextActions}>
+                            {(act) => <li>{maskText(act, privacyMask())}</li>}
+                          </For>
+                        </ul>
+                      </div>
+                    </Show>
+                    <Show when={rep().unknowns.length > 0}>
+                      <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1">
+                        <div class="text-[10.5px] uppercase font-semibold text-[var(--accent-amber)]">
+                          Unknowns / Limits ({rep().unknowns.length})
+                        </div>
+                        <ul class="list-disc pl-4 space-y-0.5 text-[11px] text-[var(--ink-muted)]">
+                          <For each={rep().unknowns}>
+                            {(unk) => <li>{maskText(unk, privacyMask())}</li>}
+                          </For>
+                        </ul>
+                      </div>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            );
+          }}
+        </Show>
+      </section>
 
       <Show when={note()}>
         <div class="px-3 py-1.5 rounded border border-[var(--accent-amber)] bg-[var(--accent-amber-dim)] text-[11.5px] font-mono-num text-[var(--accent-amber)]">

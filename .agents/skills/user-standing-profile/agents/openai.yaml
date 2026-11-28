@@ -1,0 +1,4 @@
+interface:
+  display_name: "User Standing Profile (8 DNA Principles)"
+  short_description: "Always-on 8 User DNA rules across Omnia, agy, agy-fast"
+  default_prompt: "Use $user-standing-profile to apply the 8 Standing User DNA principles across Omnia, Antigravity (agy), and agy-fast without repeating instructions."

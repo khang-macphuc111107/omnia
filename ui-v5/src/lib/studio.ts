@@ -95,6 +95,153 @@ export interface SuperAuditRecordRequest {
 }
 
 // ============================================================================
+// Steer #29 — Standing User DNA Profile & Static Artifact Inspector Types
+// ============================================================================
+
+export interface StandingUserProfile {
+  alwaysOn: boolean;
+  triTargetSync: string[];
+  twoCommandEntrypoints: string[];
+  autoRunContinuous: boolean;
+  zeroLazyExhaustive: boolean;
+  proofFirstSixState: boolean;
+  verbatimFidelityArchival: boolean;
+  ovtkFullStackSurfaces: string[];
+  maxConcurrentSwarm: number;
+  autoLearnThreeHostSync: boolean;
+  customNotes?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface SuperProfileResponse {
+  ok?: boolean;
+  profile?: StandingUserProfile;
+  path?: string;
+  reset?: boolean;
+  [key: string]: unknown;
+}
+
+export interface InspectFormatCapability {
+  id?: string;
+  label?: string;
+  name?: string;
+  format?: string;
+  extensions?: string[];
+  magic?: string;
+  description?: string;
+  capabilities?: string[];
+  [key: string]: unknown;
+}
+
+export interface InspectFormatsResponse {
+  ok?: boolean;
+  count?: number;
+  formats?: InspectFormatCapability[];
+  defaultMaxBytes?: number;
+  hardMaxBytes?: number;
+  [key: string]: unknown;
+}
+
+export interface ArtifactInspectRequest {
+  path?: string;
+  inlineName?: string;
+  inlineText?: string;
+  maxBytes?: number;
+}
+
+export interface ArtifactSectionEntropy {
+  name?: string;
+  virtualSize?: number;
+  virtual_size?: number;
+  rawSize?: number;
+  raw_size?: number;
+  fileOffset?: number;
+  characteristics?: string | number | null;
+  entropy?: number;
+  packedSuspected?: boolean;
+  packed_suspected?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ArtifactSecuritySignals {
+  authenticodePresent?: boolean;
+  authenticodeSize?: number;
+  tlsDirPresent?: boolean;
+  loadConfigPresent?: boolean;
+  notePresent?: boolean;
+  nxCompat?: boolean | null;
+  dynamicBaseAslr?: boolean | null;
+  highEntropyVa?: boolean | null;
+  controlFlowGuard?: boolean | null;
+  details?: string[];
+  [key: string]: unknown;
+}
+
+export interface ArtifactArchiveEntrySample {
+  name?: string;
+  compressedSize?: number;
+  uncompressedSize?: number;
+  ratio?: number;
+  [key: string]: unknown;
+}
+
+export interface ArtifactModelMeta {
+  kind?: string;
+  version?: number | null;
+  tensorCount?: number | null;
+  kvCount?: number | null;
+  metadataKeys?: string[];
+  [key: string]: unknown;
+}
+
+export interface ArtifactInspectAnomaly {
+  kind?: string;
+  severity?: string;
+  message?: string;
+  offset?: number | null;
+  [key: string]: unknown;
+}
+
+export interface ArtifactInspectReport {
+  ok?: boolean;
+  status?: 'success' | 'warning' | string;
+  summary?: string;
+  format?: string;
+  fileName?: string;
+  file_name?: string;
+  byteSize?: number;
+  byte_size?: number;
+  sha256?: string;
+  overallEntropy?: number;
+  overall_entropy?: number;
+  packedSuspected?: boolean;
+  packed_suspected?: boolean;
+  arch?: string | null;
+  sections?: ArtifactSectionEntropy[];
+  imports?: string[];
+  delayLoadImports?: string[];
+  delay_load_imports?: string[];
+  exportsCount?: number;
+  exports_count?: number;
+  exportDllName?: string | null;
+  securitySignals?: ArtifactSecuritySignals | Array<string | Record<string, unknown>>;
+  security_signals?: ArtifactSecuritySignals | Array<string | Record<string, unknown>>;
+  archiveEntryCount?: number | null;
+  archive_entry_count?: number | null;
+  archiveSample?: Array<string | ArtifactArchiveEntrySample>;
+  archive_sample?: Array<string | ArtifactArchiveEntrySample>;
+  modelMeta?: ArtifactModelMeta | Record<string, unknown> | null;
+  model_meta?: ArtifactModelMeta | Record<string, unknown> | null;
+  anomalies?: Array<string | ArtifactInspectAnomaly>;
+  nextActions?: string[];
+  next_actions?: string[];
+  unknowns?: string[];
+  report?: ArtifactInspectReport;
+  [key: string]: unknown;
+}
+
+// ============================================================================
 // Steer #27B — Native Computer Use Types (`/api/v5/computer/*`)
 // ============================================================================
 
@@ -350,6 +497,39 @@ export class StudioV5Client {
     req: { runId?: string; summary?: string } = {},
   ): Promise<StudioApiResult<Record<string, unknown>>> {
     return api.safeJson<Record<string, unknown>>('/api/v5/super/complete', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  // --- Standing User DNA Profile (/api/v5/super/profile) ---
+  superProfile(): Promise<StudioApiResult<SuperProfileResponse>> {
+    return api.safeJson<SuperProfileResponse>('/api/v5/super/profile');
+  }
+
+  updateSuperProfile(
+    patch: Partial<StandingUserProfile>,
+  ): Promise<StudioApiResult<SuperProfileResponse>> {
+    return api.safeJson<SuperProfileResponse>('/api/v5/super/profile', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  resetSuperProfile(): Promise<StudioApiResult<SuperProfileResponse>> {
+    return api.safeJson<SuperProfileResponse>('/api/v5/super/profile/reset', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  // --- Static Binary, Package, Model & Entropy Inspector (/api/v5/inspect/*) ---
+  inspectFormats(): Promise<StudioApiResult<InspectFormatsResponse>> {
+    return api.safeJson<InspectFormatsResponse>('/api/v5/inspect/formats');
+  }
+
+  inspectArtifact(req: ArtifactInspectRequest): Promise<StudioApiResult<ArtifactInspectReport>> {
+    return api.safeJson<ArtifactInspectReport>('/api/v5/inspect/artifact', {
       method: 'POST',
       body: JSON.stringify(req),
     });

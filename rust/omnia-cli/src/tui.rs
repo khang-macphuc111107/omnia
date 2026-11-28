@@ -607,6 +607,16 @@ const SLASH_DEFS: &[SlashDef] = &[
         desc: "View or toggle auto-proceed mode in .agents/super/engine_state.json",
     },
     SlashDef {
+        cmd: "/profile",
+        usage: "/profile [status|set <key> <val>|reset]",
+        desc: "View or update active Standing User DNA rules (~/.omnia/user_profile.json)",
+    },
+    SlashDef {
+        cmd: "/inspect",
+        usage: "/inspect <path|formats> [--max-bytes <n>]",
+        desc: "Static binary, package, model & entropy/anomaly inspector (PE/ELF/WASM/GGUF/ZIP/JS)",
+    },
+    SlashDef {
         cmd: "/todo",
         usage: "/todo [add <title>|done <id> [proof]]",
         desc: "Inspect, add, or receipt-verify Todo lifecycle tasks",
@@ -3282,6 +3292,23 @@ fn handle_slash_command(
                 state.push_line(TranscriptEntryKind::System, l);
             }
         }
+        "/profile" => {
+            state.drawer_tab = DrawerTab::Lifecycle;
+            let prof_path = crate::super_cmds::standing_user_profile_path();
+            let lines = execute_profile_command_at(&prof_path, arg);
+            state.last_lifecycle_summary = lines.clone();
+            for l in lines.into_iter().take(20) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/inspect" => {
+            state.drawer_tab = DrawerTab::Status;
+            let lines = execute_inspect_command(&state.workspace, arg);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(24) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
         "/learn" => {
             state.drawer_tab = DrawerTab::Lifecycle;
             match open_artifact_os(&state.workspace) {
@@ -5033,6 +5060,126 @@ fn toggle_tui_passive_monitor(
             }
         }
     });
+}
+
+fn execute_profile_command_at(profile_path: &Path, arg: &str) -> Vec<String> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("status")
+        || trimmed.eq_ignore_ascii_case("show")
+    {
+        let prof = crate::super_cmds::load_standing_user_profile_from(profile_path);
+        let mut lines = crate::super_cmds::format_standing_user_profile_lines(&prof, profile_path);
+        lines.push("Usage: /profile [status | set <key> <value> | reset]".into());
+        return lines;
+    }
+    if trimmed.eq_ignore_ascii_case("reset") {
+        return match crate::super_cmds::reset_standing_user_profile_at(profile_path) {
+            Ok((prof, saved)) => {
+                let mut lines = vec!["Reset Standing User DNA profile to defaults.".into()];
+                lines.extend(crate::super_cmds::format_standing_user_profile_lines(
+                    &prof, &saved,
+                ));
+                lines
+            }
+            Err(e) => vec![format!("Failed to reset profile: {e}")],
+        };
+    }
+    let rest = trimmed
+        .strip_prefix("set ")
+        .or_else(|| trimmed.strip_prefix("SET "))
+        .unwrap_or(trimmed)
+        .trim();
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let Some(key) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+        return vec!["Usage: /profile [status | set <key> <value> | reset]".into()];
+    };
+    let Some(val) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+        return vec!["Usage: /profile set <key> <value>".into()];
+    };
+    let mut prof = crate::super_cmds::load_standing_user_profile_from(profile_path);
+    if let Err(e) = crate::super_cmds::apply_standing_profile_kv(&mut prof, key, val) {
+        return vec![format!("Profile update rejected: {e}")];
+    }
+    match crate::super_cmds::save_standing_user_profile_to(profile_path, &mut prof) {
+        Ok(saved) => crate::super_cmds::format_standing_user_profile_lines(&prof, &saved),
+        Err(e) => vec![format!("Failed to save profile: {e}")],
+    }
+}
+
+fn execute_inspect_command(workspace: &Path, arg: &str) -> Vec<String> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return vec![
+            "Usage: /inspect <path> [--max-bytes <n>] | /inspect formats".into(),
+            "Inspects PE/ELF/Mach-O/WASM/GGUF/Safetensors/PYC/ZIP/SQLite/JS-HTML statically."
+                .into(),
+        ];
+    }
+    if trimmed.eq_ignore_ascii_case("formats") || trimmed.eq_ignore_ascii_case("--formats") {
+        let formats = omnia_workspace_ops::artifact_inspect::supported_formats();
+        let val = serde_json::to_value(&formats).unwrap_or_else(|_| json!([]));
+        let mut out = vec![format!(
+            "=== Omnia Artifact Inspector Formats ({}) ===",
+            formats.len()
+        )];
+        if let Some(arr) = val.as_array() {
+            for f in arr {
+                out.push(format!(
+                    "  {:<12} — {}",
+                    f["id"]
+                        .as_str()
+                        .or_else(|| f["name"].as_str())
+                        .unwrap_or("-"),
+                    f["description"]
+                        .as_str()
+                        .or_else(|| f["summary"].as_str())
+                        .unwrap_or("")
+                ));
+            }
+        }
+        return out;
+    }
+
+    let mut max_bytes: Option<usize> = None;
+    let mut path_tokens: Vec<&str> = Vec::new();
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i] == "--max-bytes" {
+            if let Some(v) = tokens.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
+                max_bytes = Some(v.clamp(1_024, 128 * 1024 * 1024));
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(raw_v) = tokens[i].strip_prefix("--max-bytes=") {
+            if let Ok(v) = raw_v.parse::<usize>() {
+                max_bytes = Some(v.clamp(1_024, 128 * 1024 * 1024));
+            }
+            i += 1;
+            continue;
+        }
+        path_tokens.push(tokens[i]);
+        i += 1;
+    }
+    let rel_or_abs = path_tokens.join(" ");
+    if rel_or_abs.is_empty() {
+        return vec!["Usage: /inspect <path> [--max-bytes <n>]".into()];
+    }
+    let candidate = PathBuf::from(&rel_or_abs);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        workspace.join(candidate)
+    };
+    match omnia_workspace_ops::artifact_inspect::inspect_artifact_path(&resolved, max_bytes) {
+        Ok(report) => match serde_json::to_value(&report) {
+            Ok(val) => crate::super_cmds::format_artifact_inspect_summary_lines(&val),
+            Err(e) => vec![format!("Failed to serialize inspect report: {e}")],
+        },
+        Err(e) => vec![format!("Inspect failed: {}", redact_secrets(&e))],
+    }
 }
 
 fn execute_auto_proceed_command(
@@ -7133,6 +7280,42 @@ mod tests {
                 }
             }
         }
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn steer29_tui_profile_and_inspect_commands_work_hermetically() {
+        let cmds: Vec<&str> = SLASH_DEFS.iter().map(|d| d.cmd).collect();
+        assert!(cmds.contains(&"/profile"), "missing /profile slash command");
+        assert!(cmds.contains(&"/inspect"), "missing /inspect slash command");
+
+        let ws = env::temp_dir().join(format!(
+            "omnia_tui_steer29_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        let _ = fs::create_dir_all(&ws);
+        let prof_path = crate::super_cmds::standing_user_profile_path_in_home(&ws);
+
+        let show_lines = execute_profile_command_at(&prof_path, "status");
+        assert!(show_lines.iter().any(|l| l.contains("alwaysOn=true")));
+        let set_lines = execute_profile_command_at(&prof_path, "set maxConcurrentSwarm 20");
+        assert!(set_lines.iter().any(|l| l.contains("maxConcurrentSwarm=20")));
+        let reset_lines = execute_profile_command_at(&prof_path, "reset");
+        assert!(reset_lines.iter().any(|l| l.contains("maxConcurrentSwarm=32")));
+
+        let fmt_lines = execute_inspect_command(&ws, "formats");
+        assert!(fmt_lines
+            .iter()
+            .any(|l| l.contains("Artifact Inspector Formats")));
+
+        let wasm_file = ws.join("module.wasm");
+        fs::write(&wasm_file, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).unwrap();
+        let insp_lines = execute_inspect_command(&ws, "module.wasm");
+        let joined = insp_lines.join("\n");
+        assert!(joined.contains("Omnia Artifact Inspector"));
+        assert!(joined.contains("module.wasm"));
 
         let _ = fs::remove_dir_all(&ws);
     }

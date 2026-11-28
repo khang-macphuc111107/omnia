@@ -12,13 +12,13 @@
 
 | Document | Role & Scope |
 |---|---|
-| **[`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md)** | Complete thematic + chronological synthesis of **100% of user requirements** across Antigravity `C:`/`E:` brains, `133`-turn Gemini Share `1f2021de30e9`, Historical Codex (pre- & post-Nov-12 + `18` goals + `HTMusTC` chat + `103+9` URLs), Historical Claude (`46` non-empty sessions / `367` human prompts), `Downloads\Omnia`, `Documents\ChatGPT`, `khangmacphuc/omnia`, `D:\Omnia\docs\`, and the complete **13-Category Full-Fidelity `[B]` Register**. |
-| **[`SOURCE_PROVENANCE_INDEX.md`](SOURCE_PROVENANCE_INDEX.md)** | Dynamically measured byte counts, line counts, and full 64-hex SHA-256 hashes of every file in this archive plus the exact cross-source denominator reconciliation table proving **zero gaps**. |
+| **[`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md)** | Complete thematic + chronological synthesis of **100% of user requirements** across Antigravity `C:`/`E:` brains, `133`-turn Gemini Share `1f2021de30e9`, Historical Codex (pre- & post-Nov-12 + `18` goals + `HTMusTC` chat + `103+9` URLs), Historical Claude (`46` non-empty sessions / `367` human prompts), `Downloads\Omnia`, `Documents\ChatGPT`, `khangmacphuc/omnia`, `D:\Omnia\docs\`, **Steer #29 (`630`-slot / `616`-unique GitHub SOTA sweep + 8 Standing User DNA Principles + Pure-Rust `artifact_inspect`)**, and the complete **13-Category Full-Fidelity `[B]` Register**. |
+| **[`SOURCE_PROVENANCE_INDEX.md`](SOURCE_PROVENANCE_INDEX.md)** | Dynamically measured byte counts, line counts, and full 64-hex SHA-256 hashes of every file in this archive (`50` files total = `49` hashed siblings + index) plus external hashes of both Steer #29 `docs/research/` GitHub 600-repo SOTA dossiers and the exact cross-source denominator reconciliation table proving **zero gaps**. |
 | **[`MANIFEST_DOWNLOADS_OMNIA.md`](MANIFEST_DOWNLOADS_OMNIA.md)** | Byte-exact provenance manifest reconciling all **`3,362` files (`207,255,348` bytes)** of `C:\Users\khang\Downloads\Omnia\`, 3-way `htmustc-proxy` diff (`dl_proxy` vs `dl_proxy0` vs `D:\htmustc-proxy`), `omnia\omnia` vs `04899e6` (`222/223` match), `DO_NOT_ADOPT` boundaries, and public CI exclusion rules. |
 
 ---
 
-## 2. Complete Corpus Archive Sections (`sections/` — `5` Files)
+## 2. Complete Corpus Archive Sections (`sections/` — `6` Files)
 
 | # | Archive Section | Primary Sources Covered | Exact Verified Denominator |
 |---:|---|---|---|
@@ -27,6 +27,7 @@
 | 03 | **[`sections/03_HISTORICAL_CODEX_ALL_THREADS.md`](sections/03_HISTORICAL_CODEX_ALL_THREADS.md)** | `C:\Users\khang\.codex`, `E:\Users\khang\.codex`, `D:\OmniaData\exports\history\codex\`, `goals_1.sqlite`, `url-qualification-20261112` | **`124` Flagship `01a1bce9` prompts** + **`45` other pre-Nov-12 root threads** (`46/46` pre-Nov-12 roots, `956` rollouts, `912` children, `464` pre-Nov-12 root prompts) + **`3` post-Nov-12 human roots** (`01a1d643` `10`, `01a1d505` `5`, `01a1bb7b` `31`) + `18` AGY `codex_exec` children + **`18/18` `goals_1.sqlite` rows (`100%` `token_budget IS NULL`)** + `HTMusTC` chat (`6e51d544`) + `103 + 9` qualified URLs + `K-Dense-AI` & `NVIDIA` crawls |
 | 04 | **[`sections/04_HISTORICAL_CLAUDE_ALL_SESSIONS.md`](sections/04_HISTORICAL_CLAUDE_ALL_SESSIONS.md)** | `D:\OmniaData\exports\history\claude\` (`341` `.jsonl` files, `66,442` records) | **`53/53` root files** (`46` non-empty sessions / **`367/367` human prompts**: `179` user/command/compaction + `188` task notifications; `3` zero-prompt helpers; `4` timelines) + `9/9` subagent rollups (`287/287`) + Desktop AppData logs/metadata digest |
 | 05 | **[`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md)** | `Downloads\Omnia`, `Documents\ChatGPT`, `khangmacphuc/omnia`, `D:\Omnia\docs\` | `4` PDFs + `3` root MDs + `11` `htmustc-proxy` docs + `AUD-01..32` + `Gemini Notebook` (`7` phases) + `Google Drive Downloader` (`9` phases) + `khangmacphuc/omnia` (`2,110` files, `3` branches, `16` pillars, `v1–v21` schema, `45` JSON schemas, `8` ADRs, `40` provider faults, `74` git faults, `96` sources) + `D:\Omnia\docs\` (`56` files) |
+| 06 | **[`sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md`](sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md)** | Steer #29 `github_20kw_600repos.json`, `uiux_megastar_30.json`, `docs/research/GITHUB_600_REPOS_SOTA_PART{1,2}_*.md`, `user-standing-profile` | **`20` keywords × `30` + `30` Mega-Star UI/UX = `630` evaluated repo slots (`616` unique repos, `46` README deep-reads)** + permanent **8 Standing User DNA Principles** across `Omnia` + `Antigravity` + `agy-fast` (`23/23` skills) + pure-Rust `artifact_inspect` across Web App, CLI, TUI, API & MCP |
 
 ---
 
@@ -90,9 +91,11 @@
 
 ---
 
-## 5. Cross-Links to Canonical Workspace Traceability Docs
+## 5. Cross-Links to Canonical Workspace Traceability & Research Dossiers
 
-- Multi-host requirements matrix (`Baseline` + `Steer #1..#28`): [`../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md`](../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md)
-- Additive steer intake ledger (`Steer #1..#28`, `ADDITIVE_INTAKE`, `token_budget = NULL`): [`../workspace/STEER_QUEUE.md`](../workspace/STEER_QUEUE.md)
+- Multi-host requirements matrix (`Baseline` + `Steer #1..#29`): [`../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md`](../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md)
+- Additive steer intake ledger (`Steer #1..#29`, `ADDITIVE_INTAKE`, `token_budget = NULL`): [`../workspace/STEER_QUEUE.md`](../workspace/STEER_QUEUE.md)
 - Prompt & requirement traceability index: [`../workspace/PROMPTS.md`](../workspace/PROMPTS.md)
+- Steer #29 GitHub 600-Repo SOTA Synthesis Dossiers (`630` slots / `616` unique / `46` README deep-reads): [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md), [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md)
+- Always-on 8 Standing User DNA skill (`23/23` cross-host parity): [`../../.agents/skills/user-standing-profile/SKILL.md`](../../.agents/skills/user-standing-profile/SKILL.md)
 - Master goal & DoD acceptance gates (`ROOT-01..SESSION-01`, `DOD-01..DOD-16`): [`../workspace/GOAL.md`](../workspace/GOAL.md), [`../workspace/DOD.md`](../workspace/DOD.md)

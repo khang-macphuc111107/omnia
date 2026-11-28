@@ -80,8 +80,10 @@ const UNIFIED_LANES: [&str; 13] = [
 const DEFAULT_REQUIRED_AUDIT_STREAK: usize = 3;
 const MAX_PLUGIN_SKILL_FILES: usize = 128;
 const MAX_SKILL_SCAN_DEPTH: usize = 4;
+const STANDING_PROFILE_SCHEMA: &str = "omnia.standing-user-profile.v1";
+const MAX_USER_PROFILE_BYTES: u64 = 256 * 1024;
 
-/// Returns `true` when `path` belongs to the Steer #27B `/api/v5/super/*` surface.
+/// Returns `true` when `path` belongs to the Steer #27B / #29 `/api/v5/super/*` surface.
 #[must_use]
 pub fn is_known_route(path: &str) -> bool {
     matches!(
@@ -94,6 +96,8 @@ pub fn is_known_route(path: &str) -> bool {
             | "/api/v5/super/proceed"
             | "/api/v5/super/record-audit"
             | "/api/v5/super/complete"
+            | "/api/v5/super/profile"
+            | "/api/v5/super/profile/reset"
     )
 }
 
@@ -113,6 +117,9 @@ pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<Htt
         ("POST", "/api/v5/super/proceed") => Some(handle_super_proceed_post(state, req)),
         ("POST", "/api/v5/super/record-audit") => Some(handle_super_record_audit(state, req)),
         ("POST", "/api/v5/super/complete") => Some(handle_super_complete(state, req)),
+        ("GET", "/api/v5/super/profile") => Some(handle_super_profile_get()),
+        ("POST", "/api/v5/super/profile") => Some(handle_super_profile_post(state, req)),
+        ("POST", "/api/v5/super/profile/reset") => Some(handle_super_profile_reset(state, req)),
         _ => Some(HttpResponse::error(
             405,
             "method_not_allowed",
@@ -234,6 +241,360 @@ fn resolve_home_dir() -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
+fn standing_user_profile_path(home: Option<&Path>) -> Option<PathBuf> {
+    home.map(|h| h.join(".omnia").join("user_profile.json"))
+}
+
+fn default_standing_profile_map() -> Map<String, Value> {
+    let mut map = Map::new();
+    map.insert("schema".to_string(), json!(STANDING_PROFILE_SCHEMA));
+    map.insert("schemaVersion".to_string(), json!(1));
+    map.insert("alwaysOn".to_string(), json!(true));
+    map.insert(
+        "triTargetSync".to_string(),
+        json!(["omnia", "agy", "agy-fast"]),
+    );
+    map.insert(
+        "twoCommandEntrypoints".to_string(),
+        json!(["/super-plan", "/super-run"]),
+    );
+    map.insert("autoRunContinuous".to_string(), json!(true));
+    map.insert("zeroLazyExhaustive".to_string(), json!(true));
+    map.insert("proofFirstSixState".to_string(), json!(true));
+    map.insert("verbatimFidelityArchival".to_string(), json!(true));
+    map.insert(
+        "ovtkFullStackSurfaces".to_string(),
+        json!(["web-app", "cli", "tui", "api", "mcp"]),
+    );
+    map.insert("maxConcurrentSwarm".to_string(), json!(32));
+    map.insert("autoLearnThreeHostSync".to_string(), json!(true));
+    map.insert("customNotes".to_string(), json!(""));
+    map.insert("tokenBudget".to_string(), Value::Null);
+    map
+}
+
+fn canonicalize_profile_key(raw: &str) -> &str {
+    match raw {
+        "always_on" => "alwaysOn",
+        "tri_target_sync" => "triTargetSync",
+        "two_command_entrypoints" => "twoCommandEntrypoints",
+        "auto_run_continuous" => "autoRunContinuous",
+        "zero_lazy_exhaustive" => "zeroLazyExhaustive",
+        "proof_first_six_state" => "proofFirstSixState",
+        "verbatim_fidelity_archival" => "verbatimFidelityArchival",
+        "ovtk_full_stack_surfaces" => "ovtkFullStackSurfaces",
+        "max_concurrent_swarm" => "maxConcurrentSwarm",
+        "auto_learn_three_host_sync" => "autoLearnThreeHostSync",
+        "custom_notes" => "customNotes",
+        "token_budget" => "tokenBudget",
+        other => other,
+    }
+}
+
+fn normalize_standing_profile_map(map: &mut Map<String, Value>) {
+    let defaults = default_standing_profile_map();
+    for (k, v) in &defaults {
+        if !map.contains_key(k) {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    if !map
+        .get("schema")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        map.insert("schema".to_string(), json!(STANDING_PROFILE_SCHEMA));
+    }
+    if !map
+        .get("schemaVersion")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| v >= 1)
+    {
+        map.insert("schemaVersion".to_string(), json!(1));
+    }
+    let swarm_cap = map
+        .get("maxConcurrentSwarm")
+        .and_then(Value::as_u64)
+        .unwrap_or(32)
+        .clamp(1, 32);
+    map.insert("maxConcurrentSwarm".to_string(), json!(swarm_cap));
+    map.insert("tokenBudget".to_string(), Value::Null);
+}
+
+fn read_standing_profile_with_home(home: Option<&Path>) -> (Map<String, Value>, bool) {
+    let mut out = default_standing_profile_map();
+    let Some(path) = standing_user_profile_path(home) else {
+        return (out, false);
+    };
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return (out, false);
+    };
+    if !meta.is_file() || is_reparse_or_symlink(&meta) || meta.len() > MAX_USER_PROFILE_BYTES {
+        return (out, false);
+    }
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return (out, false);
+    };
+    let cleaned = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let Ok(Value::Object(existing)) = serde_json::from_str::<Value>(cleaned) else {
+        return (out, false);
+    };
+    for (k, v) in existing {
+        let canonical = canonicalize_profile_key(&k).to_string();
+        out.insert(canonical, SecretRedactor::redact_json(&v));
+    }
+    normalize_standing_profile_map(&mut out);
+    (out, true)
+}
+
+fn write_standing_profile_atomic(path: &Path, map: &Map<String, Value>) -> Result<(), String> {
+    let payload = serde_json::to_string_pretty(&Value::Object(map.clone()))
+        .map_err(|e| format!("serialize user_profile.json: {e}"))?
+        .replace("\r\n", "\n");
+    let final_text = if payload.ends_with('\n') {
+        payload
+    } else {
+        format!("{payload}\n")
+    };
+    atomic_write_with_retry(path, final_text.as_bytes())
+}
+
+fn merge_standing_profile_with_home(
+    home: Option<&Path>,
+    patch: Map<String, Value>,
+) -> Result<(Map<String, Value>, bool), String> {
+    validate_no_proto_pollution(&Value::Object(patch.clone()))?;
+    let path = standing_user_profile_path(home).ok_or_else(|| {
+        "cannot resolve user home directory for ~/.omnia/user_profile.json".to_string()
+    })?;
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if is_reparse_or_symlink(&meta) {
+            return Err("refusing symlink/reparse user_profile.json path".to_string());
+        }
+    }
+
+    let (mut merged, _) = read_standing_profile_with_home(home);
+    let effective_patch = match patch.get("profile").and_then(Value::as_object) {
+        Some(inner) => inner.clone(),
+        None => patch,
+    };
+    for (k, v) in effective_patch {
+        if matches!(
+            k.as_str(),
+            "ok" | "state" | "profilePath" | "persistedOnDisk" | "standingPrinciples"
+        ) {
+            continue;
+        }
+        let canonical = canonicalize_profile_key(&k).to_string();
+        merged.insert(canonical, SecretRedactor::redact_json(&v));
+    }
+    let now_ms = now_epoch_ms();
+    merged.insert("updatedAtMs".to_string(), json!(now_ms));
+    merged.insert(
+        "updatedAt".to_string(),
+        json!(Utc::now().format("%Y-%m-%d %H:%M:%S +00:00").to_string()),
+    );
+    normalize_standing_profile_map(&mut merged);
+    write_standing_profile_atomic(&path, &merged)?;
+    Ok((merged, true))
+}
+
+fn reset_standing_profile_with_home(
+    home: Option<&Path>,
+) -> Result<(Map<String, Value>, bool), String> {
+    let path = standing_user_profile_path(home).ok_or_else(|| {
+        "cannot resolve user home directory for ~/.omnia/user_profile.json".to_string()
+    })?;
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if is_reparse_or_symlink(&meta) {
+            return Err("refusing symlink/reparse user_profile.json path".to_string());
+        }
+    }
+    let mut reset_map = default_standing_profile_map();
+    let now_ms = now_epoch_ms();
+    reset_map.insert("updatedAtMs".to_string(), json!(now_ms));
+    reset_map.insert(
+        "updatedAt".to_string(),
+        json!(Utc::now().format("%Y-%m-%d %H:%M:%S +00:00").to_string()),
+    );
+    normalize_standing_profile_map(&mut reset_map);
+    write_standing_profile_atomic(&path, &reset_map)?;
+    Ok((reset_map, true))
+}
+
+fn standing_principles_list(map: &Map<String, Value>) -> Value {
+    let bool_or_true = |key: &str| map.get(key).and_then(Value::as_bool).unwrap_or(true);
+    let always_on = bool_or_true("alwaysOn");
+    let swarm_cap = map
+        .get("maxConcurrentSwarm")
+        .and_then(Value::as_u64)
+        .unwrap_or(32);
+    json!([
+        {
+            "id": 1,
+            "key": "triTargetSync",
+            "title": "Tri-Target Default (Omnia + agy + agy-fast)",
+            "enabled": always_on && map.get("triTargetSync").and_then(Value::as_array).is_some_and(|a| a.len() >= 3),
+        },
+        {
+            "id": 2,
+            "key": "autoRunContinuous",
+            "title": "2-Command (/super-plan & /super-run) + Continuous Auto-Run",
+            "enabled": bool_or_true("autoRunContinuous"),
+        },
+        {
+            "id": 3,
+            "key": "zeroLazyExhaustive",
+            "title": "Zero-Lazy Exhaustive Depth & OVTK Full-Stack (WebApp+CLI+TUI+API+MCP)",
+            "enabled": bool_or_true("zeroLazyExhaustive"),
+        },
+        {
+            "id": 4,
+            "key": "maxConcurrentSwarm",
+            "title": format!("{swarm_cap}-Concurrent Swarm + /boost Dual-Pool Escalation"),
+            "enabled": always_on && swarm_cap > 0,
+        },
+        {
+            "id": 5,
+            "key": "proofFirstSixState",
+            "title": "Proof-First Execution & Honest 6-State Receipts",
+            "enabled": bool_or_true("proofFirstSixState"),
+        },
+        {
+            "id": 6,
+            "key": "verbatimFidelityArchival",
+            "title": "100%-Fidelity Requirements Archival (Preserving [B] Clauses)",
+            "enabled": bool_or_true("verbatimFidelityArchival"),
+        },
+        {
+            "id": 7,
+            "key": "zeroNerfAdditiveSteer",
+            "title": "Full-Freedom Z-01..Z-11 YOLO + Additive Steer Queue (tokenBudget: null)",
+            "enabled": always_on,
+        },
+        {
+            "id": 8,
+            "key": "autoLearnThreeHostSync",
+            "title": "Continuous 3-Way /learn Sync (Antigravity <-> Omnia <-> Codex)",
+            "enabled": bool_or_true("autoLearnThreeHostSync"),
+        },
+    ])
+}
+
+fn standing_profile_summary_value(map: &Map<String, Value>, persisted: bool) -> Value {
+    json!({
+        "schema": map.get("schema").cloned().unwrap_or_else(|| json!(STANDING_PROFILE_SCHEMA)),
+        "alwaysOn": map.get("alwaysOn").and_then(Value::as_bool).unwrap_or(true),
+        "triTargetSync": map.get("triTargetSync").cloned().unwrap_or_else(|| json!(["omnia", "agy", "agy-fast"])),
+        "twoCommandEntrypoints": map.get("twoCommandEntrypoints").cloned().unwrap_or_else(|| json!(["/super-plan", "/super-run"])),
+        "autoRunContinuous": map.get("autoRunContinuous").and_then(Value::as_bool).unwrap_or(true),
+        "zeroLazyExhaustive": map.get("zeroLazyExhaustive").and_then(Value::as_bool).unwrap_or(true),
+        "proofFirstSixState": map.get("proofFirstSixState").and_then(Value::as_bool).unwrap_or(true),
+        "verbatimFidelityArchival": map.get("verbatimFidelityArchival").and_then(Value::as_bool).unwrap_or(true),
+        "ovtkFullStackSurfaces": map.get("ovtkFullStackSurfaces").cloned().unwrap_or_else(|| json!(["web-app", "cli", "tui", "api", "mcp"])),
+        "maxConcurrentSwarm": map.get("maxConcurrentSwarm").and_then(Value::as_u64).unwrap_or(32),
+        "autoLearnThreeHostSync": map.get("autoLearnThreeHostSync").and_then(Value::as_bool).unwrap_or(true),
+        "customNotes": map.get("customNotes").cloned().unwrap_or_else(|| json!("")),
+        "tokenBudget": Value::Null,
+        "persistedOnDisk": persisted,
+        "profilePath": "~/.omnia/user_profile.json",
+    })
+}
+
+fn standing_profile_response_payload(
+    map: &Map<String, Value>,
+    persisted: bool,
+    reset: Option<bool>,
+) -> Value {
+    let mut out = standing_profile_summary_value(map, persisted);
+    if let Value::Object(ref mut obj) = out {
+        obj.insert("ok".to_string(), json!(true));
+        obj.insert("state".to_string(), json!("online"));
+        obj.insert("path".to_string(), json!("~/.omnia/user_profile.json"));
+        obj.insert("profile".to_string(), Value::Object(map.clone()));
+        obj.insert(
+            "standingPrinciples".to_string(),
+            standing_principles_list(map),
+        );
+        if let Some(was_reset) = reset {
+            obj.insert("reset".to_string(), json!(was_reset));
+        }
+    }
+    out
+}
+
+fn handle_super_profile_get_with_home(home: Option<&Path>) -> HttpResponse {
+    let (map, persisted) = read_standing_profile_with_home(home);
+    HttpResponse::ok(standing_profile_response_payload(&map, persisted, None))
+}
+
+fn handle_super_profile_post_with_home(
+    state: &Arc<StudioState>,
+    req: &HttpRequest,
+    home: Option<&Path>,
+) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    match merge_standing_profile_with_home(home, obj) {
+        Ok((map, persisted)) => {
+            state.event_feed.publish(
+                "super",
+                "standing_profile_updated",
+                None,
+                json!({
+                    "alwaysOn": map.get("alwaysOn").and_then(Value::as_bool).unwrap_or(true),
+                    "maxConcurrentSwarm": map.get("maxConcurrentSwarm").and_then(Value::as_u64).unwrap_or(32),
+                }),
+            );
+            HttpResponse::ok(standing_profile_response_payload(&map, persisted, None))
+        }
+        Err(err) => HttpResponse::error(400, "super_profile_update_failed", &err),
+    }
+}
+
+fn handle_super_profile_reset_with_home(
+    state: &Arc<StudioState>,
+    req: &HttpRequest,
+    home: Option<&Path>,
+) -> HttpResponse {
+    if let Err(resp) = parse_obj(req) {
+        return resp;
+    }
+    match reset_standing_profile_with_home(home) {
+        Ok((map, persisted)) => {
+            state.event_feed.publish(
+                "super",
+                "standing_profile_reset",
+                None,
+                json!({ "reset": true }),
+            );
+            HttpResponse::ok(standing_profile_response_payload(
+                &map,
+                persisted,
+                Some(true),
+            ))
+        }
+        Err(err) => HttpResponse::error(400, "super_profile_reset_failed", &err),
+    }
+}
+
+fn handle_super_profile_get() -> HttpResponse {
+    let home = resolve_home_dir();
+    handle_super_profile_get_with_home(home.as_deref())
+}
+
+fn handle_super_profile_post(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let home = resolve_home_dir();
+    handle_super_profile_post_with_home(state, req, home.as_deref())
+}
+
+fn handle_super_profile_reset(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let home = resolve_home_dir();
+    handle_super_profile_reset_with_home(state, req, home.as_deref())
+}
+
 fn normalize_engine_snapshot(state: &StudioState, raw: Map<String, Value>) -> Value {
     let mut engine = raw;
     let mode = engine
@@ -314,6 +675,9 @@ fn normalize_engine_snapshot(state: &StudioState, raw: Map<String, Value>) -> Va
     let super_state = state.artifact_os.super_state().unwrap_or_default();
     let steers: Vec<Value> = state.steer.items().iter().map(SteerItem::to_json).collect();
     let running_sessions = state.harness.list_running();
+    let (profile_map, profile_persisted) =
+        read_standing_profile_with_home(resolve_home_dir().as_deref());
+    let standing_profile = standing_profile_summary_value(&profile_map, profile_persisted);
 
     json!({
         "ok": true,
@@ -341,6 +705,7 @@ fn normalize_engine_snapshot(state: &StudioState, raw: Map<String, Value>) -> Va
         "activeSteerBacklogCount": state.steer.active_backlog_count(),
         "runningSessions": running_sessions.len(),
         "superState": super_state,
+        "standingProfile": standing_profile,
         "engineStatePath": ".agents/super/engine_state.json",
         "engineState": Value::Object(engine),
     })
@@ -493,6 +858,9 @@ pub fn build_unified_capabilities(state: &StudioState) -> Value {
     }
 
     let total_skill_count = ws_skills.len() + vault_entries.len() + plugin_skills.len();
+    let (profile_map, profile_persisted) =
+        read_standing_profile_with_home(resolve_home_dir().as_deref());
+    let standing_profile = standing_profile_summary_value(&profile_map, profile_persisted);
 
     json!({
         "ok": true,
@@ -545,6 +913,7 @@ pub fn build_unified_capabilities(state: &StudioState) -> Value {
         "backends": backends,
         "workflows": WORKFLOW_MODES,
         "lanes": UNIFIED_LANES,
+        "standingProfile": standing_profile,
         "invariants": {
             "approvalMode": "yolo",
             "tokenBudget": Value::Null,
@@ -2312,6 +2681,70 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["name"], "omnia-local");
         assert_eq!(found[0]["envKeys"][0], "DUMMY_ENV");
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn standing_user_profile_reads_defaults_merges_losslessly_and_resets_hermetically() {
+        let (state, tmp) = make_test_state();
+        let home_dir = tmp.join("home");
+        fs::create_dir_all(home_dir.join(".omnia")).unwrap();
+
+        // Seed unknown sibling host key to verify lossless merge preservation
+        fs::write(
+            home_dir.join(".omnia").join("user_profile.json"),
+            "{\"customHostFlag\":\"keep-me\",\"maxConcurrentSwarm\":16}\n",
+        )
+        .unwrap();
+
+        let get1 = handle_super_profile_get_with_home(Some(&home_dir));
+        assert_eq!(get1.status, 200);
+        let g1: Value = serde_json::from_slice(&get1.body).unwrap();
+        assert_eq!(g1["ok"], true);
+        assert_eq!(g1["alwaysOn"], true);
+        assert_eq!(g1["maxConcurrentSwarm"], 16);
+        assert_eq!(g1["tokenBudget"], Value::Null);
+        assert_eq!(g1["persistedOnDisk"], true);
+        assert_eq!(g1["profile"]["customHostFlag"], "keep-me");
+        assert_eq!(g1["standingPrinciples"].as_array().unwrap().len(), 8);
+
+        let update_req = make_req(
+            "POST",
+            "/api/v5/super/profile",
+            json!({
+                "auto_run_continuous": false,
+                "maxConcurrentSwarm": 32,
+                "customNotes": "Focus on native speed"
+            }),
+        );
+        let post1 = handle_super_profile_post_with_home(&state, &update_req, Some(&home_dir));
+        assert_eq!(post1.status, 200);
+        let p1: Value = serde_json::from_slice(&post1.body).unwrap();
+        assert_eq!(p1["autoRunContinuous"], false);
+        assert_eq!(p1["maxConcurrentSwarm"], 32);
+        assert_eq!(p1["customNotes"], "Focus on native speed");
+        assert_eq!(p1["profile"]["customHostFlag"], "keep-me");
+        assert_eq!(p1["tokenBudget"], Value::Null);
+
+        let reset_req = make_req("POST", "/api/v5/super/profile/reset", json!({}));
+        let reset_resp = handle_super_profile_reset_with_home(&state, &reset_req, Some(&home_dir));
+        assert_eq!(reset_resp.status, 200);
+        let rj: Value = serde_json::from_slice(&reset_resp.body).unwrap();
+        assert_eq!(rj["reset"], true);
+        assert_eq!(rj["autoRunContinuous"], true);
+        assert_eq!(rj["maxConcurrentSwarm"], 32);
+        assert_eq!(rj["customNotes"], "");
+        assert_eq!(rj["tokenBudget"], Value::Null);
+
+        // Verify dispatch 405 on unsupported method
+        let bad_method = dispatch(
+            &state,
+            &make_req("DELETE", "/api/v5/super/profile", Value::Null),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bad_method.status, 405);
 
         let _ = fs::remove_dir_all(tmp);
     }
