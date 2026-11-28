@@ -1,0 +1,4 @@
+interface:
+  display_name: "Token Economics & Context Compaction"
+  short_description: "Token compaction, Blocks reuse, pre-create lookup & KV cache"
+  default_prompt: "Use $token-economics-and-context-compaction to enforce pre-create reuse checks, compact bulky tool outputs, evict stale graph slices, and keep Prefix-0 KV-cache hits high."

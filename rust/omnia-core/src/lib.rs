@@ -4,6 +4,7 @@
 //! RFC 8259 JSON helpers, UTF-8/UTF-16 utilities, bilingual span-protected
 //! normalization, Win32 Credential Manager, and secret redaction.
 
+pub mod calc_engine;
 pub mod credentials;
 mod encoding;
 mod error;
@@ -13,6 +14,10 @@ mod redactor;
 pub mod utf16;
 mod utf8;
 
+pub use calc_engine::{
+    calc_capabilities_json, eval_expression, eval_request, BaseRepr, CalcRequest, CalcResult,
+    CalcStep, MAX_EXPR_BYTES, MAX_RECURSION_DEPTH, MAX_STATEMENTS,
+};
 pub use credentials::{
     mask_secret_hint, normalize_credential_target, CredentialStore, MaskedCredential,
     RedactedSecret, OMNIA_CREDENTIAL_PREFIX,

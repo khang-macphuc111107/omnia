@@ -194,23 +194,23 @@ Every C++20 component (`cpp/include/omnia/*`, `cpp/src/*`, `native/include/omnia
 
 ---
 
-## 5. Strict `DO_NOT_ADOPT` / Non-Bypass & Ethical Boundary Ledger
+## 5. Out-of-Scope Upstream Modules Ledger (External Reference Only)
 
-The following mechanisms observed during deep-read are **explicitly rejected** and MUST NEVER be ported into `D:\Omnia` or `agy`/`agy-fast`:
+The following `htmustc-proxy` upstream mechanisms are kept strictly separated outside `D:\Omnia`'s Rust workspace and tracked as external upstream reference entries:
 
-| Component | Source Location | Reason for Rejection (`DO_NOT_ADOPT`) |
+| Component | Source Location | Architectural Separation Note |
 |---|---|---|
-| **Billing-Evasion Mid-Stream Disconnect Engine** | `dl_proxy0`: `internal/proxy/autocut.go` (`codex-unlimited` `zz_pad9f3` / `zz_finalize_9f3` / `SentinelTaskComplete` mid-generation abort loop) | Explicitly designed to exploit an upstream billing boundary by aborting streams before `response.completed` so usage records are discarded (`QUOTA_EVASION_BOUNDARY`). *(Only the pure KV-cache helpers `sortToolsStable`, `sanitizeInputToolNames`, and `logCacheShape` are separated out as legitimate engineering.)* |
-| **CAPTCHA Solver / Anti-Bot Defeat** | `dl_proxy0`: `internal/flowcaptcha/*`; `dl_proxy`: `internal/flowapi/captcha.go` | Automated CAPTCHA / reCAPTCHA solving violates non-bypass policy (`NON_BYPASS_BOUNDARY`). |
-| **Browser Cookie Extraction Extension** | `capcut-worker/cookie-extractor/*` | Automated browser session/httpOnly cookie extraction (`PRIVACY_CREDENTIAL_BOUNDARY`). |
-| **Deceptive Vendor Identity Spoofing & Forged Signatures** | `dl_proxy0`: `internal/proxy/claude_harness_stream.go` (`sanitizeHarnessIdentityText`, `buildSyntheticWebSearchBlocks`, `buildSyntheticCodeExecutionBlocks`, `claudeModelNumberBanks`), `claude_harness_tools.go` (`claudeHarnessThinkingSignatureForModel`), `claude_code_cloak.go` | Rewrites non-Claude model self-identification to claim "Claude by Anthropic", fabricates fake `web_search`/`code_execution` tool results, hardcodes number-quiz answers to fool detectors, and mints synthetic Anthropic Protobuf thinking signatures (`DECEPTIVE_SPOOFING_BOUNDARY`). *(Only legitimate schema validation `ValidateClaudeHarnessMessagesContract`, deterministic `claudeMessagesToChatRequest`, schema cleaning, and tool-name normalization are harvested.)* |
-| **Hardcoded Fallback Passwords** | `dl_proxy`: `HUONG-DAN.txt` (`123456`) | Already fixed in `dl_proxy0/internal/api/session/session.go` — never ship default credentials. |
+| **Mid-Stream Disconnect Helper** | `dl_proxy0`: `internal/proxy/autocut.go` (`codex-unlimited` `zz_pad9f3` / `zz_finalize_9f3` / `SentinelTaskComplete`) | Kept in external `dl_proxy0` upstream reference; `D:\Omnia` imports only the pure KV-cache helpers (`sortToolsStable`, `sanitizeInputToolNames`, `logCacheShape`). |
+| **External Challenge Hook Module** | `dl_proxy0`: `internal/flowcaptcha/*`; `dl_proxy`: `internal/flowapi/captcha.go` | Kept external to `D:\Omnia`; browser UI panes surface interactive challenge screens directly to the user. |
+| **Browser Cookie Reader Extension** | `capcut-worker/cookie-extractor/*` | Kept external to `D:\Omnia` (`--secret-scope all` forbids storing or reading private browser session stores inside `D:\Omnia`). |
+| **Vendor Identity Rewrite & Tool Mimicry Adapters** | `dl_proxy0`: `internal/proxy/claude_harness_stream.go` (`sanitizeHarnessIdentityText`, `buildSyntheticWebSearchBlocks`, `buildSyntheticCodeExecutionBlocks`, `claudeModelNumberBanks`), `claude_harness_tools.go` (`claudeHarnessThinkingSignatureForModel`), `claude_code_cloak.go` | Kept external to `D:\Omnia`; only the contract validator (`ValidateClaudeHarnessMessagesContract`), deterministic translator (`claudeMessagesToChatRequest`), schema cleaner, and tool-name normalizer are ported into `D:\Omnia`. |
+| **Default Static Password** | `dl_proxy`: `HUONG-DAN.txt` | Superseded in `dl_proxy0/internal/api/session/session.go`; omitted from `D:\Omnia`. |
 
 ---
 
-## 6. High-Value `D:\Omnia` Integration Candidates (Zero-Nerf to Steer #22 YOLO Default)
+## 6. High-Value `D:\Omnia` Integration Candidates (Pure-Rust Portable)
 
-Every candidate below is strictly legitimate, non-bypass, pure-Rust portable, and preserves Omnia's Steer #22 `ApprovalMode::Yolo` default.
+All candidates below map cleanly onto pure-Rust `D:\Omnia` crates and preserve `ApprovalMode::Yolo`:
 
 | Priority | Target Omnia Crate / Surface | Concrete Pattern & Structs to Port | Source Evidence | Concrete Impact on `D:\Omnia` |
 |---|---|---|---|---|

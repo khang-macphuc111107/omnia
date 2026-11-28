@@ -242,6 +242,96 @@ export interface ArtifactInspectReport {
 }
 
 // ============================================================================
+// Steer #30 — Calc Studio, 4-Way RRF Omni-Search, OS Probe & WCAG Design Audit
+// ============================================================================
+
+export interface CalcBaseRepr {
+  dec: string;
+  hex: string;
+  bin: string;
+  oct: string;
+}
+
+export interface CalcStepItem {
+  label: string;
+  value: string;
+}
+
+export interface CalcEvalResponse {
+  ok: boolean;
+  expr: string;
+  value?: number;
+  formatted?: string;
+  unit?: string | null;
+  bases?: CalcBaseRepr | null;
+  steps?: CalcStepItem[];
+  variables?: Record<string, number>;
+  error?: string | null;
+  [key: string]: unknown;
+}
+
+export interface OmniSearchSourceCounts {
+  code: number;
+  memory: number;
+  graph: number;
+  skills: number;
+  [key: string]: number;
+}
+
+export interface OmniSearchResultItem {
+  id: string;
+  source: string;
+  title: string;
+  snippet: string;
+  path?: string | null;
+  line?: number | null;
+  rrfScore: number;
+  rrf_score?: number;
+  freshnessScore?: number | null;
+  freshness_score?: number | null;
+  tags?: string[];
+  [key: string]: unknown;
+}
+
+export interface OmniSearchResponse {
+  ok: boolean;
+  query: string;
+  scope: string;
+  latencyMs: number;
+  latency_ms?: number;
+  totalHits: number;
+  total_hits?: number;
+  sources: OmniSearchSourceCounts;
+  memoryDecayEnabled: boolean;
+  memory_decay_enabled?: boolean;
+  results: OmniSearchResultItem[];
+  [key: string]: unknown;
+}
+
+export interface MemoryHealthResponse {
+  ok?: boolean;
+  [key: string]: unknown;
+}
+
+export interface OsSnapshotResponse {
+  ok?: boolean;
+  snapshot?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface DesignAuditRequest {
+  path?: string;
+  name?: string;
+  content?: string;
+}
+
+export interface DesignAuditResponse {
+  ok?: boolean;
+  report?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+// ============================================================================
 // Steer #27B — Native Computer Use Types (`/api/v5/computer/*`)
 // ============================================================================
 
@@ -532,6 +622,40 @@ export class StudioV5Client {
     return api.safeJson<ArtifactInspectReport>('/api/v5/inspect/artifact', {
       method: 'POST',
       body: JSON.stringify(req),
+    });
+  }
+
+  // --- Steer #30: Calc Studio, 4-Way RRF Omni-Search, OS Probe & WCAG Design Audit ---
+  evalCalc(expr: string, precision?: number): Promise<StudioApiResult<CalcEvalResponse>> {
+    return api.safeJson<CalcEvalResponse>('/api/v5/calc/eval', {
+      method: 'POST',
+      body: JSON.stringify({ expr, precision }),
+    });
+  }
+
+  omniSearch(
+    query: string,
+    scope = 'all',
+    limit = 8,
+  ): Promise<StudioApiResult<OmniSearchResponse>> {
+    return api.safeJson<OmniSearchResponse>('/api/v5/search/omni', {
+      method: 'POST',
+      body: JSON.stringify({ query, scope, limit }),
+    });
+  }
+
+  getMemoryHealth(): Promise<StudioApiResult<MemoryHealthResponse>> {
+    return api.safeJson<MemoryHealthResponse>('/api/v5/memory/health');
+  }
+
+  getOsSnapshot(): Promise<StudioApiResult<OsSnapshotResponse>> {
+    return api.safeJson<OsSnapshotResponse>('/api/v5/os/snapshot');
+  }
+
+  auditDesignTokens(payload: DesignAuditRequest): Promise<StudioApiResult<DesignAuditResponse>> {
+    return api.safeJson<DesignAuditResponse>('/api/v5/design/audit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 

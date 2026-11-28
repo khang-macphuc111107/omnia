@@ -16,7 +16,7 @@ use omnia_workspace_ops::net_diag::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
@@ -631,8 +631,10 @@ pub fn read_engine_state(workspace: &Path) -> SuperEngineState {
         .filter(|s| !s.is_empty())
         .unwrap_or("idle")
         .to_string();
+    let active_explicit = map.get("active").and_then(Value::as_bool);
     let auto_proceed = map
         .get("autoProceed")
+        .or_else(|| map.get("autoProceedPolicy"))
         .and_then(Value::as_str)
         .and_then(|s| AutoProceedMode::try_parse(s).ok())
         .unwrap_or_else(|| {
@@ -646,12 +648,17 @@ pub fn read_engine_state(workspace: &Path) -> SuperEngineState {
                 AutoProceedMode::Off
             }
         });
-    let goal_persistence = map
-        .get("goalPersistence")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| mode.eq_ignore_ascii_case("super_run"));
+    let goal_persistence = if active_explicit == Some(false) {
+        false
+    } else {
+        map.get("goalPersistence")
+            .or_else(|| map.get("stopHookPersistence"))
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| mode.eq_ignore_ascii_case("super_run"))
+    };
     let active_goal = map
         .get("activeGoal")
+        .or_else(|| map.get("goalSummary"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -665,6 +672,13 @@ pub fn read_engine_state(workspace: &Path) -> SuperEngineState {
     let updated_at_ms = map
         .get("updatedAtMs")
         .and_then(Value::as_i64)
+        .filter(|&v| v > 0)
+        .or_else(|| {
+            map.get("updatedEpoch")
+                .and_then(Value::as_i64)
+                .filter(|&v| v > 0)
+                .map(|secs| secs.saturating_mul(1000))
+        })
         .unwrap_or(0);
     let audit_streak = extract_audit_streak_count(&map);
 
@@ -734,12 +748,413 @@ pub fn write_engine_state(workspace: &Path, state: &mut SuperEngineState) -> Res
     );
     merged.insert("tokenBudget".into(), Value::Null);
     merged.insert("updatedAtMs".into(), json!(state.updated_at_ms));
+    let is_active_mode = state.mode.eq_ignore_ascii_case("super_plan")
+        || state.mode.eq_ignore_ascii_case("super_run");
+    merged.insert("active".into(), Value::Bool(is_active_mode));
+    merged.insert("stopHookPersistence".into(), Value::Bool(state.goal_persistence));
+    merged.insert(
+        "goalSummary".into(),
+        Value::String(state.active_goal.clone().unwrap_or_default()),
+    );
+    merged.insert("updatedEpoch".into(), json!(state.updated_at_ms / 1000));
     if let Some(ref rid) = state.active_run_id {
         merged.insert("activeRunId".into(), Value::String(rid.clone()));
     }
     state.audit_streak = extract_audit_streak_count(&merged);
 
-    write_engine_state_map(workspace, &merged)
+    let out_path = write_engine_state_map(workspace, &merged)?;
+    sync_super_registry(workspace, &merged, is_active_mode);
+    Ok(out_path)
+}
+
+// ============================================================================
+// Cross-Host Multi-Root Super Registry (`~/.omnia/super_registry.json`)
+// Shared identically with `agy-fast` (`schema: omnia.super-registry.v1`).
+// ============================================================================
+
+pub const SUPER_REGISTRY_SCHEMA: &str = "omnia.super-registry.v1";
+
+fn clean_registry_display_path(ws: &Path) -> String {
+    let raw = ws.to_string_lossy().into_owned();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped.trim_end_matches(['\\', '/']).to_string()
+}
+
+pub fn normalize_registry_ws_key(ws: &Path) -> String {
+    let clean = clean_registry_display_path(ws).replace('\\', "/");
+    let trimmed = clean.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[must_use]
+pub fn super_registry_path() -> Option<PathBuf> {
+    if let Ok(p) = env::var("OMNIA_SUPER_REGISTRY_PATH") {
+        let t = p.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t));
+        }
+    }
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(not(test))]
+    {
+        user_home_dir().map(|h| h.join(".omnia").join("super_registry.json"))
+    }
+}
+
+fn read_registry_value(path: &Path) -> Map<String, Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{FEFF}')).ok())
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn write_registry_value(path: &Path, map: &Map<String, Value>) -> Result<()> {
+    let mut text = serde_json::to_string_pretty(&Value::Object(map.clone()))?;
+    text = text.replace("\r\n", "\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    atomic_write_with_retry(path, text.as_bytes()).map_err(|e| anyhow::anyhow!(e))?;
+    Ok(())
+}
+
+fn registry_entry_from_disk(ws: &Path, fallback_host: &str) -> Value {
+    let map = read_engine_state_map(ws);
+    let mode = map
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("idle");
+    let active = map
+        .get("active")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| mode.eq_ignore_ascii_case("super_plan") || mode.eq_ignore_ascii_case("super_run"));
+    let phase = map
+        .get("lifecyclePhase")
+        .and_then(Value::as_str)
+        .unwrap_or(if active { "execute" } else { "idle" });
+    let goal = map
+        .get("goalSummary")
+        .or_else(|| map.get("activeGoal"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let streak = extract_audit_streak_count(&map);
+    let req_streak = map
+        .get("requiredAuditStreak")
+        .and_then(Value::as_u64)
+        .unwrap_or(3);
+    let stop_persist = if !active {
+        false
+    } else {
+        map.get("stopHookPersistence")
+            .or_else(|| map.get("goalPersistence"))
+            .and_then(Value::as_bool)
+            .unwrap_or(mode.eq_ignore_ascii_case("super_run"))
+    };
+    let updated_epoch = map
+        .get("updatedEpoch")
+        .and_then(Value::as_u64)
+        .filter(|&v| v > 0)
+        .or_else(|| {
+            map.get("updatedAtMs")
+                .and_then(Value::as_u64)
+                .map(|ms| ms / 1000)
+        })
+        .unwrap_or(0);
+    let updated_at = map
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let marker = map
+        .get("completeMarker")
+        .and_then(Value::as_str)
+        .map(Value::from)
+        .unwrap_or(Value::Null);
+    json!({
+        "path": clean_registry_display_path(ws),
+        "mode": mode,
+        "active": active,
+        "lifecyclePhase": phase,
+        "goalSummary": goal,
+        "auditStreak": streak,
+        "requiredAuditStreak": req_streak,
+        "stopHookPersistence": stop_persist,
+        "completeMarker": marker,
+        "updatedEpoch": updated_epoch,
+        "updatedAt": updated_at,
+        "sourceHost": fallback_host,
+    })
+}
+
+pub fn sync_super_registry_at(
+    reg_path: &Path,
+    workspace: &Path,
+    state_map: &Map<String, Value>,
+    set_active: bool,
+) {
+    let key = normalize_registry_ws_key(workspace);
+    if key.is_empty() {
+        return;
+    }
+    let mut reg = read_registry_value(reg_path);
+    reg.insert("schema".into(), json!(SUPER_REGISTRY_SCHEMA));
+    let now_sec = (omnia_core::now_epoch_ms() / 1000).max(0) as u64;
+    reg.insert("updatedEpoch".into(), json!(now_sec));
+    let clean = clean_registry_display_path(workspace);
+    let has_active_ws = reg
+        .get("activeWorkspace")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if set_active || !has_active_ws {
+        reg.insert("activeWorkspace".into(), json!(clean));
+    }
+    let mut ws_obj = reg
+        .get("workspaces")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mode = state_map
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("idle");
+    let active = state_map
+        .get("active")
+        .and_then(Value::as_bool)
+        .unwrap_or(set_active);
+    let phase = state_map
+        .get("lifecyclePhase")
+        .and_then(Value::as_str)
+        .unwrap_or(if active { "execute" } else { "idle" });
+    let goal = state_map
+        .get("goalSummary")
+        .or_else(|| state_map.get("activeGoal"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let entry = json!({
+        "path": clean_registry_display_path(workspace),
+        "mode": mode,
+        "active": active,
+        "lifecyclePhase": phase,
+        "goalSummary": goal,
+        "auditStreak": extract_audit_streak_count(state_map),
+        "requiredAuditStreak": state_map.get("requiredAuditStreak").and_then(Value::as_u64).unwrap_or(3),
+        "stopHookPersistence": if active {
+            state_map
+                .get("stopHookPersistence")
+                .or_else(|| state_map.get("goalPersistence"))
+                .and_then(Value::as_bool)
+                .unwrap_or(mode.eq_ignore_ascii_case("super_run"))
+        } else {
+            false
+        },
+        "completeMarker": state_map.get("completeMarker").cloned().unwrap_or(Value::Null),
+        "updatedEpoch": now_sec,
+        "updatedAt": state_map.get("updatedAt").and_then(Value::as_str).unwrap_or(""),
+        "sourceHost": "omnia",
+    });
+    ws_obj.insert(key, entry);
+    reg.insert("workspaces".into(), Value::Object(ws_obj));
+    if !reg.contains_key("conversations") {
+        reg.insert("conversations".into(), json!({}));
+    }
+    let _ = write_registry_value(reg_path, &reg);
+}
+
+pub fn sync_super_registry(workspace: &Path, state_map: &Map<String, Value>, set_active: bool) {
+    if let Some(rp) = super_registry_path() {
+        sync_super_registry_at(&rp, workspace, state_map, set_active);
+    }
+}
+
+pub fn list_registered_workspaces_at(reg_path: Option<&Path>, extra_roots: &[PathBuf]) -> Value {
+    let reg = reg_path.map(read_registry_value).unwrap_or_default();
+    let active_ws = reg
+        .get("activeWorkspace")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut by_key: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(ws_obj) = reg.get("workspaces").and_then(Value::as_object) {
+        for (k, v) in ws_obj {
+            if let Some(p_str) = v.get("path").and_then(Value::as_str) {
+                let p = PathBuf::from(p_str);
+                if p.is_dir() {
+                    let host = v.get("sourceHost").and_then(Value::as_str).unwrap_or("agy-fast");
+                    let nk = normalize_registry_ws_key(&p);
+                    by_key.insert(if nk.is_empty() { k.clone() } else { nk }, registry_entry_from_disk(&p, host));
+                }
+            }
+        }
+    }
+    for root in extra_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let k = normalize_registry_ws_key(root);
+        if !k.is_empty() {
+            by_key.entry(k).or_insert_with(|| registry_entry_from_disk(root, "omnia"));
+        }
+    }
+    let mut list: Vec<Value> = by_key.into_values().collect();
+    list.sort_by(|a, b| {
+        let aa = a["active"].as_bool().unwrap_or(false);
+        let ba = b["active"].as_bool().unwrap_or(false);
+        let at = a["updatedEpoch"].as_u64().unwrap_or(0);
+        let bt = b["updatedEpoch"].as_u64().unwrap_or(0);
+        ba.cmp(&aa).then_with(|| bt.cmp(&at))
+    });
+    let active_count = list.iter().filter(|e| e["active"].as_bool().unwrap_or(false)).count();
+    json!({
+        "ok": true,
+        "schema": SUPER_REGISTRY_SCHEMA,
+        "registryPath": reg_path.map(|p| p.display().to_string()).unwrap_or_default(),
+        "activeWorkspace": active_ws,
+        "totalCount": list.len(),
+        "activeCount": active_count,
+        "workspaces": list,
+    })
+}
+
+pub fn list_registered_workspaces(extra_roots: &[PathBuf]) -> Value {
+    let rp = super_registry_path();
+    list_registered_workspaces_at(rp.as_deref(), extra_roots)
+}
+
+pub fn set_active_super_workspace_at(
+    reg_path: &Path,
+    target: &str,
+    extra_roots: &[PathBuf],
+) -> Result<PathBuf> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        bail!("Target workspace path or name is required.");
+    }
+    let direct = PathBuf::from(trimmed);
+    let resolved = if direct.is_dir() {
+        direct
+    } else {
+        let low = trimmed.to_ascii_lowercase();
+        let listed = list_registered_workspaces_at(Some(reg_path), extra_roots);
+        let items = listed["workspaces"].as_array().cloned().unwrap_or_default();
+        let exact: Vec<PathBuf> = items
+            .iter()
+            .filter_map(|e| e["path"].as_str().map(PathBuf::from))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&low))
+            })
+            .collect();
+        if exact.len() == 1 {
+            exact[0].clone()
+        } else {
+            let partial: Vec<PathBuf> = items
+                .iter()
+                .filter_map(|e| e["path"].as_str().map(PathBuf::from))
+                .filter(|p| p.to_string_lossy().to_ascii_lowercase().contains(&low))
+                .collect();
+            if partial.len() == 1 {
+                partial[0].clone()
+            } else if partial.is_empty() {
+                bail!("Workspace '{trimmed}' not found on disk or in super_registry.json.");
+            } else {
+                bail!("Ambiguous workspace selector '{trimmed}' matched {} workspaces.", partial.len());
+            }
+        }
+    };
+    let state_map = read_engine_state_map(&resolved);
+    sync_super_registry_at(reg_path, &resolved, &state_map, true);
+    Ok(resolved)
+}
+
+pub fn set_active_super_workspace(target: &str, extra_roots: &[PathBuf]) -> Result<PathBuf> {
+    let rp = super_registry_path()
+        .ok_or_else(|| anyhow::anyhow!("Unable to resolve ~/.omnia/super_registry.json path."))?;
+    set_active_super_workspace_at(&rp, target, extra_roots)
+}
+
+pub fn complete_all_super_workspaces_at(
+    reg_path: Option<&Path>,
+    cancel: bool,
+    force: bool,
+    extra_roots: &[PathBuf],
+) -> Value {
+    let listed = list_registered_workspaces_at(reg_path, extra_roots);
+    let items = listed["workspaces"].as_array().cloned().unwrap_or_default();
+    let mut closed = Vec::new();
+    let mut skipped = Vec::new();
+    let now_ms = omnia_core::now_epoch_ms();
+    let now_sec = (now_ms / 1000).max(0) as u64;
+    let marker = if cancel { "GOAL_CANCELLED" } else { "GOAL_COMPLETE" };
+    let phase = if cancel { "handoff" } else { "complete" };
+
+    for item in items {
+        let Some(p_str) = item["path"].as_str() else { continue };
+        let ws = PathBuf::from(p_str);
+        if !engine_state_path(&ws).is_file() {
+            continue;
+        }
+        let is_active = item["active"].as_bool().unwrap_or(false);
+        if !is_active && !force {
+            skipped.push(json!({ "workspace": p_str, "reason": "already_idle" }));
+            continue;
+        }
+        let mut merged = read_engine_state_map(&ws);
+        let prev_mode = merged
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("idle")
+            .to_string();
+        merged.insert("active".into(), Value::Bool(false));
+        merged.insert("mode".into(), json!("idle"));
+        merged.insert("lifecyclePhase".into(), json!(phase));
+        merged.insert("completeMarker".into(), json!(marker));
+        merged.insert("stopHookPersistence".into(), Value::Bool(false));
+        merged.insert("goalPersistence".into(), Value::Bool(false));
+        merged.insert("activePlanConvs".into(), json!([]));
+        merged.insert("activeRunConvs".into(), json!([]));
+        merged.insert("tokenBudget".into(), Value::Null);
+        merged.insert("updatedAtMs".into(), json!(now_ms));
+        merged.insert("updatedEpoch".into(), json!(now_sec));
+        if write_engine_state_map(&ws, &merged).is_ok() {
+            if let Some(rp) = reg_path {
+                sync_super_registry_at(rp, &ws, &merged, false);
+            }
+            closed.push(json!({
+                "workspace": p_str,
+                "previousMode": prev_mode,
+                "marker": marker,
+            }));
+        }
+    }
+
+    json!({
+        "ok": true,
+        "action": "complete_all",
+        "cancel": cancel,
+        "force": force,
+        "closedCount": closed.len(),
+        "skippedCount": skipped.len(),
+        "closed": closed,
+        "skipped": skipped,
+    })
+}
+
+pub fn complete_all_super_workspaces(cancel: bool, force: bool, extra_roots: &[PathBuf]) -> Value {
+    let rp = super_registry_path();
+    complete_all_super_workspaces_at(rp.as_deref(), cancel, force, extra_roots)
 }
 
 pub fn append_proceed_decision(
@@ -2333,5 +2748,56 @@ mod tests {
         assert_eq!(reset_prof.max_concurrent_swarm, 32);
 
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn cross_host_engine_state_interop_and_multi_root_registry() {
+        let root = temp_dir_for("multi_root_interop");
+        let ws_a = root.join("Omnia");
+        let ws_b = root.join("CodexBetaPatched");
+        fs::create_dir_all(ws_a.join(".agents").join("super")).unwrap();
+        fs::create_dir_all(ws_b.join(".agents").join("super")).unwrap();
+        let reg_path = root.join("super_registry.json");
+
+        // 1. agy-fast completed state (`active: false`, `stopHookPersistence: false`, `updatedEpoch`)
+        //    must NOT be misread by Omnia as `goalPersistence: true` or `updatedAtMs: 0`!
+        fs::write(
+            engine_state_path(&ws_a),
+            r#"{"mode":"super_run","active":false,"stopHookPersistence":false,"goalSummary":"Shipped v5.3","updatedEpoch":1795892279,"auditStreak":3}"#,
+        )
+        .unwrap();
+        let st_a = read_engine_state(&ws_a);
+        assert!(!st_a.goal_persistence, "completed agy-fast super_run must have goal_persistence=false");
+        assert_eq!(st_a.updated_at_ms, 1_795_892_279_000);
+        assert_eq!(st_a.active_goal.as_deref(), Some("Shipped v5.3"));
+        assert_eq!(st_a.audit_streak, 3);
+
+        // 2. Sync active session on ws_b + switch focus by basename + close ALL in one shot
+        let mut st_b = SuperEngineState {
+            mode: "super_run".to_string(),
+            auto_proceed: AutoProceedMode::Full,
+            auto_proceed_enabled: true,
+            goal_persistence: true,
+            active_goal: Some("Stale root 0 run".to_string()),
+            ..SuperEngineState::default()
+        };
+        write_engine_state(&ws_b, &mut st_b).unwrap();
+        sync_super_registry_at(&reg_path, &ws_a, &read_engine_state_map(&ws_a), false);
+        sync_super_registry_at(&reg_path, &ws_b, &read_engine_state_map(&ws_b), true);
+
+        let listed = list_registered_workspaces_at(Some(&reg_path), &[ws_a.clone(), ws_b.clone()]);
+        assert_eq!(listed["totalCount"], 2);
+        assert_eq!(listed["activeCount"], 1);
+
+        let focused = set_active_super_workspace_at(&reg_path, "Omnia", &[ws_a.clone(), ws_b.clone()]).unwrap();
+        assert_eq!(normalize_registry_ws_key(&focused), normalize_registry_ws_key(&ws_a));
+
+        let closed = complete_all_super_workspaces_at(Some(&reg_path), true, false, &[ws_a.clone(), ws_b.clone()]);
+        assert_eq!(closed["closedCount"], 1, "{closed}");
+        let st_b_after = read_engine_state(&ws_b);
+        assert!(!st_b_after.goal_persistence);
+        assert_eq!(st_b_after.mode, "idle");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

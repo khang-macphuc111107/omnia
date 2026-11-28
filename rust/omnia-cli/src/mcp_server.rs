@@ -4,7 +4,7 @@
 //! - Negotiates MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
 //! - Handles `roots/list` cleanly
 //! - Accepts optional per-call `cwd` on EVERY tool (falling back to startup workspace)
-//! - Exposes 9 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
+//! - Exposes 10 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
 //!   1. `omni_search_skills`
 //!   2. `omni_load_skill`
 //!   3. `graphify_query`
@@ -14,14 +14,16 @@
 //!   7. `omnia_net_lab`
 //!   8. `omnia_studio_bridge` (loopback HTTP bridge to `omnia-studio`, zero binary bloat)
 //!   9. `omnia_artifact_inspect` (static binary/package/model/entropy/anomaly inspector)
+//!  10. `omnia_calc` (deterministic scientific/unit/bitwise/VRAM/KV calculator)
 
 use crate::super_cmds::{
     activate_super_plan, activate_super_run, apply_standing_profile_patch,
-    build_cli_unified_capabilities, build_custom_endpoint_target, complete_super_workflow,
-    discover_cross_host_lessons_path, engine_state_path, format_standing_user_dna_tail,
-    global_lessons_path, load_standing_user_profile_from, probe_custom_dns_resolver,
-    read_engine_state, record_super_audit, reset_standing_user_profile_at,
-    run_bounded_traceroute_cli, run_global_radar_snapshot, save_standing_user_profile_to,
+    build_cli_unified_capabilities, build_custom_endpoint_target, complete_all_super_workspaces,
+    complete_super_workflow, discover_cross_host_lessons_path, engine_state_path,
+    format_standing_user_dna_tail, global_lessons_path, list_registered_workspaces,
+    load_standing_user_profile_from, probe_custom_dns_resolver, read_engine_state,
+    record_super_audit, reset_standing_user_profile_at, run_bounded_traceroute_cli,
+    run_global_radar_snapshot, save_standing_user_profile_to, set_active_super_workspace,
     set_auto_proceed, standing_user_profile_path, sync_lessons_to_paths, AutoProceedMode,
     GLOBAL_LESSONS_MAX_ENTRIES,
 };
@@ -171,7 +173,7 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     (out, true)
 }
 
-/// Returns the 9 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
+/// Returns the 10 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
 #[must_use]
 pub fn mcp_tool_definitions() -> Value {
     json!([
@@ -231,13 +233,13 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "omnia_super_engine",
-            "description": "Control lossless super workflows, capabilities, proceed, learn, and audits.",
+            "description": "Control lossless super workflows, multi-root workspaces/switch, capabilities, proceed, learn, and audits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["status", "plan", "run", "capabilities", "learn", "proceed", "profile", "record_audit", "complete"]
+                        "enum": ["status", "plan", "run", "workspaces", "switch", "capabilities", "learn", "proceed", "profile", "record_audit", "complete"]
                     },
                     "cwd": { "type": "string" },
                     "prompt": { "type": "string" },
@@ -305,6 +307,19 @@ pub fn mcp_tool_definitions() -> Value {
                     "maxBytes": { "type": "integer", "minimum": 1024, "maximum": 134217728 },
                     "formats": { "type": "boolean" }
                 }
+            }
+        },
+        {
+            "name": "omnia_calc",
+            "description": "Evaluate math, unit, bitwise, or VRAM/KV expressions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "expr": { "type": "string", "description": "Math, unit, bitwise, or VRAM/KV expression" },
+                    "precision": { "type": "integer" },
+                    "cwd": { "type": "string" }
+                },
+                "required": ["expr"]
             }
         }
     ])
@@ -611,6 +626,9 @@ fn exec_omnia_super_engine(ctx: &McpServerContext, args: &Value) -> Value {
 
     match action.as_str() {
         "status" => {
+            if data.get("all").and_then(Value::as_bool).unwrap_or(false) {
+                return tool_ok_json(&list_registered_workspaces(&[call_ws]));
+            }
             let state = read_engine_state(&call_ws);
             let path = engine_state_path(&call_ws);
             tool_ok_json(&json!({
@@ -834,15 +852,48 @@ fn exec_omnia_super_engine(ctx: &McpServerContext, args: &Value) -> Value {
                 )),
             }
         }
-        "complete" => {
-            let status = data
-                .get("status")
+        "workspaces" | "list" => {
+            let rep = list_registered_workspaces(&[call_ws]);
+            tool_ok_json(&rep)
+        }
+        "switch" | "use" => {
+            let target = data
+                .get("target")
+                .or_else(|| data.get("workspace"))
                 .and_then(Value::as_str)
-                .unwrap_or("completed");
+                .or(prompt)
+                .unwrap_or("");
+            let target_s = if target.trim().is_empty() {
+                call_ws.display().to_string()
+            } else {
+                target.trim().to_string()
+            };
+            match set_active_super_workspace(&target_s, &[call_ws]) {
+                Ok(resolved) => tool_ok_json(&json!({
+                    "ok": true,
+                    "activeWorkspace": resolved.display().to_string(),
+                    "state": read_engine_state(&resolved),
+                })),
+                Err(e) => tool_err_text(&format!("omnia_super_engine switch failed: {e}")),
+            }
+        }
+        "complete" => {
             let force = data
                 .get("force")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let cancel = data
+                .get("cancel")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if data.get("all").and_then(Value::as_bool).unwrap_or(false) {
+                let rep = complete_all_super_workspaces(cancel, force, &[call_ws]);
+                return tool_ok_json(&rep);
+            }
+            let status = data
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or(if cancel { "cancelled" } else { "completed" });
             let reason = data
                 .get("reason")
                 .and_then(Value::as_str)
@@ -855,7 +906,7 @@ fn exec_omnia_super_engine(ctx: &McpServerContext, args: &Value) -> Value {
             }
         }
         other => tool_err_text(&format!(
-            "Unknown omnia_super_engine action `{other}` (expected: status|plan|run|capabilities|learn|proceed|profile|record_audit|complete)."
+            "Unknown omnia_super_engine action `{other}` (expected: status|plan|run|workspaces|switch|capabilities|learn|proceed|profile|record_audit|complete)."
         )),
     }
 }
@@ -1351,6 +1402,35 @@ fn exec_omnia_artifact_inspect(ctx: &McpServerContext, args: &Value) -> Value {
     }
 }
 
+fn exec_omnia_calc(args: &Value) -> Value {
+    use omnia_core::calc_engine::{eval_request, CalcRequest};
+
+    let expr = args
+        .get("expr")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    if expr.is_empty() {
+        return tool_err_text("omnia_calc requires a non-empty `expr` string.");
+    }
+    let precision = args
+        .get("precision")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).min(15));
+    let res = eval_request(&CalcRequest { expr, precision });
+    match serde_json::to_value(&res) {
+        Ok(val) => {
+            if res.ok {
+                tool_ok_json(&val)
+            } else {
+                tool_err_text(res.error.as_deref().unwrap_or("omnia_calc evaluation failed"))
+            }
+        }
+        Err(e) => tool_err_text(&format!("omnia_calc serialize failed: {e}")),
+    }
+}
+
 fn jsonrpc_ok(id: Value, result: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -1445,6 +1525,7 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                 "omnia_net_lab" => exec_omnia_net_lab(ctx, &tool_args),
                 "omnia_studio_bridge" => exec_omnia_studio_bridge(ctx, &tool_args),
                 "omnia_artifact_inspect" => exec_omnia_artifact_inspect(ctx, &tool_args),
+                "omnia_calc" => exec_omnia_calc(&tool_args),
                 other => {
                     return Some(jsonrpc_err(
                         req_id,
@@ -1596,14 +1677,14 @@ mod tests {
         let root_uri = roots["result"]["roots"][0]["uri"].as_str().unwrap();
         assert!(root_uri.starts_with("file:///"));
 
-        // 2. tools/list: exactly 9 tools, EVERY schema <= 800 B and accepting `cwd`!
+        // 2. tools/list: exactly 10 tools, EVERY schema <= 800 B and accepting `cwd`!
         let list = handle_jsonrpc_message(
             &mut ctx,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -1616,7 +1697,8 @@ mod tests {
                 "omnia_deep_think",
                 "omnia_net_lab",
                 "omnia_studio_bridge",
-                "omnia_artifact_inspect"
+                "omnia_artifact_inspect",
+                "omnia_calc"
             ]
         );
         for tool in tools {
@@ -1890,6 +1972,43 @@ mod tests {
         });
         let fmts_resp = handle_jsonrpc_message(&mut ctx, &fmts_req.to_string()).unwrap();
         assert_eq!(fmts_resp["result"]["isError"], json!(false));
+
+        // omnia_calc evaluates unit conversions & VRAM expressions cleanly
+        let calc1_req = json!({
+            "jsonrpc": "2.0",
+            "id": 29,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_calc",
+                "arguments": { "expr": "16 GiB in MiB" }
+            }
+        });
+        let calc1_resp = handle_jsonrpc_message(&mut ctx, &calc1_req.to_string()).unwrap();
+        assert_eq!(calc1_resp["result"]["isError"], json!(false));
+        let calc1_json: Value = serde_json::from_str(
+            calc1_resp["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(calc1_json["ok"], json!(true));
+        assert!((calc1_json["value"].as_f64().unwrap() - 16_384.0).abs() < 1e-6);
+
+        let calc2_req = json!({
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_calc",
+                "arguments": { "expr": "vram(7, 4, 8, 15)", "precision": 2 }
+            }
+        });
+        let calc2_resp = handle_jsonrpc_message(&mut ctx, &calc2_req.to_string()).unwrap();
+        assert_eq!(calc2_resp["result"]["isError"], json!(false));
+        let calc2_json: Value = serde_json::from_str(
+            calc2_resp["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(calc2_json["ok"], json!(true));
+        assert!(calc2_json["value"].as_f64().unwrap() > 0.0);
 
         let _ = fs::remove_dir_all(&ws_a);
         let _ = fs::remove_dir_all(&ws_b);

@@ -27,6 +27,7 @@ pub mod egress;
 pub mod fs_ops;
 pub mod hardware;
 pub mod net_diag;
+pub mod os_desktop_probe;
 pub mod path_guard;
 pub mod process_ops;
 pub mod range_downloader;

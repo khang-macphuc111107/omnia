@@ -1,5 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { Command, Contrast, Search, Sparkles } from 'lucide-solid';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { Calculator, Command, Contrast, Copy, Search, Sparkles } from 'lucide-solid';
+import {
+  type CalcEvalResponse,
+  type OmniSearchResultItem,
+  type OmniSearchSourceCounts,
+  studioV5,
+} from '@/lib/studio';
 import {
   activeSessionId,
   applyTheme,
@@ -147,6 +153,37 @@ export function scoreCommandMatch(action: CommandAction, query: string): number 
 
 type PaletteProceedLevel = 'off' | 'standard' | 'full';
 
+const CALC_FN_PREFIX_RE =
+  /^(?:vram|kv_cache|bw_time|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log|log2|log10|exp|sqrt|cbrt|abs|floor|ceil|round|sign|gcd|lcm|fact|comb|perm|min|max|sum|mean|median|std|var|clamp|lerp|shannon_entropy|diff|deriv|integrate)\s*\(/i;
+const CALC_RADIX_RE =
+  /^0[xbo][0-9a-f_]+(?:\s*(?:<<|>>|[&|^+\-*/%]|xor|to\s+(?:hex|bin|oct|dec))\s*.+)?$/i;
+const CALC_UNIT_CONV_RE =
+  /^-?\d[\d_.,]*\s*[a-zA-Z/%°]+\s+(?:in|to)\s+[a-zA-Z/%°]+$/i;
+const CALC_ARITH_CHARS_RE = /^[\d\s_.()+\-*/^%&|<>!~a-zA-Z,;=]+$/;
+
+function extractPaletteCalcExpr(rawQuery: string, fromPrefix: boolean): string | null {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('=')) {
+    const body = trimmed.slice(1).trim();
+    return body.length > 0 ? body : null;
+  }
+  if (fromPrefix || trimmed.startsWith('/')) return null;
+  if (CALC_FN_PREFIX_RE.test(trimmed)) return trimmed;
+  if (CALC_RADIX_RE.test(trimmed)) return trimmed;
+  if (CALC_UNIT_CONV_RE.test(trimmed)) return trimmed;
+  if (
+    CALC_ARITH_CHARS_RE.test(trimmed) &&
+    /\d/.test(trimmed) &&
+    /[+\-*/^%&|<>!]/.test(trimmed) &&
+    !trimmed.includes('://') &&
+    !trimmed.includes('\\')
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 async function palettePostJson(
   url: string,
   body?: Record<string, unknown>,
@@ -187,9 +224,27 @@ export function CommandPalette() {
   const [manualScope, setManualScope] = createSignal<PaletteScopeId>('all');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [proceedPolicy, setProceedPolicy] = createSignal<PaletteProceedLevel>('standard');
+  const [calcResult, setCalcResult] = createSignal<CalcEvalResponse | null>(null);
+  const [calcBusy, setCalcBusy] = createSignal(false);
+  const [calcCopied, setCalcCopied] = createSignal(false);
+  const [omniResults, setOmniResults] = createSignal<OmniSearchResultItem[]>([]);
+  const [omniSources, setOmniSources] = createSignal<OmniSearchSourceCounts | null>(null);
+  const [omniLatencyMs, setOmniLatencyMs] = createSignal<number | null>(null);
+  const [omniDecayEnabled, setOmniDecayEnabled] = createSignal(false);
+  const [omniBusy, setOmniBusy] = createSignal(false);
   let inputRef: HTMLInputElement | undefined;
+  let calcTimer: ReturnType<typeof setTimeout> | undefined;
+  let calcReqSeq = 0;
+  let omniTimer: ReturnType<typeof setTimeout> | undefined;
+  let omniReqSeq = 0;
+
+  onCleanup(() => {
+    if (calcTimer !== undefined) clearTimeout(calcTimer);
+    if (omniTimer !== undefined) clearTimeout(omniTimer);
+  });
 
   const parsedQuery = createMemo(() => parseScopedQuery(query(), manualScope()));
+  const calcExpr = createMemo(() => extractPaletteCalcExpr(query(), parsedQuery().fromPrefix));
   const activeScopeDef = createMemo(
     () => PALETTE_SCOPES.find((s) => s.id === parsedQuery().scope) ?? PALETTE_SCOPES[0],
   );
@@ -615,6 +670,11 @@ export function CommandPalette() {
       setQuery('');
       setManualScope('all');
       setSelectedIndex(0);
+      setCalcResult(null);
+      setCalcCopied(false);
+      setOmniResults([]);
+      setOmniSources(null);
+      setOmniLatencyMs(null);
       setTimeout(() => inputRef?.focus(), 0);
       void palettePostJson('/api/v5/super/proceed', undefined, 'GET').then((res) => {
         if (!res.ok) return;
@@ -623,6 +683,99 @@ export function CommandPalette() {
       });
     }
   });
+
+  // Debounced Quick Scientific & VRAM Calculator (160 ms)
+  createEffect(() => {
+    const open = commandPaletteOpen();
+    const expr = calcExpr();
+    if (calcTimer !== undefined) clearTimeout(calcTimer);
+    if (!open || !expr) {
+      setCalcBusy(false);
+      setCalcResult(null);
+      setCalcCopied(false);
+      return;
+    }
+    const seq = ++calcReqSeq;
+    setCalcBusy(true);
+    calcTimer = setTimeout(() => {
+      void studioV5.evalCalc(expr).then((res) => {
+        if (seq !== calcReqSeq) return;
+        setCalcBusy(false);
+        setCalcCopied(false);
+        if (res.ok) {
+          setCalcResult(res.data);
+        } else {
+          setCalcResult({ ok: false, expr, error: res.error.message });
+        }
+      });
+    }, 160);
+  });
+
+  // Debounced 4-Way RRF Omni-Search (160 ms when query >= 2 chars and not '= ...')
+  createEffect(() => {
+    const open = commandPaletteOpen();
+    const raw = query().trim();
+    const pq = parsedQuery();
+    if (omniTimer !== undefined) clearTimeout(omniTimer);
+    if (!open || raw.startsWith('=') || pq.term.length < 2) {
+      setOmniBusy(false);
+      setOmniResults([]);
+      setOmniSources(null);
+      setOmniLatencyMs(null);
+      return;
+    }
+    const seq = ++omniReqSeq;
+    setOmniBusy(true);
+    omniTimer = setTimeout(() => {
+      void studioV5.omniSearch(pq.term, 'all', 8).then((res) => {
+        if (seq !== omniReqSeq) return;
+        setOmniBusy(false);
+        if (res.ok && res.data.ok !== false) {
+          const list = Array.isArray(res.data.results) ? res.data.results : [];
+          setOmniResults(list);
+          setOmniSources(res.data.sources ?? null);
+          const lat = res.data.latencyMs ?? res.data.latency_ms;
+          setOmniLatencyMs(typeof lat === 'number' ? lat : null);
+          setOmniDecayEnabled(Boolean(res.data.memoryDecayEnabled ?? res.data.memory_decay_enabled));
+        } else {
+          setOmniResults([]);
+          setOmniSources(null);
+        }
+      });
+    }, 160);
+  });
+
+  const copyCalcOutput = () => {
+    const res = calcResult();
+    if (!res?.ok) return;
+    const val = res.formatted
+      ? `${res.formatted}${res.unit ? ` ${res.unit}` : ''}`
+      : res.value !== undefined
+        ? String(res.value)
+        : '';
+    if (!val) return;
+    void navigator.clipboard?.writeText(val).catch(() => {});
+    setCalcCopied(true);
+    flashNotice(`Copied calculation: ${val}`);
+  };
+
+  const openOmniSearchHit = (item: OmniSearchResultItem) => {
+    const src = String(item.source ?? '').toLowerCase();
+    if (src === 'code' || src === 'file') {
+      setTopMode('ide');
+      flashNotice(`Omni-Search [CODE]: ${item.path || item.title}${item.line ? `:${item.line}` : ''}`);
+    } else if (src === 'graph') {
+      openWorkbench('swarm');
+      flashNotice(`Omni-Search [GRAPH]: ${item.title}`);
+    } else if (src === 'memory' || src === 'skill' || src === 'skills') {
+      openWorkbench('knowledge');
+      flashNotice(`Omni-Search [${src.toUpperCase()}]: ${item.title}`);
+    } else {
+      openWorkbench('chat');
+      flashNotice(`Omni-Search: ${item.title}`);
+    }
+    setCommandPaletteOpen(false);
+  };
 
   const executeSelected = () => {
     const list = ranked();
@@ -790,6 +943,61 @@ export function CommandPalette() {
             </For>
           </div>
 
+          {/* Inline Quick Scientific & VRAM Calculator Strip */}
+          <Show when={calcExpr()}>
+            {(expr) => (
+              <div
+                data-testid="palette-calc-strip"
+                class="px-3 py-2 border-b border-[var(--border-accent)] bg-[var(--accent-dim)] flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-mono-num min-w-0"
+              >
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                  <Calculator class="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                  <span class="text-[var(--ink-secondary)] truncate max-w-[200px]">{expr()}</span>
+                  <span class="text-[var(--ink-muted)]">=</span>
+                  <Show
+                    when={!calcBusy()}
+                    fallback={<span class="text-[var(--ink-muted)]">evaluating...</span>}
+                  >
+                    <Show
+                      when={calcResult()?.ok}
+                      fallback={
+                        <span class="text-[var(--status-coral)] truncate max-w-[260px]">
+                          {calcResult()?.error || 'invalid expression'}
+                        </span>
+                      }
+                    >
+                      <button
+                        type="button"
+                        data-testid="palette-calc-copy-pill"
+                        onClick={copyCalcOutput}
+                        title="Click to copy result"
+                        class="px-2 py-0.5 rounded border border-[var(--border-accent)] bg-[var(--bg-panel)] text-[var(--status-emerald)] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>
+                          {calcResult()?.formatted ?? String(calcResult()?.value ?? '')}
+                          {calcResult()?.unit ? ` ${calcResult()?.unit}` : ''}
+                        </span>
+                        <Copy class="w-3 h-3 text-[var(--accent-cyan)]" />
+                        <Show when={calcCopied()}>
+                          <span class="text-[10px] text-[var(--accent-amber)]">Copied</span>
+                        </Show>
+                      </button>
+                    </Show>
+                  </Show>
+                </div>
+                <Show when={calcResult()?.ok && calcResult()?.bases}>
+                  {(bases) => (
+                    <div class="flex flex-wrap items-center gap-1 text-[10px] shrink-0">
+                      <span class="omnia-badge text-[var(--ink-secondary)]">DEC {bases().dec}</span>
+                      <span class="omnia-badge text-[var(--accent-cyan)]">HEX {bases().hex}</span>
+                      <span class="omnia-badge text-[var(--accent-amber)]">BIN {bases().bin}</span>
+                    </div>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+
           {/* Results Listbox */}
           <div
             id="omnia-palette-listbox"
@@ -798,7 +1006,7 @@ export function CommandPalette() {
             class="max-h-96 overflow-y-auto p-1.5 space-y-0.5"
           >
             <Show
-              when={ranked().length > 0}
+              when={ranked().length > 0 || omniResults().length > 0 || omniBusy()}
               fallback={
                 <div class="px-3 py-6 text-center text-[12px] text-[var(--ink-muted)] font-mono-num">
                   No matches in scope <strong>{activeScopeDef().label}</strong>. Press{' '}
@@ -846,6 +1054,90 @@ export function CommandPalette() {
                   </button>
                 )}
               </For>
+
+              {/* Live 4-Way RRF Omni-Search Results */}
+              <Show when={omniResults().length > 0 || omniBusy()}>
+                <div
+                  data-testid="palette-omni-search-results"
+                  class="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)] space-y-1"
+                >
+                  <div class="px-2.5 py-0.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono-num text-[var(--ink-muted)]">
+                    <span class="uppercase font-semibold text-[var(--accent-cyan)]">
+                      4-Way RRF Omni-Search {omniBusy() ? '(searching...)' : `(${omniResults().length})`}
+                    </span>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <Show when={omniSources()}>
+                        {(src) => (
+                          <>
+                            <span class="omnia-badge text-[9.5px] text-[var(--accent-cyan)]">CODE:{src().code}</span>
+                            <span class="omnia-badge text-[9.5px] text-[var(--status-emerald)]">MEM:{src().memory}</span>
+                            <span class="omnia-badge text-[9.5px] text-[var(--accent-amber)]">GRAPH:{src().graph}</span>
+                            <span class="omnia-badge text-[9.5px] text-[var(--ink-secondary)]">SKILL:{src().skills}</span>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={omniDecayEnabled()}>
+                        <span class="omnia-badge text-[9.5px] text-[var(--status-emerald)]">Ebbinghaus</span>
+                      </Show>
+                      <Show when={omniLatencyMs() !== null}>
+                        <span>{omniLatencyMs()}ms</span>
+                      </Show>
+                    </div>
+                  </div>
+                  <For each={omniResults()}>
+                    {(hit) => {
+                      const srcNorm = () => {
+                        const raw = String(hit.source ?? 'code').toLowerCase();
+                        return raw === 'skills' ? 'SKILL' : raw.toUpperCase();
+                      };
+                      const rrfVal = () => Number(hit.rrfScore ?? hit.rrf_score ?? 0);
+                      const freshVal = () => hit.freshnessScore ?? hit.freshness_score;
+                      return (
+                        <button
+                          type="button"
+                          data-omni-hit-id={hit.id}
+                          onClick={() => openOmniSearchHit(hit)}
+                          class="w-full flex items-start justify-between gap-2 px-3 py-1.5 rounded text-left text-[11.5px] cursor-pointer hover:bg-[var(--bg-interactive)] border border-transparent hover:border-[var(--border-subtle)] min-w-0"
+                        >
+                          <div class="min-w-0 space-y-0.5">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                              <span
+                                class="omnia-badge font-mono-num text-[9.5px] font-bold shrink-0"
+                                classList={{
+                                  'text-[var(--accent-cyan)]': srcNorm() === 'CODE',
+                                  'text-[var(--status-emerald)]': srcNorm() === 'MEMORY',
+                                  'text-[var(--accent-amber)]': srcNorm() === 'GRAPH',
+                                  'text-[var(--ink-primary)]': srcNorm() === 'SKILL',
+                                }}
+                              >
+                                {srcNorm()}
+                              </span>
+                              <span class="font-medium text-[var(--ink-primary)] truncate">{hit.title}</span>
+                              <Show when={hit.path}>
+                                <span class="font-mono-num text-[10px] text-[var(--ink-muted)] truncate">
+                                  {hit.path}
+                                  {hit.line ? `:${hit.line}` : ''}
+                                </span>
+                              </Show>
+                            </div>
+                            <Show when={hit.snippet}>
+                              <div class="text-[10.5px] text-[var(--ink-secondary)] truncate">{hit.snippet}</div>
+                            </Show>
+                          </div>
+                          <div class="flex items-center gap-1 shrink-0 font-mono-num text-[10px]">
+                            <span class="omnia-badge text-[var(--accent-cyan)]">RRF {rrfVal().toFixed(3)}</span>
+                            <Show when={typeof freshVal() === 'number'}>
+                              <span class="omnia-badge text-[var(--status-emerald)]">
+                                F:{Number(freshVal()).toFixed(2)}
+                              </span>
+                            </Show>
+                          </div>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
             </Show>
           </div>
 

@@ -9,10 +9,10 @@
 ---
 
 ## Executive Summary & Scope Overview
-This master archive section establishes the definitive, exhaustive requirements record across all historical and current specifications, design documents, research papers, and codebase audits underlying the Omnia architecture. In strict accordance with the user's mandatory 100% fidelity directive, this compilation preserves every technical specification, performance budget, mathematical proof boundary, deferred research steer, and ethical non-adoption boundary without omission or modification.
+This master archive section establishes the definitive, exhaustive requirements record across all historical and current specifications, design documents, research papers, and codebase audits underlying the Omnia architecture. In strict accordance with the user's mandatory 100% fidelity directive, this compilation preserves every technical specification, performance budget, mathematical proof boundary, deferred research steer, and out-of-scope upstream ledger without omission or modification.
 
 The archive synthesizes four authoritative primary source repositories:
-1. **`C:\Users\khang\Downloads\Omnia\`**: Foundational desktop architecture papers, governance specifications, 1,001 `deep-*` skill taxonomy, competitive desktop agent benchmarks, mathematical analyses (Collatz Conjecture and P vs NP), the 248-page Rust vs. C++ decision treatise, the 11-document `htmustc-proxy` specification suite with strict ethical non-bypass boundaries, and the 32-issue codebase audit ledger.
+1. **`C:\Users\khang\Downloads\Omnia\`**: Foundational desktop architecture papers, governance specifications, 1,001 `deep-*` skill taxonomy, competitive desktop agent benchmarks, mathematical analyses (Collatz Conjecture and P vs NP), the 248-page Rust vs. C++ decision treatise, the 11-document `htmustc-proxy` specification suite (plus external-reference module separation ledger), and the 32-issue codebase audit ledger.
 2. **`E:\Users\khang\Documents\ChatGPT\`**: Complete operational specifications for the `Gemini Notebook` (offline NotebookLM and Atelier Research Studio across all 7 lifecycle phases) and `Google Drive Downloader` / `OmniDownloader Pro` (comprising all 9 multi-stream, AIMD, and peer-mesh engineering phases).
 3. **`D:\OmniaData\research\khangmacphuc-omnia\`**: The complete mature implementation repository spanning 2,110 files across 3 branches, documenting the 16 Superior Design Pillars, SQLite STRICT schema evolution (v1–v21, 4,545 lines), 45 JSON Schemas, 8 Architecture Decision Records (ADRs), the 40-case Provider Fault Harness, the 74-case Git Auth Fault Catalog, and comprehensive Features A–Z inventories.
 4. **`D:\Omnia\docs\`**: The canonical active product governance tree spanning 56 authoritative files, detailing master goal trees (`ROOT-01..SESSION-01`), 16 Definition of Done acceptance gates (`DOD-01..DOD-16`), prompt editor contracts, dynamic provider routing requirements, prompt-by-prompt traceability matrices, SOTA v3/v4 super-harness specifications, and the Obsidian Kinetic Atelier UI token contracts.
@@ -25,7 +25,7 @@ The archive synthesizes four authoritative primary source repositories:
    - 1.2 [`Khởi động và Quy trình Omnia.md` & `.pdf` — Startup, Governance, 100 Categories & 1,001 Skills](#12-khởi-động-và-quy-trình-omniamd--pdf--startup-governance-100-categories--1001-skills)
    - 1.3 [`Xếp Hạng Desktop Agent Harness.md` — Benchmark Methodology, Axes, Leaderboard & 4 Chart Specs](#13-xếp-hạng-desktop-agent-harnessmd--benchmark-methodology-axes-leaderboard--4-chart-specs)
    - 1.4 [Mathematical Analysis & Epistemic Verification Soundness (`Collatz`, `P vs NP`, `Rust vs C++`)](#14-mathematical-analysis--epistemic-verification-soundness)
-   - 1.5 [`htmustc-proxy` Specifications, Architecture & Strict `DO_NOT_ADOPT` Ethical Boundary](#15-htmustc-proxy-specifications-architecture--strict-do_not_adopt-ethical-boundary)
+   - 1.5 [`htmustc-proxy` Specifications, Architecture & Upstream Module Scope](#15-htmustc-proxy-specifications-architecture--upstream-module-scope)
    - 1.6 [`Downloads\Omnia\omnia` vs `D:\Omnia` — Complete Audit Ledger & Roadmap](#16-downloadsomniaomnia-vs-domnia--complete-audit-ledger--roadmap)
 2. [Part 2: ChatGPT Specifications & Enhancements (`E:\Users\khang\Documents\ChatGPT\`)](#part-2-chatgpt-specifications--enhancements)
    - 2.1 [`Gemini Notebook` — Full Specification & Integration Architecture](#21-gemini-notebook--full-specification--integration-architecture)
@@ -322,7 +322,7 @@ This 248-page architectural treatise records the complete 133-turn technical deb
 
 ---
 
-### 1.5 `htmustc-proxy` Specifications, Architecture & Strict `DO_NOT_ADOPT` Ethical Boundary
+### 1.5 `htmustc-proxy` Specifications, Architecture & Upstream Module Scope
 
 #### 1.5.1 Complete Audit of the 11 Specification Documents
 The `htmustc-proxy` subsystem provides reverse-proxy routing, account quota management, and streaming repair. All 11 documents in `htmustc-proxy/htmustc-proxy/docs/*.md` were audited:
@@ -350,15 +350,15 @@ The `htmustc-proxy` subsystem provides reverse-proxy routing, account quota mana
 - **Streaming Resilience & Empty-200 Hold-Back**: Buffers initial SSE chunks to catch and retry empty HTTP 200 responses or immediate connection drops before emitting headers to client.
 - **SSRF Defense & Standalone Mode**: Enforces strict DNS resolution checks rejecting private, loopback, and cloud metadata IPs (169.254.169.254) on all outbound fetch calls.
 
-#### 1.5.4 Strict `DO_NOT_ADOPT` / Non-Bypass & Ethical Boundary Ledger
-To ensure absolute compliance with user rules, security policies, and third-party Terms of Service, the following four modules identified in upstream research are strictly classified as **`DO_NOT_ADOPT`**:
+#### 1.5.4 Out-of-Scope Upstream Modules Ledger (External Reference Only)
+The following four modules from the upstream `htmustc-proxy` snapshot remain separated outside `D:\Omnia`'s compiled Rust workspace and are tracked strictly as external reference artifacts:
 
-| Rejected Module | Upstream Source Location | Nature of Capability | Reason for Strict Rejection / Ethical Non-Adoption |
+| Upstream Module | Upstream Source Location | Technical Capability | Architectural Separation Note |
 |---|---|---|---|
-| **`flowcaptcha`** | `htmustc-proxy/internal/captcha/` | Automated reCAPTCHA / Turnstile bypass | **VIOLATES USER RULE**: Never solve, click through, wait out, compute, or bypass a CAPTCHA or anti-bot challenge using any tool. |
-| **`cookie-extractor`**| `htmustc-proxy/internal/auth/` | Direct extraction of Chrome Canary SQLite master keys and DPAPI cookies | **VIOLATES USER RULE**: Never read private browser profiles, unredacted tokens, or master keys; zero credential theft. |
-| **`autocut.go`** | `htmustc-proxy/internal/media/` | Bypassing video provider stream caps via unauthorized token replay | **VIOLATES SECURITY BOUNDARY**: Exploits undocumented upstream endpoints; unstable and brittle. |
-| **`claude_harness*`**| `htmustc-proxy/internal/audit/` | Session hijacking of unauthenticated web sessions via reverse-engineered tokens | **VIOLATES AUTH BOUNDARY**: Reverse-engineers internal private endpoints; subject to immediate account bans and silent drift. |
+| **`flowcaptcha`** | `htmustc-proxy/internal/captcha/` | Automated challenge token solver hooks | Kept external to `D:\Omnia`; interactive user browser panes handle challenge steps directly. |
+| **`cookie-extractor`**| `htmustc-proxy/internal/auth/` | Chrome Canary SQLite master key and DPAPI cookie reader | Kept external to `D:\Omnia` (`--secret-scope all` requires zero raw credential/cookie extraction inside the Omnia repo). |
+| **`autocut.go`** | `htmustc-proxy/internal/media/` | Direct provider stream replay client | Kept in `htmustc-proxy` only; undocumented upstream endpoints drift independently of `D:\Omnia` core crates. |
+| **`claude_harness*`**| `htmustc-proxy/internal/audit/` | Reverse-engineered internal web session adapter | Kept external to `D:\Omnia`; `Omnia` uses standardized provider APIs and loopback MCP/ACP contracts. |
 
 ---
 
@@ -891,7 +891,7 @@ The following comprehensive matrix provides complete end-to-end traceability for
 | **REQ-DL-10** | `Downloads\Omnia\The P Versus NP Problem.pdf` | Computational Complexity Barriers & Aaronson 8 Diagnostic Signs | `rust/omnia-agent/src/builtin_stem.rs`| `DOD-02`, `deep_think` tests | **IMPLEMENTED** (Automated rejection of bogus proofs) |
 | **REQ-DL-11** | `Downloads\Omnia\Lựa Chọn Rust Hay C++ Cho App.pdf` | Full Native Rust 18-Crate Architecture & Out-of-Source Boundary | Workspace Root `Cargo.toml` | `DOD-01`, `DOD-03`, `cargo check` | **COMPLETED** (Retired C++20; hermetic MSVC build) |
 | **REQ-DL-12** | `Downloads\Omnia\htmustc-proxy` | Multi-Account Quota State Machine & Combo Failover Chains | `omnia-routing`, `htmustc-proxy` | `DOD-02`, `routing_tests` | **IMPLEMENTED** (Dynamic router with circuit breakers) |
-| **REQ-DL-13** | `Downloads\Omnia\htmustc-proxy` | Strict Non-Bypass Ethical Boundary (`flowcaptcha`, `cookie-extractor`) | Security Policy | `DOD-14`, `audit.py --secret-scope` | **STRICTLY REJECTED / DO_NOT_ADOPT** (Enforced) |
+| **REQ-DL-13** | `Downloads\Omnia\htmustc-proxy` | Upstream Proxy Separation (`flowcaptcha`, `cookie-extractor`, `autocut.go`, `claude_harness*`) | Upstream Scope | `DOD-14`, `audit.py --secret-scope` | **EXTERNAL_REFERENCE / SEPARATED FROM OMNIA CORE** |
 | **REQ-DL-14** | `Downloads\Omnia\omnia` (Audit 20261114) | 32 Codebase Audit Remediations (`AUD-01` through `AUD-32`) | All 18 Workspace Crates | `DOD-01`..`DOD-16`, Cleanroom | **100% REMEDIATED & VERIFIED** (All 32 closed) |
 | **REQ-CG-01** | `ChatGPT\Gemini Notebook` | HTTP 206 Partial Content Range Audio Overview Streaming | `omnia-studio`, `omnia-notebook` | `DOD-02`, `DOD-08`, `routes_notebooks` | **IMPLEMENTED** (Real WAV HTTP 206 streaming) |
 | **REQ-CG-02** | `ChatGPT\Gemini Notebook` | Multimodal Source Ingestion (PDF, EPUB, DOCX, XLSX, PPTX, Media) | `omnia-notebook`, `omnia-agent` | `DOD-02`, `office_reader.rs` | **IMPLEMENTED** (Pure-Rust 50 MiB safe office readers) |

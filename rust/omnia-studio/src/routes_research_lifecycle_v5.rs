@@ -26,12 +26,13 @@ use crate::http::{HttpRequest, HttpResponse};
 use crate::routes_legacy::StudioState;
 
 /// Returns `true` if `path` belongs to the Steer #18-#20 Research / Think / Lifecycle / Learn / Skills v5 surface
-/// or Steer #27B/#29 Super / Computer Use / Inspect v5 routes.
+/// or Steer #27B/#29/#30 Super / Computer Use / Inspect / Search / Calc / OS / Design v5 routes.
 #[must_use]
 pub fn is_known_route(path: &str) -> bool {
     crate::routes_super_v5::is_known_route(path)
         || crate::routes_computer_v5::is_known_route(path)
         || crate::routes_inspect_v5::is_known_route(path)
+        || crate::routes_search_calc_v5::is_known_route(path)
         || matches!(
         path,
         "/api/v5/research/status"
@@ -75,7 +76,7 @@ pub fn is_known_route(path: &str) -> bool {
     )
 }
 
-/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect}/*` endpoints.
+/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect,search,calc,memory,os,design}/*` endpoints.
 pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<HttpResponse> {
     if let Some(resp) = crate::routes_super_v5::dispatch(state, req).await {
         return Some(resp);
@@ -84,6 +85,9 @@ pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<Htt
         return Some(resp);
     }
     if let Some(resp) = crate::routes_inspect_v5::dispatch(state, req).await {
+        return Some(resp);
+    }
+    if let Some(resp) = crate::routes_search_calc_v5::dispatch(state, req).await {
         return Some(resp);
     }
     if !is_known_route(req.path.as_str()) {
@@ -2537,6 +2541,9 @@ mod tests {
             "/api/v5/super/profile",
             "/api/v5/computer/status",
             "/api/v5/inspect/formats",
+            "/api/v5/calc/capabilities",
+            "/api/v5/memory/health",
+            "/api/v5/os/snapshot",
         ] {
             assert!(is_known_route(path), "expected known route for {path}");
             let req = make_req("GET", path, "", Value::Null);

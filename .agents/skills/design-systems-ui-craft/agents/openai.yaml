@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Systems & WCAG 2.2 UI Craft"
+  short_description: "WCAG 2.2 contrast audit, offline SVG, Obsidian UI & IME craft"
+  default_prompt: "Use $design-systems-ui-craft to audit WCAG 2.2 contrast, enforce zero-CDN offline SVG/Canvas graphics without backdrop-filter bloat, preserve Vietnamese IME focus, and ship Obsidian Atelier UI quality."

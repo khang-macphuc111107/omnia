@@ -3,12 +3,16 @@ import {
   Activity,
   AlertTriangle,
   Binary,
+  Calculator,
   CheckCircle2,
+  Copy,
   Cpu,
   Database,
   FileSearch,
   HardDrive,
+  Monitor,
   Network,
+  Palette,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -18,6 +22,7 @@ import { api } from '@/api/client';
 import {
   type ArtifactInspectReport,
   type ArtifactSectionEntropy,
+  type CalcEvalResponse,
   type ComputerStatusResponse,
   type InspectFormatCapability,
   type SuperStatusResponse,
@@ -210,6 +215,21 @@ function normalizeArchiveSample(raw: unknown): string[] {
   });
 }
 
+const CALC_PRESETS = [
+  '16 GiB in MB',
+  'vram(7, 4, 8, 15)',
+  'kv_cache(32, 32, 128, 8192, 2)',
+  '1 Gbps in MB/s',
+  '100 C in F',
+] as const;
+
+interface CalcTapeEntry {
+  expr: string;
+  formatted: string;
+  unit: string;
+  tsIso: string;
+}
+
 export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [snapshot, setSnapshot] = createSignal<Record<string, unknown> | null>(null);
   const [nvidia, setNvidia] = createSignal<Record<string, unknown> | null>(null);
@@ -228,6 +248,22 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [inspectBusy, setInspectBusy] = createSignal(false);
   const [inspectError, setInspectError] = createSignal('');
   const [inspectReport, setInspectReport] = createSignal<ArtifactInspectReport | null>(null);
+
+  // Steer #30 Scientific & Systems Calculator Card state (/api/v5/calc/eval)
+  const [calcExprInput, setCalcExprInput] = createSignal('16 GiB in MB');
+  const [calcBusy, setCalcBusy] = createSignal(false);
+  const [calcResult, setCalcResult] = createSignal<CalcEvalResponse | null>(null);
+  const [calcTape, setCalcTape] = createSignal<CalcTapeEntry[]>([]);
+  const [calcCopied, setCalcCopied] = createSignal(false);
+
+  // Steer #30 OS/Desktop Readiness & WCAG 2.2 Design Auditor state (/api/v5/os/snapshot, /api/v5/design/audit)
+  const [osSnapshot, setOsSnapshot] = createSignal<Record<string, unknown> | null>(null);
+  const [designMode, setDesignMode] = createSignal<'path' | 'inline'>('path');
+  const [designPath, setDesignPath] = createSignal('ui/styles/tokens.css');
+  const [designInlineText, setDesignInlineText] = createSignal('');
+  const [designBusy, setDesignBusy] = createSignal(false);
+  const [designError, setDesignError] = createSignal('');
+  const [designReport, setDesignReport] = createSignal<Record<string, unknown> | null>(null);
 
   // AUD-25 Studio Capability Matrix state (Transport Reachability vs Service Health vs Capabilities)
   const [capRows, setCapRows] = createSignal<CapabilityMatrixRow[]>([]);
@@ -322,12 +358,13 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
 
   const loadSystem = async () => {
     setLoading(true);
-    const [sysRes, nvRes, compRes, supRes, fmtRes] = await Promise.all([
+    const [sysRes, nvRes, compRes, supRes, fmtRes, osRes] = await Promise.all([
       api.getSystemSnapshot(privacyMask()),
       api.getNvidiaHardware(),
       studioV5.getComputerStatus(),
       studioV5.getSuperStatus(),
       studioV5.inspectFormats(),
+      studioV5.getOsSnapshot(),
       probeCapabilitiesAndHealth(),
     ]);
     if (sysRes.ok) {
@@ -342,8 +379,155 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
     if (fmtRes.ok && Array.isArray(fmtRes.data.formats) && fmtRes.data.formats.length > 0) {
       setInspectFormats(fmtRes.data.formats);
     }
+    if (osRes.ok) {
+      const unwrapped =
+        osRes.data.snapshot && typeof osRes.data.snapshot === 'object'
+          ? (osRes.data.snapshot as Record<string, unknown>)
+          : (osRes.data as Record<string, unknown>);
+      setOsSnapshot(unwrapped);
+    }
     setLoading(false);
   };
+
+  const runCalcEvaluation = async (overrideExpr?: string) => {
+    if (calcBusy()) return;
+    const expr = (overrideExpr ?? calcExprInput()).trim();
+    if (!expr) return;
+    setCalcBusy(true);
+    setCalcCopied(false);
+    const res = await studioV5.evalCalc(expr);
+    setCalcBusy(false);
+    if (res.ok) {
+      setCalcResult(res.data);
+      if (res.data.ok) {
+        const formatted = res.data.formatted ?? String(res.data.value ?? '');
+        const unit = res.data.unit ? String(res.data.unit) : '';
+        setCalcTape((prev) => [
+          { expr, formatted, unit, tsIso: new Date().toISOString().slice(11, 19) },
+          ...prev.filter((e) => e.expr !== expr).slice(0, 5),
+        ]);
+      }
+    } else {
+      setCalcResult({ ok: false, expr, error: `${res.error.code}: ${res.error.message}` });
+    }
+  };
+
+  const runDesignAudit = async (overridePath?: string) => {
+    if (designBusy()) return;
+    const mode = overridePath ? 'path' : designMode();
+    const targetPath = (overridePath ?? designPath()).trim();
+    const content = designInlineText();
+    if (mode === 'path' && !targetPath) {
+      setDesignError('Enter a workspace CSS or JSON token path.');
+      return;
+    }
+    if (mode === 'inline' && !content.trim()) {
+      setDesignError('Paste CSS custom properties or JSON design tokens to audit.');
+      return;
+    }
+    setDesignBusy(true);
+    setDesignError('');
+    const res = await studioV5.auditDesignTokens(
+      mode === 'path'
+        ? { path: targetPath }
+        : { name: 'inline-tokens.css', content },
+    );
+    setDesignBusy(false);
+    if (res.ok) {
+      const raw = res.data;
+      const rep =
+        raw.report && typeof raw.report === 'object'
+          ? (raw.report as Record<string, unknown>)
+          : (raw as Record<string, unknown>);
+      setDesignReport(rep);
+    } else {
+      setDesignError(`Design audit failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const normalizedOs = createMemo(() => {
+    const s = osSnapshot();
+    if (!s) return null;
+    const shellsRaw = s.shellCapabilities ?? s.shell_capabilities;
+    const shells = Array.isArray(shellsRaw)
+      ? (shellsRaw as Array<Record<string, unknown>>).map((x) => ({
+          tool: String(x.tool ?? x.name ?? 'tool'),
+          available: Boolean(x.available),
+        }))
+      : [];
+    const browsersRaw = s.browserEnginesDetected ?? s.browser_engines_detected;
+    const browsers = Array.isArray(browsersRaw)
+      ? (browsersRaw as Array<Record<string, unknown>>).map((x) => ({
+          id: String(x.id ?? x.name ?? 'browser'),
+          name: String(x.name ?? x.id ?? 'Browser'),
+          installed: Boolean(x.installed),
+        }))
+      : [];
+    const cu = (s.computerUseReadiness ?? s.computer_use_readiness ?? {}) as Record<string, unknown>;
+    const guardsRaw = cu.safetyBoundaries ?? cu.safety_boundaries;
+    const safetyGuards = Array.isArray(guardsRaw) ? guardsRaw.map(String) : [];
+    const hints = (s.memoryAndRuntimeHints ?? s.memory_and_runtime_hints ?? {}) as Record<string, unknown>;
+    return {
+      osName: String(s.osName ?? s.os_name ?? 'windows'),
+      osFamily: String(s.osFamily ?? s.os_family ?? 'windows'),
+      osArch: String(s.osArch ?? s.os_arch ?? 'x86_64'),
+      cores: Number(s.cpuLogicalCores ?? s.cpu_logical_cores ?? 0) || 0,
+      pageSize: Number(s.pageSizeBytes ?? s.page_size_bytes ?? 4096) || 4096,
+      driveKind: String(s.cwdDriveKind ?? s.cwd_drive_kind ?? 'fixed'),
+      backend: String(cu.waylandOrWin32Backend ?? cu.wayland_or_win32_backend ?? 'win32_dwm_mica'),
+      uia: Boolean(cu.uiaServerAvailable ?? cu.uia_server_available),
+      webview2: Boolean(cu.webview2RuntimePresent ?? cu.webview2_runtime_present),
+      conpty: Boolean(cu.conptySupported ?? cu.conpty_supported),
+      dpiManifest: Boolean(cu.dpiAwareManifestPresent ?? cu.dpi_aware_manifest_present),
+      targetLayoutSafe: Boolean(hints.targetLayoutSafe ?? hints.target_layout_safe ?? true),
+      shells,
+      browsers,
+      safetyGuards,
+    };
+  });
+
+  const normalizedDesign = createMemo(() => {
+    const r = designReport();
+    if (!r) return null;
+    const score = Math.max(0, Math.min(100, Number(r.designScore ?? r.design_score ?? 0) || 0));
+    const pairsRaw = r.contrastPairs ?? r.contrast_pairs;
+    const pairs = Array.isArray(pairsRaw)
+      ? (pairsRaw as Array<Record<string, unknown>>)
+          .map((p) => ({
+            scope: String(p.scope ?? ':root'),
+            fg: String(p.foregroundToken ?? p.foreground_token ?? 'fg'),
+            bg: String(p.backgroundToken ?? p.background_token ?? 'bg'),
+            fgHex: String(p.foregroundHex ?? p.foreground_hex ?? '#FFFFFF'),
+            bgHex: String(p.backgroundHex ?? p.background_hex ?? '#000000'),
+            ratio: Number(p.contrastRatio ?? p.contrast_ratio ?? 0) || 0,
+            grade: String(p.wcagGrade ?? p.wcag_grade ?? 'FAIL'),
+            passesAa: Boolean(p.passesAa ?? p.passes_aa),
+            passesAaa: Boolean(p.passesAaa ?? p.passes_aaa),
+          }))
+          .sort((a, b) => a.ratio - b.ratio)
+      : [];
+    const cdnRaw = r.externalCdnUrls ?? r.external_cdn_urls;
+    const cdnUrls = Array.isArray(cdnRaw) ? cdnRaw.map(String) : [];
+    const recsRaw = r.recommendations;
+    const recommendations = Array.isArray(recsRaw) ? recsRaw.map(String) : [];
+    const worstRaw = r.worstContrastRatio ?? r.worst_contrast_ratio;
+    return {
+      sourceName: String(r.sourceName ?? r.source_name ?? 'tokens'),
+      tokensParsed: Number(r.tokensParsed ?? r.tokens_parsed ?? 0) || 0,
+      aaaCount: Number(r.aaaCount ?? r.aaa_count ?? 0) || 0,
+      aaCount: Number(r.aaCount ?? r.aa_count ?? 0) || 0,
+      aaLargeUiCount: Number(r.aaLargeUiCount ?? r.aa_large_ui_count ?? 0) || 0,
+      failCount: Number(r.failCount ?? r.fail_count ?? 0) || 0,
+      worstRatio: typeof worstRaw === 'number' ? worstRaw : null,
+      blurFilterCount: Number(r.backdropFilterCount ?? r.backdrop_filter_count ?? 0) || 0,
+      cdnUrls,
+      reducedMotion: Boolean(r.a11yReducedMotionSupported ?? r.a11y_reduced_motion_supported),
+      focusVisible: Boolean(r.a11yFocusVisibleSupported ?? r.a11y_focus_visible_supported),
+      score,
+      pairs,
+      recommendations,
+    };
+  });
 
   const runArtifactInspection = async (override?: {
     mode: 'path' | 'inline';
@@ -1504,6 +1688,576 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
           </div>
         </div>
       </div>
+
+      {/* Steer #30: Scientific & Systems Calculator Card */}
+      <section
+        data-testid="omnia-calc-card"
+        class="omnia-surface-panel rounded-lg p-4 space-y-3 border-[var(--border-accent)] min-w-0"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <Calculator class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+            <span class="font-bold text-[13px] text-[var(--ink-primary)]">
+              Scientific, Unit, Bitwise &amp; VRAM Calculator
+            </span>
+            <span class="omnia-badge font-mono-num text-[10px] text-[var(--accent-cyan)]">
+              POST /api/v5/calc/eval · Pure-Rust Deterministic
+            </span>
+          </div>
+          <Show when={calcTape().length > 0}>
+            <span class="font-mono-num text-[10.5px] text-[var(--ink-muted)]">
+              Tape: {calcTape().length}/6
+            </span>
+          </Show>
+        </div>
+
+        {/* 5 One-Click Systems & LLM Presets */}
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="font-mono-num text-[10.5px] text-[var(--ink-muted)]">Presets:</span>
+          <For each={CALC_PRESETS}>
+            {(preset) => (
+              <button
+                type="button"
+                disabled={calcBusy()}
+                class="omnia-btn px-2 py-0.5 text-[10.5px] font-mono-num"
+                onClick={() => {
+                  setCalcExprInput(preset);
+                  void runCalcEvaluation(preset);
+                }}
+              >
+                {preset}
+              </button>
+            )}
+          </For>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <input
+            type="text"
+            data-testid="omnia-calc-input"
+            aria-label="Calculator expression"
+            value={calcExprInput()}
+            onInput={(e) => setCalcExprInput(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void runCalcEvaluation();
+              }
+            }}
+            placeholder="16 GiB in MB · vram(7, 4, 8, 15) · 0xFF << 4"
+            class="flex-1 min-w-[220px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] font-mono-num text-[var(--ink-primary)]"
+          />
+          <button
+            type="button"
+            data-testid="omnia-calc-eval-btn"
+            disabled={calcBusy()}
+            class="omnia-btn omnia-btn-primary text-[11.5px] shrink-0"
+            onClick={() => void runCalcEvaluation()}
+          >
+            <Calculator class="w-3.5 h-3.5" />
+            <span>{calcBusy() ? 'Evaluating...' : 'Evaluate'}</span>
+          </button>
+        </div>
+
+        <Show when={calcResult()}>
+          {(res) => (
+            <div
+              data-testid="omnia-calc-output"
+              class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 text-[11.5px] font-mono-num min-w-0"
+            >
+              <Show
+                when={res().ok}
+                fallback={
+                  <div class="text-[var(--status-coral)]">
+                    Error: {res().error || 'Could not evaluate expression'}
+                  </div>
+                }
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-baseline gap-2 min-w-0">
+                    <span class="text-[var(--ink-muted)] truncate">{res().expr} =</span>
+                    <span class="text-[15px] font-bold text-[var(--status-emerald)]">
+                      {res().formatted ?? String(res().value ?? '')}
+                      {res().unit ? ` ${res().unit}` : ''}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="omnia-btn px-2 py-0.5 text-[10.5px]"
+                    onClick={() => {
+                      const txt = `${res().formatted ?? String(res().value ?? '')}${res().unit ? ` ${res().unit}` : ''}`;
+                      void navigator.clipboard?.writeText(txt).catch(() => {});
+                      setCalcCopied(true);
+                    }}
+                  >
+                    <Copy class="w-3 h-3" />
+                    <span>{calcCopied() ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                <Show when={res().bases}>
+                  {(bases) => (
+                    <div
+                      data-testid="omnia-calc-bases"
+                      class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px]"
+                    >
+                      <div class="px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] truncate">
+                        <span class="text-[var(--ink-muted)] mr-1">DEC</span>
+                        <strong class="text-[var(--ink-primary)]">{bases().dec}</strong>
+                      </div>
+                      <div class="px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] truncate">
+                        <span class="text-[var(--ink-muted)] mr-1">HEX</span>
+                        <strong class="text-[var(--accent-cyan)]">{bases().hex}</strong>
+                      </div>
+                      <div class="px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] truncate">
+                        <span class="text-[var(--ink-muted)] mr-1">BIN</span>
+                        <strong class="text-[var(--accent-amber)]">{bases().bin}</strong>
+                      </div>
+                      <div class="px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] truncate">
+                        <span class="text-[var(--ink-muted)] mr-1">OCT</span>
+                        <strong class="text-[var(--status-emerald)]">{bases().oct}</strong>
+                      </div>
+                    </div>
+                  )}
+                </Show>
+
+                <Show when={Array.isArray(res().steps) && res().steps!.length > 0}>
+                  <div class="flex flex-wrap gap-1.5 text-[10px]">
+                    <For each={res().steps}>
+                      {(st) => (
+                        <span class="omnia-badge text-[var(--ink-secondary)]">
+                          {st.label}: {st.value}
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </Show>
+            </div>
+          )}
+        </Show>
+
+        {/* History Tape (last 6 evaluations) */}
+        <Show when={calcTape().length > 0}>
+          <div data-testid="omnia-calc-tape" class="space-y-1 text-[11px] font-mono-num">
+            <div class="text-[10px] uppercase font-semibold text-[var(--ink-muted)]">Recent Tape (last 6)</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+              <For each={calcTape()}>
+                {(entry) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCalcExprInput(entry.expr);
+                      void runCalcEvaluation(entry.expr);
+                    }}
+                    class="px-2.5 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-accent)] flex items-center justify-between gap-2 text-left cursor-pointer min-w-0"
+                  >
+                    <span class="truncate text-[var(--ink-secondary)]">{entry.expr}</span>
+                    <span class="shrink-0 text-[var(--status-emerald)] font-semibold">
+                      = {entry.formatted}
+                      {entry.unit ? ` ${entry.unit}` : ''}
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+      </section>
+
+      {/* Steer #30: OS / Desktop Readiness & WCAG 2.2 Design Auditor Card */}
+      <section
+        data-testid="omnia-os-design-card"
+        class="omnia-surface-panel rounded-lg p-4 space-y-4 border-[var(--border-accent)] min-w-0"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <Monitor class="w-4 h-4 text-[var(--status-emerald)] shrink-0" />
+            <span class="font-bold text-[13px] text-[var(--ink-primary)]">
+              OS / Desktop Readiness &amp; WCAG 2.2 Design Auditor
+            </span>
+            <span class="omnia-badge font-mono-num text-[10px] text-[var(--status-emerald)]">
+              Read-Only · Zero OAuth/Cookie Reads
+            </span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 min-w-0">
+          {/* Left: OS / Desktop / Browser / Computer-Use Readiness */}
+          <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2.5 text-[11.5px] font-mono-num min-w-0">
+            <div class="font-semibold text-[12px] text-[var(--ink-primary)] flex items-center justify-between gap-2">
+              <span>OS, Browser Engines &amp; Computer-Use Safety Posture</span>
+              <span class="omnia-badge text-[10px] text-[var(--accent-cyan)]">GET /api/v5/os/snapshot</span>
+            </div>
+            <Show
+              when={normalizedOs()}
+              fallback={
+                <div class="text-[var(--ink-muted)]">
+                  OS snapshot loads when omnia-studio.exe serves /api/v5/os/snapshot.
+                </div>
+              }
+            >
+              {(os) => (
+                <div class="space-y-2.5 min-w-0">
+                  <div class="flex flex-wrap gap-1.5 text-[10.5px]">
+                    <span class="omnia-badge text-[var(--ink-primary)]">
+                      {os().osName} / {os().osArch}
+                    </span>
+                    <span class="omnia-badge text-[var(--accent-cyan)]">{os().cores} logical cores</span>
+                    <span class="omnia-badge text-[var(--ink-secondary)]">Backend: {os().backend}</span>
+                    <span class="omnia-badge text-[var(--ink-secondary)]">Drive: {os().driveKind}</span>
+                    <span
+                      class="omnia-badge"
+                      classList={{
+                        'text-[var(--status-emerald)]': os().targetLayoutSafe,
+                        'text-[var(--status-coral)]': !os().targetLayoutSafe,
+                      }}
+                    >
+                      Target Isolation: {os().targetLayoutSafe ? 'SAFE' : 'WARN'}
+                    </span>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="text-[10px] uppercase text-[var(--ink-muted)]">
+                      Browser Engines ({os().browsers.filter((b) => b.installed).length}/{os().browsers.length})
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                      <For each={os().browsers}>
+                        {(b) => (
+                          <span
+                            class="omnia-badge text-[10px]"
+                            classList={{
+                              'text-[var(--status-emerald)]': b.installed,
+                              'text-[var(--ink-muted)]': !b.installed,
+                            }}
+                          >
+                            {b.name}: {b.installed ? 'FOUND' : 'ABSENT'}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="text-[10px] uppercase text-[var(--ink-muted)]">
+                      CLI Toolchain ({os().shells.filter((t) => t.available).length}/{os().shells.length})
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                      <For each={os().shells}>
+                        {(sh) => (
+                          <span
+                            class="omnia-badge text-[10px]"
+                            classList={{
+                              'text-[var(--accent-cyan)]': sh.available,
+                              'text-[var(--ink-muted)]': !sh.available,
+                            }}
+                          >
+                            {sh.tool} {sh.available ? 'OK' : '—'}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="text-[10px] uppercase text-[var(--ink-muted)]">
+                      Desktop &amp; Computer-Use Safety Guards
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                      <span class="omnia-badge text-[10px] text-[var(--status-emerald)]">
+                        UIA: {os().uia ? 'READY' : 'OFF'}
+                      </span>
+                      <span class="omnia-badge text-[10px] text-[var(--status-emerald)]">
+                        WebView2: {os().webview2 ? 'READY' : 'OFF'}
+                      </span>
+                      <span class="omnia-badge text-[10px] text-[var(--status-emerald)]">
+                        ConPTY: {os().conpty ? 'READY' : 'OFF'}
+                      </span>
+                      <span class="omnia-badge text-[10px] text-[var(--accent-cyan)]">
+                        DPI Manifest: {os().dpiManifest ? 'YES' : 'NO'}
+                      </span>
+                      <For each={os().safetyGuards}>
+                        {(guard) => (
+                          <span class="omnia-badge text-[10px] text-[var(--accent-amber)] border-[var(--accent-amber)]">
+                            {guard}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Show>
+          </div>
+
+          {/* Right: Live WCAG 2.2 Design Token Auditor */}
+          <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2.5 text-[11.5px] font-mono-num min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-semibold text-[12px] text-[var(--ink-primary)] flex items-center gap-1.5">
+                <Palette class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
+                <span>WCAG 2.2 Design Token Auditor</span>
+              </span>
+              <div class="omp-segmented text-[10.5px]">
+                <button
+                  type="button"
+                  aria-pressed={designMode() === 'path'}
+                  onClick={() => setDesignMode('path')}
+                >
+                  File Path
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={designMode() === 'inline'}
+                  onClick={() => setDesignMode('inline')}
+                >
+                  Inline CSS/JSON
+                </button>
+              </div>
+            </div>
+
+            <Show
+              when={designMode() === 'path'}
+              fallback={
+                <div class="space-y-1.5">
+                  <textarea
+                    rows={3}
+                    data-testid="omnia-design-inline-input"
+                    aria-label="Inline CSS or JSON design tokens"
+                    value={designInlineText()}
+                    onInput={(e) => setDesignInlineText(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        void runDesignAudit();
+                      }
+                    }}
+                    placeholder=":root { --bg-canvas: #0c0e14; --ink-primary: #f1f5f9; }"
+                    class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1.5 text-[11px] text-[var(--ink-primary)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="omnia-design-audit-run"
+                    disabled={designBusy()}
+                    class="omnia-btn omnia-btn-primary text-[11px]"
+                    onClick={() => void runDesignAudit()}
+                  >
+                    <span>{designBusy() ? 'Auditing...' : 'Run Audit'}</span>
+                  </button>
+                </div>
+              }
+            >
+              <div class="space-y-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    data-testid="omnia-design-path-input"
+                    aria-label="Design token stylesheet path"
+                    value={designPath()}
+                    onInput={(e) => setDesignPath(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void runDesignAudit();
+                      }
+                    }}
+                    class="flex-1 min-w-[160px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] text-[var(--ink-primary)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="omnia-design-audit-run"
+                    disabled={designBusy()}
+                    class="omnia-btn omnia-btn-primary text-[11px] shrink-0"
+                    onClick={() => void runDesignAudit()}
+                  >
+                    <span>{designBusy() ? 'Auditing...' : 'Run Audit'}</span>
+                  </button>
+                </div>
+                <div class="flex flex-wrap gap-1 text-[10px]">
+                  <button
+                    type="button"
+                    class="omnia-btn px-1.5 py-0.5 text-[10px]"
+                    onClick={() => {
+                      setDesignPath('ui/styles/tokens.css');
+                      void runDesignAudit('ui/styles/tokens.css');
+                    }}
+                  >
+                    ui/styles/tokens.css
+                  </button>
+                  <button
+                    type="button"
+                    class="omnia-btn px-1.5 py-0.5 text-[10px]"
+                    onClick={() => {
+                      setDesignPath('ui-v5/src/styles/tokens.css');
+                      void runDesignAudit('ui-v5/src/styles/tokens.css');
+                    }}
+                  >
+                    ui-v5/src/styles/tokens.css
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={designError()}>
+              <div class="px-2.5 py-1 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[10.5px] text-[var(--status-coral)]">
+                {maskText(designError(), privacyMask())}
+              </div>
+            </Show>
+
+            <Show when={normalizedDesign()}>
+              {(rep) => {
+                const radius = 26;
+                const circumference = 2 * Math.PI * radius;
+                const dashOffset = () => circumference * (1 - rep().score / 100);
+                const gaugeStroke = () =>
+                  rep().score >= 85
+                    ? 'var(--status-emerald)'
+                    : rep().score >= 60
+                      ? 'var(--accent-amber)'
+                      : 'var(--status-coral)';
+                return (
+                  <div data-testid="omnia-design-audit-report" class="space-y-2.5 pt-1 min-w-0">
+                    <div class="flex flex-wrap items-center gap-3">
+                      {/* Pure-SVG Design Score Gauge (0..100) */}
+                      <svg
+                        data-testid="omnia-design-score-svg"
+                        role="img"
+                        aria-label={`WCAG design score ${rep().score} out of 100`}
+                        viewBox="0 0 68 68"
+                        class="w-16 h-16 shrink-0"
+                      >
+                        <circle
+                          cx="34"
+                          cy="34"
+                          r={radius}
+                          fill="none"
+                          stroke="var(--border-subtle)"
+                          stroke-width="6"
+                        />
+                        <circle
+                          cx="34"
+                          cy="34"
+                          r={radius}
+                          fill="none"
+                          stroke={gaugeStroke()}
+                          stroke-width="6"
+                          stroke-linecap="round"
+                          stroke-dasharray={String(circumference)}
+                          stroke-dashoffset={String(dashOffset())}
+                          transform="rotate(-90 34 34)"
+                        />
+                        <text
+                          x="34"
+                          y="37"
+                          text-anchor="middle"
+                          fill="var(--ink-primary)"
+                          font-size="14"
+                          font-weight="700"
+                        >
+                          {rep().score}
+                        </text>
+                        <text
+                          x="34"
+                          y="49"
+                          text-anchor="middle"
+                          fill="var(--ink-muted)"
+                          font-size="8"
+                        >
+                          /100
+                        </text>
+                      </svg>
+
+                      <div class="flex-1 min-w-0 flex flex-wrap gap-1.5 text-[10px]">
+                        <span class="omnia-badge text-[var(--ink-primary)]">Tokens: {rep().tokensParsed}</span>
+                        <span class="omnia-badge text-[var(--status-emerald)]">AAA: {rep().aaaCount}</span>
+                        <span class="omnia-badge text-[var(--accent-cyan)]">AA: {rep().aaCount}</span>
+                        <span
+                          class="omnia-badge"
+                          classList={{
+                            'text-[var(--status-coral)] border-[var(--status-coral)] font-bold': rep().failCount > 0,
+                            'text-[var(--status-emerald)]': rep().failCount === 0,
+                          }}
+                        >
+                          FAIL: {rep().failCount}
+                        </span>
+                        <Show when={rep().worstRatio !== null}>
+                          <span class="omnia-badge text-[var(--ink-secondary)]">
+                            Worst: {rep().worstRatio!.toFixed(2)}:1
+                          </span>
+                        </Show>
+                        <span
+                          class="omnia-badge"
+                          classList={{
+                            'text-[var(--status-coral)] border-[var(--status-coral)]': rep().blurFilterCount > 0,
+                            'text-[var(--status-emerald)]': rep().blurFilterCount === 0,
+                          }}
+                        >
+                          Blur-Filter Warn: {rep().blurFilterCount}
+                        </span>
+                        <span
+                          class="omnia-badge"
+                          classList={{
+                            'text-[var(--status-coral)] border-[var(--status-coral)]': rep().cdnUrls.length > 0,
+                            'text-[var(--status-emerald)]': rep().cdnUrls.length === 0,
+                          }}
+                        >
+                          CDN Warn: {rep().cdnUrls.length}
+                        </span>
+                        <span class="omnia-badge text-[var(--ink-secondary)]">
+                          Reduced-Motion: {rep().reducedMotion ? 'YES' : 'NO'}
+                        </span>
+                        <span class="omnia-badge text-[var(--ink-secondary)]">
+                          Focus-Visible: {rep().focusVisible ? 'YES' : 'NO'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <Show when={rep().pairs.length > 0}>
+                      <div class="flex flex-wrap gap-1 max-h-28 overflow-y-auto text-[10px]">
+                        <For each={rep().pairs.slice(0, 12)}>
+                          {(pair) => (
+                            <span
+                              class="omnia-badge inline-flex items-center gap-1"
+                              classList={{
+                                'text-[var(--status-emerald)]': pair.passesAaa,
+                                'text-[var(--accent-cyan)]': !pair.passesAaa && pair.passesAa,
+                                'text-[var(--status-coral)] border-[var(--status-coral)]': !pair.passesAa,
+                              }}
+                              title={`${pair.scope}: ${pair.fg} (${pair.fgHex}) on ${pair.bg} (${pair.bgHex})`}
+                            >
+                              <span
+                                class="inline-block w-2.5 h-2.5 rounded-sm border border-[var(--border-strong)]"
+                                style={{ 'background-color': pair.bgHex }}
+                              />
+                              <span
+                                class="inline-block w-2.5 h-2.5 rounded-sm border border-[var(--border-strong)]"
+                                style={{ 'background-color': pair.fgHex }}
+                              />
+                              <span>
+                                {pair.fg} · {pair.ratio.toFixed(1)}:1 {pair.grade}
+                              </span>
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+
+                    <Show when={rep().recommendations.length > 0}>
+                      <ul class="list-disc pl-4 space-y-0.5 text-[10.5px] text-[var(--ink-secondary)]">
+                        <For each={rep().recommendations.slice(0, 4)}>
+                          {(rec) => <li>{maskText(rec, privacyMask())}</li>}
+                        </For>
+                      </ul>
+                    </Show>
+                  </div>
+                );
+              }}
+            </Show>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

@@ -260,6 +260,38 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "calc" => match run_calc_cmd(&args[1..]) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("omnia calc error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
+        "search" => match run_search_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("omnia search error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
+        "os-probe" => match run_os_probe_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("omnia os-probe error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
+        "design-audit" => match run_design_audit_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!(
+                    "omnia design-audit error: {}",
+                    redact_secrets(&format!("{e:#}"))
+                );
+                ExitCode::FAILURE
+            }
+        },
         "arena" => match run_arena_cmd(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -321,6 +353,10 @@ USAGE:
   omnia super <plan|run|capabilities|status|audit|complete> [--cwd <dir>] [--json]
   omnia profile [status|show|set <key> <value>|reset] [--json]
   omnia inspect <path> [--json] [--max-bytes <n>] | omnia inspect --formats [--json]
+  omnia calc <expr...> [--precision N] [--capabilities] [--json]
+  omnia search <query...> [--scope all|code|memory|graph|skills] [--limit N] [--cwd <dir>] [--json]
+  omnia os-probe [--cwd <dir>] [--json]
+  omnia design-audit <path> [--json]
   omnia rewind --workspace <dir> --turn <n> [--session <id>] [--preview]
   omnia net [--dns] [--proxy] [--all] [--full|--exhaustive] [--single-stream] [--radar] [--trace <host>] [--custom-dns <ip>] [--custom-host <host>] [--monitor] [--offline] [--json] [--privacy-mask]
   omnia speedtest [--quick | --standard | --exhaustive | --full] [--single-stream] [--url <override>] [--json] [--privacy-mask]
@@ -438,6 +474,7 @@ fn extract_positional_prompt(args: &[String]) -> Option<String> {
         "--max-bytes",
         "--patch",
         "--profile-file",
+        "--precision",
     ];
     let mut i = 0;
     let mut positionals = Vec::new();
@@ -1944,7 +1981,7 @@ fn run_skills_cmd(args: &[String]) -> Result<()> {
 fn run_mcp_cmd(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 9 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect"
+            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 10 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc"
         );
         return Ok(());
     }
@@ -2333,7 +2370,7 @@ fn run_super_workflow_cmd(mode: &str, args: &[String]) -> ExitCode {
 fn run_super_dispatch_cmd(args: &[String]) -> ExitCode {
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia super <plan|run|capabilities|status|audit|complete> [--cwd <dir>] [--json]"
+            "Usage: omnia super <plan|run|capabilities|status|workspaces|switch|audit|complete> [--cwd <dir>] [--all] [--json]"
         );
         return ExitCode::SUCCESS;
     }
@@ -2342,6 +2379,70 @@ fn run_super_dispatch_cmd(args: &[String]) -> ExitCode {
     match sub {
         "plan" => run_super_workflow_cmd("super_plan", rest),
         "run" => run_super_workflow_cmd("super_run", rest),
+        "workspaces" | "list" | "ls" => {
+            let workspace = resolve_workspace_arg(rest);
+            let json_out = rest.iter().any(|a| a == "--json");
+            let rep = super_cmds::list_registered_workspaces(&[workspace]);
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!(
+                    "Omnia Multi-Root Super Workspaces ({} tracked, {} active) | focus={}",
+                    rep["totalCount"].as_u64().unwrap_or(0),
+                    rep["activeCount"].as_u64().unwrap_or(0),
+                    rep["activeWorkspace"].as_str().unwrap_or("(none)")
+                );
+                if let Some(arr) = rep["workspaces"].as_array() {
+                    for w in arr {
+                        println!(
+                            "  [{}] {:<10} streak={}/{}  {}",
+                            if w["active"].as_bool().unwrap_or(false) { "ACTIVE" } else { " idle " },
+                            w["mode"].as_str().unwrap_or("idle"),
+                            w["auditStreak"].as_u64().unwrap_or(0),
+                            w["requiredAuditStreak"].as_u64().unwrap_or(3),
+                            w["path"].as_str().unwrap_or("-")
+                        );
+                    }
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        "switch" | "use" => {
+            let workspace = resolve_workspace_arg(rest);
+            let json_out = rest.iter().any(|a| a == "--json");
+            let target = extract_positional_prompt(rest)
+                .unwrap_or_else(|| workspace.display().to_string());
+            match super_cmds::set_active_super_workspace(&target, &[workspace]) {
+                Ok(resolved) => {
+                    let st = super_cmds::read_engine_state(&resolved);
+                    if json_out {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "ok": true,
+                                "activeWorkspace": resolved.display().to_string(),
+                                "state": st,
+                            }))
+                            .unwrap_or_else(|_| "{}".into())
+                        );
+                    } else {
+                        println!(
+                            "Switched focused Super workspace -> {} (mode={})",
+                            resolved.display(),
+                            st.mode
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("omnia super switch error: {}", redact_secrets(&format!("{e:#}")));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "capabilities" | "caps" => {
             let workspace = resolve_workspace_arg(rest);
             let json_out = rest.iter().any(|a| a == "--json");
@@ -2379,6 +2480,35 @@ fn run_super_dispatch_cmd(args: &[String]) -> ExitCode {
         "status" => {
             let workspace = resolve_workspace_arg(rest);
             let json_out = rest.iter().any(|a| a == "--json");
+            if rest.iter().any(|a| a == "--all") {
+                let rep = super_cmds::list_registered_workspaces(&[workspace]);
+                if json_out {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                    );
+                } else {
+                    println!(
+                        "Omnia Multi-Root Super Status ({} tracked, {} active) | focus={}",
+                        rep["totalCount"].as_u64().unwrap_or(0),
+                        rep["activeCount"].as_u64().unwrap_or(0),
+                        rep["activeWorkspace"].as_str().unwrap_or("(none)")
+                    );
+                    if let Some(arr) = rep["workspaces"].as_array() {
+                        for w in arr {
+                            println!(
+                                "  [{}] {:<10} streak={}/{}  {}",
+                                if w["active"].as_bool().unwrap_or(false) { "ACTIVE" } else { " idle " },
+                                w["mode"].as_str().unwrap_or("idle"),
+                                w["auditStreak"].as_u64().unwrap_or(0),
+                                w["requiredAuditStreak"].as_u64().unwrap_or(3),
+                                w["path"].as_str().unwrap_or("-")
+                            );
+                        }
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
             let state = super_cmds::read_engine_state(&workspace);
             let path = super_cmds::engine_state_path(&workspace);
             let payload = json!({
@@ -2429,11 +2559,22 @@ fn run_super_dispatch_cmd(args: &[String]) -> ExitCode {
         }
         "complete" => {
             let workspace = resolve_workspace_arg(rest);
-            let status = arg_value(rest, "--status").unwrap_or_else(|| "completed".into());
+            let force = rest.iter().any(|a| a == "--force");
+            let cancel = rest.iter().any(|a| a == "--cancel");
+            if rest.iter().any(|a| a == "--all") {
+                let rep = super_cmds::complete_all_super_workspaces(cancel, force, &[workspace]);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                );
+                return ExitCode::SUCCESS;
+            }
+            let status = arg_value(rest, "--status").unwrap_or_else(|| {
+                if cancel { "cancelled".into() } else { "completed".into() }
+            });
             let reason = arg_value(rest, "--reason")
                 .or_else(|| extract_positional_prompt(rest))
                 .unwrap_or_default();
-            let force = rest.iter().any(|a| a == "--force");
             let os_opt = open_cli_artifact_os(&workspace).ok();
             match super_cmds::complete_super_workflow(
                 &workspace,
@@ -2665,6 +2806,628 @@ fn run_inspect_cmd(args: &[String]) -> Result<()> {
         for line in super_cmds::format_artifact_inspect_summary_lines(&val) {
             println!("{line}");
         }
+    }
+    Ok(())
+}
+
+fn run_calc_cmd(args: &[String]) -> Result<bool> {
+    use omnia_core::calc_engine::{calc_capabilities_json, eval_request, CalcRequest};
+
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Usage: omnia calc <expr...> [--precision N] [--capabilities] [--json]");
+        return Ok(true);
+    }
+    let json_out = args.iter().any(|a| a == "--json");
+    if args.iter().any(|a| a == "--capabilities") {
+        let caps = calc_capabilities_json();
+        println!("{}", serde_json::to_string_pretty(&caps)?);
+        return Ok(true);
+    }
+    let precision = match arg_value(args, "--precision") {
+        Some(raw) => Some(raw.parse::<usize>().context("invalid integer for --precision")?),
+        None => None,
+    };
+    let mut expr_parts: Vec<&str> = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            expr_parts.extend(args[i + 1..].iter().map(String::as_str));
+            break;
+        }
+        if a == "--precision" {
+            i += 2;
+            continue;
+        }
+        if a == "--json" || a == "--capabilities" || a.starts_with("--precision=") {
+            i += 1;
+            continue;
+        }
+        expr_parts.push(a);
+        i += 1;
+    }
+    let expr = expr_parts.join(" ");
+    if expr.trim().is_empty() {
+        bail!("omnia calc requires an expression (or --capabilities)");
+    }
+    let res = eval_request(&CalcRequest { expr, precision });
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+        return Ok(res.ok);
+    }
+    if !res.ok {
+        eprintln!(
+            "omnia calc error: {}",
+            res.error.as_deref().unwrap_or("evaluation failed")
+        );
+        return Ok(false);
+    }
+    if let Some(ref u) = res.unit {
+        println!("{} {u}", res.formatted);
+    } else {
+        println!("{}", res.formatted);
+    }
+    if let Some(ref b) = res.bases {
+        println!(
+            "  bases: dec={} | hex={} | bin={} | oct={}",
+            b.dec, b.hex, b.bin, b.oct
+        );
+    }
+    for s in res.steps.iter().take(6) {
+        println!("  step : {} => {}", s.label, s.value);
+    }
+    Ok(true)
+}
+
+fn collect_bounded_files(
+    root: &std::path::Path,
+    rel_subdirs: &[&str],
+    exts: &[&str],
+    max_depth: usize,
+    max_files: usize,
+) -> Vec<PathBuf> {
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "target",
+        "node_modules",
+        "build",
+        "dist",
+        "__pycache__",
+        ".next",
+        ".vite",
+    ];
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = Vec::new();
+    if rel_subdirs.is_empty() {
+        stack.push((root.to_path_buf(), 0));
+    } else {
+        for sub in rel_subdirs {
+            let p = root.join(sub);
+            if p.is_file() {
+                out.push(p);
+            } else if p.is_dir() {
+                stack.push((p, 0));
+            }
+        }
+    }
+    while let Some((dir, depth)) = stack.pop() {
+        if out.len() >= max_files {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        children.sort();
+        for path in children {
+            if out.len() >= max_files {
+                break;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if depth < max_depth {
+                    let name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+                    if !SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(name)) {
+                        stack.push((path, depth + 1));
+                    }
+                }
+            } else if meta.is_file() && meta.len() <= 131_072 {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if exts.is_empty() || exts.iter().any(|e| *e == ext) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn file_ebbinghaus_freshness(path: &std::path::Path) -> f64 {
+    let now = std::time::SystemTime::now();
+    let age_days = fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|mt| now.duration_since(mt).ok())
+        .map_or(0.0, |d| d.as_secs_f64() / 86_400.0);
+    let decay = (-age_days.max(0.0) / 30.0).exp();
+    (decay * 10_000.0).round() / 10_000.0
+}
+
+fn score_text_tokens(text_lower: &str, path_lower: &str, tokens: &[String]) -> f64 {
+    let mut score = 0.0f64;
+    for tok in tokens {
+        if path_lower.contains(tok.as_str()) {
+            score += 4.0;
+        }
+        let hits = text_lower.matches(tok.as_str()).take(12).count();
+        if hits > 0 {
+            score += 1.0 + (hits as f64).ln_1p();
+        }
+    }
+    score
+}
+
+fn find_first_matching_line(content: &str, tokens: &[String], symbol_only: bool) -> Option<(usize, String)> {
+    const SYM_PREFIXES: &[&str] = &[
+        "pub fn ",
+        "fn ",
+        "pub async fn ",
+        "async fn ",
+        "pub struct ",
+        "struct ",
+        "pub enum ",
+        "enum ",
+        "pub trait ",
+        "trait ",
+        "impl ",
+        "export function ",
+        "export const ",
+        "class ",
+        "def ",
+    ];
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if symbol_only && !SYM_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
+            continue;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if tokens.iter().any(|t| low.contains(t.as_str())) {
+            let preview: String = trimmed.chars().take(120).collect();
+            return Some((idx + 1, redact_secrets(&preview)));
+        }
+    }
+    None
+}
+
+/// Deterministic bounded 4-way RRF Omni-Search across workspace code, memory/governance docs,
+/// symbol/graph headers, and `.agents/skills/*/SKILL.md` with Ebbinghaus freshness scoring.
+pub(crate) fn run_omni_rrf_search(
+    workspace: &std::path::Path,
+    query: &str,
+    scope: &str,
+    limit: usize,
+) -> serde_json::Value {
+    use std::collections::BTreeMap;
+
+    let clean_ws = sanitize_windows_path(workspace);
+    let capped_limit = limit.clamp(1, 50);
+    let scope_norm = scope.trim().to_ascii_lowercase();
+    let tokens: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() >= 2)
+        .take(12)
+        .collect();
+    if tokens.is_empty() {
+        return json!({
+            "ok": true,
+            "query": query,
+            "scope": scope_norm,
+            "workspace": clean_ws.display().to_string(),
+            "limit": capped_limit,
+            "totalCandidates": 0,
+            "laneCounts": { "code": 0, "memory": 0, "graph": 0, "skills": 0 },
+            "hits": []
+        });
+    }
+
+    let want_all = scope_norm.is_empty() || scope_norm == "all";
+    let want_code = want_all || scope_norm == "code";
+    let want_memory = want_all || scope_norm == "memory";
+    let want_graph = want_all || scope_norm == "graph";
+    let want_skills = want_all || scope_norm == "skills";
+
+    struct LaneHit {
+        rel_path: String,
+        raw_score: f64,
+        freshness: f64,
+        line: usize,
+        snippet: String,
+    }
+
+    let make_rel = |p: &std::path::Path| -> String {
+        p.strip_prefix(&clean_ws)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+
+    let mut code_hits: Vec<LaneHit> = Vec::new();
+    let mut graph_hits: Vec<LaneHit> = Vec::new();
+    if want_code || want_graph {
+        let code_files = collect_bounded_files(
+            &clean_ws,
+            &[],
+            &["rs", "ts", "tsx", "js", "mjs", "py", "ps1", "css", "toml", "json"],
+            4,
+            500,
+        );
+        for fp in code_files {
+            let Ok(content) = fs::read_to_string(&fp) else {
+                continue;
+            };
+            let rel = make_rel(&fp);
+            let rel_low = rel.to_ascii_lowercase();
+            let low = content.to_ascii_lowercase();
+            let freshness = file_ebbinghaus_freshness(&fp);
+            if want_code {
+                let sc = score_text_tokens(&low, &rel_low, &tokens);
+                if sc > 0.0 {
+                    let (line, snippet) = find_first_matching_line(&content, &tokens, false)
+                        .unwrap_or_else(|| (1, rel.clone()));
+                    code_hits.push(LaneHit {
+                        rel_path: rel.clone(),
+                        raw_score: sc,
+                        freshness,
+                        line,
+                        snippet,
+                    });
+                }
+            }
+            if want_graph {
+                if let Some((line, snippet)) = find_first_matching_line(&content, &tokens, true) {
+                    let sc = score_text_tokens(&snippet.to_ascii_lowercase(), &rel_low, &tokens)
+                        + 2.0;
+                    graph_hits.push(LaneHit {
+                        rel_path: rel,
+                        raw_score: sc,
+                        freshness,
+                        line,
+                        snippet,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut memory_hits: Vec<LaneHit> = Vec::new();
+    if want_memory {
+        let mem_files = collect_bounded_files(
+            &clean_ws,
+            &[
+                "docs/workspace",
+                "docs/handoff",
+                "docs/research",
+                ".agents/memory",
+                "AGENTS.md",
+                "README.md",
+            ],
+            &["md", "txt"],
+            3,
+            200,
+        );
+        for fp in mem_files {
+            let Ok(content) = fs::read_to_string(&fp) else {
+                continue;
+            };
+            let rel = make_rel(&fp);
+            let rel_low = rel.to_ascii_lowercase();
+            let low = content.to_ascii_lowercase();
+            let freshness = file_ebbinghaus_freshness(&fp);
+            let sc = score_text_tokens(&low, &rel_low, &tokens) * (0.7 + 0.3 * freshness);
+            if sc > 0.0 {
+                let (line, snippet) = find_first_matching_line(&content, &tokens, false)
+                    .unwrap_or_else(|| (1, rel.clone()));
+                memory_hits.push(LaneHit {
+                    rel_path: rel,
+                    raw_score: sc,
+                    freshness,
+                    line,
+                    snippet,
+                });
+            }
+        }
+    }
+
+    let mut skill_hits: Vec<LaneHit> = Vec::new();
+    if want_skills {
+        let skill_files =
+            collect_bounded_files(&clean_ws, &[".agents/skills"], &["md"], 3, 200);
+        for fp in skill_files {
+            let Ok(content) = fs::read_to_string(&fp) else {
+                continue;
+            };
+            let rel = make_rel(&fp);
+            let rel_low = rel.to_ascii_lowercase();
+            let low = content.to_ascii_lowercase();
+            let freshness = file_ebbinghaus_freshness(&fp);
+            let sc = score_text_tokens(&low, &rel_low, &tokens);
+            if sc > 0.0 {
+                let (line, snippet) = find_first_matching_line(&content, &tokens, false)
+                    .unwrap_or_else(|| (1, rel.clone()));
+                skill_hits.push(LaneHit {
+                    rel_path: rel,
+                    raw_score: sc,
+                    freshness,
+                    line,
+                    snippet,
+                });
+            }
+        }
+    }
+
+    let lane_counts = json!({
+        "code": code_hits.len(),
+        "memory": memory_hits.len(),
+        "graph": graph_hits.len(),
+        "skills": skill_hits.len(),
+    });
+
+    struct FusedEntry {
+        rrf_score: f64,
+        freshness: f64,
+        lanes: Vec<String>,
+        line: usize,
+        snippet: String,
+    }
+    let mut fused: BTreeMap<String, FusedEntry> = BTreeMap::new();
+    for (lane_name, mut hits) in [
+        ("code", code_hits),
+        ("memory", memory_hits),
+        ("graph", graph_hits),
+        ("skills", skill_hits),
+    ] {
+        hits.sort_by(|a, b| {
+            b.raw_score
+                .total_cmp(&a.raw_score)
+                .then_with(|| a.rel_path.cmp(&b.rel_path))
+        });
+        for (idx, h) in hits.into_iter().take(60).enumerate() {
+            let contrib = (1.0 / (60.0 + (idx + 1) as f64)) * (0.85 + 0.15 * h.freshness);
+            let entry = fused.entry(h.rel_path).or_insert_with(|| FusedEntry {
+                rrf_score: 0.0,
+                freshness: h.freshness,
+                lanes: Vec::new(),
+                line: h.line,
+                snippet: h.snippet.clone(),
+            });
+            entry.rrf_score += contrib;
+            if !entry.lanes.iter().any(|l| l == lane_name) {
+                entry.lanes.push(lane_name.to_string());
+            }
+        }
+    }
+
+    let total_candidates = fused.len();
+    let mut ranked: Vec<(String, FusedEntry)> = fused.into_iter().collect();
+    ranked.sort_by(|a, b| {
+        b.1.rrf_score
+            .total_cmp(&a.1.rrf_score)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    let hits_json: Vec<serde_json::Value> = ranked
+        .into_iter()
+        .take(capped_limit)
+        .enumerate()
+        .map(|(i, (path, e))| {
+            json!({
+                "rank": i + 1,
+                "rrfScore": (e.rrf_score * 100_000.0).round() / 100_000.0,
+                "freshness": e.freshness,
+                "lanes": e.lanes,
+                "path": path,
+                "line": e.line,
+                "snippet": e.snippet,
+            })
+        })
+        .collect();
+
+    json!({
+        "ok": true,
+        "query": query,
+        "scope": if want_all { "all" } else { scope_norm.as_str() },
+        "workspace": clean_ws.display().to_string(),
+        "limit": capped_limit,
+        "totalCandidates": total_candidates,
+        "laneCounts": lane_counts,
+        "hits": hits_json,
+    })
+}
+
+fn run_search_cmd(args: &[String]) -> Result<()> {
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Usage: omnia search <query...> [--scope all|code|memory|graph|skills] [--limit N] [--cwd <dir>] [--json]"
+        );
+        return Ok(());
+    }
+    let workspace = resolve_workspace_arg(args);
+    let json_out = args.iter().any(|a| a == "--json");
+    let scope = arg_value(args, "--scope").unwrap_or_else(|| "all".into());
+    let limit = arg_value(args, "--limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(10);
+    let query = extract_positional_prompt(args)
+        .or_else(|| arg_value(args, "--query"))
+        .unwrap_or_default();
+    if query.trim().is_empty() {
+        bail!("omnia search requires a query string");
+    }
+    let report = run_omni_rrf_search(&workspace, &query, &scope, limit);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "Omnia 4-Way RRF Search `{}` (scope={} | candidates={} | code={} mem={} graph={} skills={})",
+        query,
+        report["scope"].as_str().unwrap_or("all"),
+        report["totalCandidates"].as_u64().unwrap_or(0),
+        report["laneCounts"]["code"].as_u64().unwrap_or(0),
+        report["laneCounts"]["memory"].as_u64().unwrap_or(0),
+        report["laneCounts"]["graph"].as_u64().unwrap_or(0),
+        report["laneCounts"]["skills"].as_u64().unwrap_or(0)
+    );
+    if let Some(hits) = report["hits"].as_array() {
+        for h in hits {
+            let lanes: Vec<&str> = h["lanes"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            println!(
+                "  #{:<2} [{}] rrf={:.5} fresh={:.2} {}:{} — {}",
+                h["rank"].as_u64().unwrap_or(0),
+                lanes.join("+"),
+                h["rrfScore"].as_f64().unwrap_or(0.0),
+                h["freshness"].as_f64().unwrap_or(1.0),
+                h["path"].as_str().unwrap_or("-"),
+                h["line"].as_u64().unwrap_or(1),
+                h["snippet"].as_str().unwrap_or("")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_os_probe_cmd(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Usage: omnia os-probe [--cwd <dir>] [--json]");
+        return Ok(());
+    }
+    let cwd = resolve_workspace_arg(args);
+    let json_out = args.iter().any(|a| a == "--json");
+    let snap = omnia_workspace_ops::os_desktop_probe::probe_os_desktop_snapshot(&cwd);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&snap)?);
+        return Ok(());
+    }
+    let browsers: Vec<&str> = snap
+        .browser_engines_detected
+        .iter()
+        .filter(|b| b.installed)
+        .map(|b| b.name.as_str())
+        .collect();
+    let tools: Vec<&str> = snap
+        .shell_capabilities
+        .iter()
+        .filter(|t| t.available)
+        .map(|t| t.tool.as_str())
+        .collect();
+    println!(
+        "Omnia OS/Desktop Probe [{}] | {} {} ({}) | {} cores | page={} B",
+        snap.status,
+        snap.os_name,
+        snap.os_family,
+        snap.os_arch,
+        snap.cpu_logical_cores,
+        snap.page_size_bytes
+    );
+    println!(
+        "  Workspace : valid={} reparse={} drive={} | targetLayoutSafe={}",
+        snap.workspace_valid,
+        snap.workspace_is_reparse_point,
+        snap.cwd_drive_kind,
+        snap.memory_and_runtime_hints.target_layout_safe
+    );
+    println!(
+        "  Desktop   : backend={} uia={} webview2={} conpty={} dpi={}",
+        snap.computer_use_readiness.wayland_or_win32_backend,
+        snap.computer_use_readiness.uia_server_available,
+        snap.computer_use_readiness.webview2_runtime_present,
+        snap.computer_use_readiness.conpty_supported,
+        snap.computer_use_readiness.dpi_aware_manifest_present
+    );
+    println!(
+        "  Browsers  : {}",
+        if browsers.is_empty() {
+            "none".to_string()
+        } else {
+            browsers.join(", ")
+        }
+    );
+    println!(
+        "  ShellTools: {}",
+        if tools.is_empty() {
+            "none".to_string()
+        } else {
+            tools.join(", ")
+        }
+    );
+    Ok(())
+}
+
+fn run_design_audit_cmd(args: &[String]) -> Result<()> {
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Usage: omnia design-audit <path> [--json]");
+        return Ok(());
+    }
+    let json_out = args.iter().any(|a| a == "--json");
+    let raw_target = extract_positional_prompt(args)
+        .or_else(|| arg_value(args, "--file"))
+        .filter(|s| !s.trim().is_empty())
+        .context("omnia design-audit requires <path>")?;
+    let candidate = PathBuf::from(&raw_target);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        resolve_workspace_arg(args).join(candidate)
+    };
+    let report = omnia_workspace_ops::os_desktop_probe::audit_design_tokens_path(&resolved)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "Omnia Design Audit [{}] | {} ({}) | score={}/100 | tokens={}",
+        report.status,
+        report.source_name,
+        report.input_format,
+        report.design_score,
+        report.tokens_parsed
+    );
+    println!(
+        "  WCAG      : AAA={} | AA={} | AA-Large/UI={} | FAIL={} | worst={}",
+        report.aaa_count,
+        report.aa_count,
+        report.aa_large_ui_count,
+        report.fail_count,
+        report
+            .worst_contrast_ratio
+            .map_or_else(|| "-".into(), |r| format!("{r:.2}:1"))
+    );
+    println!(
+        "  Hygiene   : backdrop-filter={} | externalCDNs={} | reducedMotion={} | focusVisible={}",
+        report.backdrop_filter_count,
+        report.external_cdn_urls.len(),
+        report.a11y_reduced_motion_supported,
+        report.a11y_focus_visible_supported
+    );
+    for rec in report.recommendations.iter().take(6) {
+        println!("  rec       : {rec}");
     }
     Ok(())
 }
@@ -3338,5 +4101,75 @@ mod tests {
         assert_eq!(reloaded.max_concurrent_swarm, 16);
         assert!(reloaded.always_on);
         let _ = fs::remove_dir_all(&tmp_home);
+    }
+
+    #[test]
+    fn cli_v540_calc_search_os_probe_and_design_audit_work_hermetically() {
+        use omnia_core::calc_engine::{eval_request, CalcRequest};
+
+        let c1 = eval_request(&CalcRequest {
+            expr: "16 GiB in MiB".into(),
+            precision: None,
+        });
+        assert!(c1.ok);
+        assert!((c1.value - 16_384.0).abs() < 1e-6);
+
+        let c2 = eval_request(&CalcRequest {
+            expr: "vram(7, 4, 8, 15)".into(),
+            precision: Some(2),
+        });
+        assert!(c2.ok);
+        assert!(c2.value > 0.0);
+
+        let ws = env::temp_dir().join(format!(
+            "omnia_cli_v540_test_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(ws.join(".agents").join("skills").join("calc-skill")).unwrap();
+        fs::create_dir_all(ws.join(".agents").join("memory")).unwrap();
+        fs::write(
+            ws.join("engine.rs"),
+            "pub fn omnia_rrf_demo_symbol() -> u32 { 42 }\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.join(".agents").join("memory").join("notes.md"),
+            "# Memory\nomnia_rrf_demo_symbol freshness ledger\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.join(".agents")
+                .join("skills")
+                .join("calc-skill")
+                .join("SKILL.md"),
+            "---\nname: calc-skill\n---\nomnia_rrf_demo_symbol skill guide\n",
+        )
+        .unwrap();
+
+        let search_rep = run_omni_rrf_search(&ws, "omnia_rrf_demo_symbol", "all", 10);
+        assert_eq!(search_rep["ok"], json!(true));
+        assert!(search_rep["laneCounts"]["code"].as_u64().unwrap_or(0) >= 1);
+        assert!(search_rep["laneCounts"]["graph"].as_u64().unwrap_or(0) >= 1);
+        assert!(search_rep["laneCounts"]["memory"].as_u64().unwrap_or(0) >= 1);
+        assert!(search_rep["laneCounts"]["skills"].as_u64().unwrap_or(0) >= 1);
+        assert!(search_rep["hits"].as_array().unwrap().len() >= 3);
+
+        let snap = omnia_workspace_ops::os_desktop_probe::probe_os_desktop_snapshot(&ws);
+        assert!(snap.cpu_logical_cores >= 1);
+        assert!(snap.workspace_valid);
+
+        let css_path = ws.join("tokens.css");
+        fs::write(
+            &css_path,
+            ":root { --bg: #0b0d12; --text: #f4f6fb; }\n@media (prefers-reduced-motion: reduce) {}\n:focus-visible { outline: 2px solid #fff; }\n",
+        )
+        .unwrap();
+        let audit =
+            omnia_workspace_ops::os_desktop_probe::audit_design_tokens_path(&css_path).unwrap();
+        assert!(audit.design_score >= 80);
+        assert!(audit.aaa_count >= 1);
+
+        let _ = fs::remove_dir_all(&ws);
     }
 }

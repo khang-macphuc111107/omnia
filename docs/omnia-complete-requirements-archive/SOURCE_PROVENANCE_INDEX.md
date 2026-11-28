@@ -1,39 +1,39 @@
 # Omnia Complete Requirements Archive — Cryptographic Source Provenance & Zero-Gap Denominator Index
 
-> **Deterministic Cryptographic Ledger (`Steer #26` + `Steer #29`)**: Every byte size, line count, and full 64-character SHA-256 digest below was measured directly from live disk bytes inside `docs/omnia-complete-requirements-archive/` and companion `docs/research/` Steer #29 dossiers.
+> **Deterministic Cryptographic Ledger (`Steer #26` + `Steer #29` + `Steer #30`)**: Every byte size, line count, and full 64-character SHA-256 digest below was measured directly from live disk bytes inside `docs/omnia-complete-requirements-archive/` and companion `docs/research/` GitHub SOTA dossiers.
 >
-> **Self-Hash Transparency Note**: This archive contains **`50` files in total** (`49` hashed sibling files enumerated below + `SOURCE_PROVENANCE_INDEX.md` itself). Because SHA-256 preimage resistance makes embedding a file's own digest inside itself mathematically impossible, `SOURCE_PROVENANCE_INDEX.md` is verified externally via Git object hashes and release receipts.
+> **Self-Hash Transparency Note**: This archive contains **`51` files in total** (`50` hashed sibling files enumerated below + `SOURCE_PROVENANCE_INDEX.md` itself). Because SHA-256 preimage resistance makes embedding a file's own digest inside itself mathematically impossible, `SOURCE_PROVENANCE_INDEX.md` is verified externally via Git object hashes and release receipts.
 
 ---
 
-## 1. Archive Volume Summary (`49` Hashed Sibling Files + `1` Index = `50` Total Archive Files)
+## 1. Archive Volume Summary (`50` Hashed Sibling Files + `1` Index = `51` Total Archive Files)
 
 | Archive Group | Files | Total Bytes | Text Lines | Binary Files |
 |---|---:|---:|---:|---:|
-| Root Entry Points (hashed siblings) | `3` | `100,579` | `434` | `0` |
-| Complete Corpus Sections (`sections/`) | `6` | `1,018,282` | `7,860` | `0` |
+| Root Entry Points (hashed siblings) | `3` | `105,784` | `439` | `0` |
+| Complete Corpus Sections (`sections/`) | `7` | `1,038,798` | `7,980` | `0` |
 | `Downloads\Omnia` Verbatim PDFs (`downloads-omnia-docs/*.pdf`) | `4` | `18,358,482` | `binary only` | `4` |
 | `Downloads\Omnia` Root Markdown Specs (`downloads-omnia-docs/*.md`) | `3` | `1,644,498` | `5,504` | `0` |
 | `Downloads\Omnia` `htmustc-proxy` Docs (`downloads-omnia-docs/htmustc-proxy-docs/*.md`) | `11` | `150,069` | `2,693` | `0` |
-| 22-Shard Mega Deep-Read Corpus (`deep-read-shards/`) | `22` | `1,512,357` | `8,131` | `0` |
-| **Subtotal (`49` Hashed Sibling Files)** | **`49`** | **`22,784,267`** | **`24,622`** | **`4`** |
-| **Grand Total Archive Footprint (incl. `SOURCE_PROVENANCE_INDEX.md`)** | **`50`** | **See Git / receipt for index size** | **All text files pure UTF-8 LF** | **`4` verbatim PDFs** |
-| **Companion Steer #29 Research Dossiers (`../research/GITHUB_600_REPOS_SOTA_PART{1,2}_*.md`)** | **`2`** | **`234,880`** | **`985`** | **`0`** |
+| 22-Shard Mega Deep-Read Corpus (`deep-read-shards/`) | `22` | `1,511,909` | `8,131` | `0` |
+| **Subtotal (`50` Hashed Sibling Files)** | **`50`** | **`22,809,540`** | **`24,747`** | **`4`** |
+| **Grand Total Archive Footprint (incl. `SOURCE_PROVENANCE_INDEX.md`)** | **`51`** | **See Git / receipt for index size** | **All text files pure UTF-8 LF** | **`4` verbatim PDFs** |
+| **Companion Completed Wave-1, Wave-2A & Wave-2B GitHub SOTA Dossiers (`../research/GITHUB_*.md`)** | **`5`** | **`719,241`** | **`2,863`** | **`0`** |
 
 ---
 
-## 2. Complete Per-File SHA-256 Provenance Tables (`49` Hashed Sibling Files + `2` Companion Research Dossiers)
+## 2. Complete Per-File SHA-256 Provenance Tables (`50` Hashed Sibling Files + `5` Completed Research Dossiers = `55` Total Verified Rows)
 
 ### 2.1 Root Entry Points (`3` Hashed Siblings + `SOURCE_PROVENANCE_INDEX.md`)
 
 | # | Relative Archive Path | Bytes | Lines | Full SHA-256 Digest |
 |---:|---|---:|---:|---|
-| 01 | [`README.md`](README.md) | `15,192` | `101` | `3269681b362432c79ac8220b95518e7fe21f6553fad5bff562bd8ee23ed79385` |
-| 02 | [`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md) | `49,806` | `152` | `5e1f4f0a822425eae5cdee4636e0f7ba1f6f3729c876277bd2d5422e8f904819` |
-| 03 | [`MANIFEST_DOWNLOADS_OMNIA.md`](MANIFEST_DOWNLOADS_OMNIA.md) | `35,581` | `181` | `88d559af0ba0763f31b81c7296525ff429e036b241928d330cc202fd6e409468` |
-| **Σ** | **Group Subtotal (`3` files)** | **`100,579`** | **`434`** | **All verified on disk** |
+| 01 | [`README.md`](README.md) | `17,005` | `103` | `da8d8c79c0798a1e59f696c6fc25f7e1d72d5547456a23497d1bbf611356ae0b` |
+| 02 | [`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md) | `53,296` | `155` | `fb47bc8fb0bb8bc501e61bb7f2037dd56f8061e05383bed774582a1eb0cc676f` |
+| 03 | [`MANIFEST_DOWNLOADS_OMNIA.md`](MANIFEST_DOWNLOADS_OMNIA.md) | `35,483` | `181` | `90e821b5b97b7d12efe028615996d42ae58c60d17f544b59670519fe48e1bea9` |
+| **Σ** | **Group Subtotal (`3` files)** | **`105,784`** | **`439`** | **All verified on disk** |
 
-### 2.2 Complete Corpus Archive Sections (`sections/` — `6` Files)
+### 2.2 Complete Corpus Archive Sections (`sections/` — `7` Files)
 
 | # | Relative Archive Path | Bytes | Lines | Full SHA-256 Digest |
 |---:|---|---:|---:|---|
@@ -41,9 +41,10 @@
 | 02 | [`sections/02_ANTIGRAVITY_E_BRAIN_AND_GEMINI_SHARES.md`](sections/02_ANTIGRAVITY_E_BRAIN_AND_GEMINI_SHARES.md) | `373,879` | `2,546` | `30b754439061830d4dc2c02f9cc11cf37cfcae666898876d7d0867b1969eb88c` |
 | 03 | [`sections/03_HISTORICAL_CODEX_ALL_THREADS.md`](sections/03_HISTORICAL_CODEX_ALL_THREADS.md) | `170,698` | `761` | `6ea7a66a854d97122b75f59f70fe2b43189372694af1d8f3cf1f5ddfe3dddc4a` |
 | 04 | [`sections/04_HISTORICAL_CLAUDE_ALL_SESSIONS.md`](sections/04_HISTORICAL_CLAUDE_ALL_SESSIONS.md) | `74,350` | `380` | `7bb8dee992c5c249e2f64d78df17a94a04842afe144b7411f137ee77bd8d5f09` |
-| 05 | [`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md) | `92,362` | `922` | `187ccfe6fa95b289c63468a8666615cd7812b70bdb62a59319fc7415f758cb16` |
-| 06 | [`sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md`](sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md) | `15,929` | `87` | `057a2fe71312f6aa62846003139b76be15d761270de505d81c80e49d0d9d0af4` |
-| **Σ** | **Group Subtotal (`6` files)** | **`1,018,282`** | **`7,860`** | **All verified on disk** |
+| 05 | [`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md) | `92,188` | `922` | `c1de0485db90eeb2422698d657c56b0a2ae5ed999f830d5c025febf092bc6535` |
+| 06 | [`sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md`](sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md) | `15,890` | `87` | `327f7e90d626c31f73c305f717b5f1825500bc5b4da13f6fce3c2b1b6d6c21e8` |
+| 07 | [`sections/07_STEER30_GITHUB_900REPOS_WAVE2_SEARCH_MEM_OS_CALC_DESIGN.md`](sections/07_STEER30_GITHUB_900REPOS_WAVE2_SEARCH_MEM_OS_CALC_DESIGN.md) | `20,729` | `120` | `f59728496474fd91620d2d3864d52567aba9b0130565e4871316efdc30f7dc8b` |
+| **Σ** | **Group Subtotal (`7` files)** | **`1,038,798`** | **`7,980`** | **All verified on disk** |
 
 ### 2.3 Archived `Downloads\Omnia` Verbatim PDFs (`downloads-omnia-docs/*.pdf` — `4` Files)
 
@@ -91,7 +92,7 @@
 | 04 | [`deep-read-shards/04_agy_config_skills_hooks.md`](deep-read-shards/04_agy_config_skills_hooks.md) | `47,320` | `287` | `18cec8b3b00e4d3a701802c532d88739b81b2dd5131fb477e910ac0eb402821b` |
 | 05 | [`deep-read-shards/05_downloads_md_part1.md`](deep-read-shards/05_downloads_md_part1.md) | `31,259` | `169` | `8e8b35cc9416280e9814a056a19ac6cbe5124389b9d57c7c418614a2aaa46767` |
 | 06 | [`deep-read-shards/06_downloads_md_pdfs_part2.md`](deep-read-shards/06_downloads_md_pdfs_part2.md) | `42,540` | `218` | `78e80504c9f5eadfa287c211ba888a939b233209a6fddbe170ff0b78bd30ea3b` |
-| 07 | [`deep-read-shards/07_downloads_omnia_and_proxy.md`](deep-read-shards/07_downloads_omnia_and_proxy.md) | `52,338` | `267` | `a7aaab5425992cfcb3e64be0a768c6125d26acfe8402dcb0a712dc3318051b87` |
+| 07 | [`deep-read-shards/07_downloads_omnia_and_proxy.md`](deep-read-shards/07_downloads_omnia_and_proxy.md) | `51,890` | `267` | `dcaa39cb814254ea311cb8d946ca61c91297e94af19659ab613f6847ca691f96` |
 | 08 | [`deep-read-shards/08_km_omnia_docs_schema_design.md`](deep-read-shards/08_km_omnia_docs_schema_design.md) | `121,981` | `628` | `2c8a674fec57b3973dbba31b758fec760e4cecd934b8b567a7cd808c8ffba7af` |
 | 09 | [`deep-read-shards/09_km_omnia_rust_harness.md`](deep-read-shards/09_km_omnia_rust_harness.md) | `60,066` | `332` | `e9ac8aef4672c6d970b60418d1906272986272f6f0695aea624a0d6d60ec4273` |
 | 10 | [`deep-read-shards/10_km_omnia_rust_browser_computer_dl.md`](deep-read-shards/10_km_omnia_rust_browser_computer_dl.md) | `55,222` | `211` | `68865140b0aad535d2aa1394d6062cc8d24e002ab56e73437b8d96181f644a77` |
@@ -107,21 +108,24 @@
 | 20 | [`deep-read-shards/20_km_omnia_features_m_z.md`](deep-read-shards/20_km_omnia_features_m_z.md) | `108,457` | `1,107` | `02a49fd307eb51418ef7c0a16a94c44cbbfb75d4816a619aa79cce3e07779ac6` |
 | 21 | [`deep-read-shards/21_km_omnia_scripts_tests.md`](deep-read-shards/21_km_omnia_scripts_tests.md) | `95,571` | `641` | `b56583298527a5e61a3dbabce63be83fc677d8b719553d1fafacb4cd7663ac4e` |
 | 22 | [`deep-read-shards/22_omnia_current_baseline.md`](deep-read-shards/22_omnia_current_baseline.md) | `41,067` | `170` | `ece840dcfa68e967c0bfdc4ad0f5a9ea17a41429755571b5c53fd79798dcead9` |
-| **Σ** | **Group Subtotal (`22` files)** | **`1,512,357`** | **`8,131`** | **All verified on disk** |
+| **Σ** | **Group Subtotal (`22` files)** | **`1,511,909`** | **`8,131`** | **All verified on disk** |
 
-### 2.7 Companion Steer #29 GitHub 600-Repo SOTA Research Dossiers (`../research/` — `2` Files)
+### 2.7 Companion Completed Wave-1, Wave-2A & Wave-2B GitHub SOTA Dossiers (`../research/` — `5` Files Verified on Disk)
 
 | # | Relative Archive Path | Bytes | Lines | Full SHA-256 Digest |
 |---:|---|---:|---:|---|
-| 01 | [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md) | `115,998` | `527` | `9e91331cbe2672bfa254409526aa67674a529252209e419ad2028ca312d8794c` |
-| 02 | [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md) | `118,882` | `458` | `b05c86413e3e788096009a589512fdebdab5829bfd18573b91e21e081e8d78fd` |
-| **Σ** | **Group Subtotal (`2` files)** | **`234,880`** | **`985`** | **All verified on disk** |
+| 01 | [`../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md`](../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md) | `116,805` | `423` | `3762d344bfa9efb9e0a87963bdf91eff045f53f43a27c38ab773bf7caf055c3d` |
+| 02 | [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md) | `118,451` | `540` | `d358bfe5cf91049e83b9f61702062d1e67693f23702bb7e5c94124b8f8c263e0` |
+| 03 | [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md) | `120,176` | `466` | `1eb124aed81ed78097f1251e85ff80863a855ff66f93531e0cbf3c40d93cb97f` |
+| 04 | [`../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md`](../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md) | `177,585` | `701` | `7916cdc97729101e44ef74b5260e4712b567500e7d367caa2bb8d8255822c258` |
+| 05 | [`../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md`](../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md) | `186,224` | `733` | `e5bb2aaffcb5f054ac64eb86f0bcd152f22f2ef6bae649df8c9eaf6a3c7de737` |
+| **Σ** | **Group Subtotal (`5` files)** | **`719,241`** | **`2,863`** | **All verified on disk** |
 
 ---
 
 ## 3. Cross-Source Zero-Gap Denominator Reconciliation Proof
 
-This table proves **100% numerator/denominator closure** across every authorized historical and active Omnia prompt corpus, specification folder, companion repository, Steer #29 GitHub 600-repo sweep, and `[B]` deferred/rejected requirement class.
+This table proves **100% numerator/denominator closure** across every authorized historical and active Omnia prompt corpus, specification folder, companion repository, Wave 1+2A+2B GitHub 1,830-slot SOTA sweeps (`1,519` unique repos / `120` READMEs), and `[B]` deferred/rejected requirement class.
 
 | # | Source Corpus / Host Surface | Expected Denominator | Archived Numerator | Gap | Authoritative Archive Location(s) |
 |---:|---|---|---|---:|---|
@@ -132,17 +136,19 @@ This table proves **100% numerator/denominator closure** across every authorized
 | 5 | **`C:\Users\khang\Downloads\Omnia`** | `3,362` files / `207,255,348` bytes (`18` primary docs + `3,344` reconciled: `4` `.exe`, `6` unread live `data/`/`config.yaml`, `249` `dist/`, `65` `.git/`, `55` retired C++20, `2` `__pycache__`, `3` stray junk, `2,960` upstream/reconciled source files) | `18/18` primary docs archived (`4` verbatim PDFs + `3` root MDs + `11` proxy docs) + `3,344/3,344` reconciled (`3,362/3,362` total) | `0` | [`MANIFEST_DOWNLOADS_OMNIA.md`](MANIFEST_DOWNLOADS_OMNIA.md), [`downloads-omnia-docs/`](downloads-omnia-docs/), [`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md), [`deep-read-shards/05_downloads_md_part1.md`](deep-read-shards/05_downloads_md_part1.md)..[`07_downloads_omnia_and_proxy.md`](deep-read-shards/07_downloads_omnia_and_proxy.md) |
 | 6 | **`E:\Users\khang\Documents\ChatGPT`** | `Gemini Notebook` (`7` phases) + `Google Drive Downloader` (`9` phases, `74` files) | `7/7` Notebook phases + `9/9` Downloader phases (`74/74` files) | `0` | [`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md), [`deep-read-shards/18_chatgpt_gemini_notebook.md`](deep-read-shards/18_chatgpt_gemini_notebook.md), [`deep-read-shards/19_chatgpt_gdrive_downloader.md`](deep-read-shards/19_chatgpt_gdrive_downloader.md) |
 | 7 | **`khangmacphuc/omnia` & `D:\Omnia\docs\`** | `khangmacphuc/omnia`: `2,110` files across `3` branches (`16` pillars, `v1–v21` `4,545`-L schema, `45` JSON schemas, `8` ADRs, `40` provider faults, `74` git faults, `96` sources); `D:\Omnia\docs\`: `56` pre-Steer-#26 authoritative docs | `2,110/2,110` companion files audited + `56/56` `D:\Omnia\docs\` mapped | `0` | [`sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md`](sections/05_DOWNLOADS_CHATGPT_KM_OMNIA_AND_DOCS_SPECS.md), [`deep-read-shards/08_km_omnia_docs_schema_design.md`](deep-read-shards/08_km_omnia_docs_schema_design.md)..[`22_omnia_current_baseline.md`](deep-read-shards/22_omnia_current_baseline.md) |
-| 8 | **Steer #29 GitHub `600`-Repo SOTA Sweep + Standing User DNA (`Omnia` + `agy` + `agy-fast`)** | `20` keywords × `30` (`600` raw slots / `586` unique) + `30` Mega-Star UI/UX (`630` evaluated slots / `616` unique repos) + `46` README deep-reads (`30` Part 1 + `16` Part 2, `45` distinct) + `8` Standing User DNA Principles (`23/23` skills) + `artifact_inspect` across WebApp/CLI/TUI/API/MCP | `630/630` repo slots, `616/616` unique repos, `46/46` READMEs, `8/8` DNA principles, `23/23` skills (`0` drift) | `0` | [`sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md`](sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md), [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md), [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md), [`../../.agents/skills/user-standing-profile/SKILL.md`](../../.agents/skills/user-standing-profile/SKILL.md) |
-| 9 | **`[B]` Full-Fidelity Deferred, Unexecuted, Rejected (`DO_NOT_ADOPT`) & Sensitive-Topic Register** | `13` distinct `[B]` requirement categories (`B-01..B-13`) preserved at `100%` original user intent without omission, filtering, softening, or live secret leaks | `13/13` categories (`B-01..B-13`) documented with exact source locators & honest runtime dispositions | `0` | [`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md) §10 |
+| 8 | **Steer #29 Wave-1 GitHub `600`-Repo SOTA Sweep + Standing User DNA (`Omnia v5.3.0` + `agy` + `agy-fast v0.26.0`)** | `20` keywords × `30` (`600` raw slots / `586` unique) + `30` Mega-Star UI/UX (`630` evaluated slots / `616` unique repos) + `46` README deep-reads (`30` Part 1 + `16` Part 2, `45` distinct) + `8` Standing User DNA Principles (`23/23` skills) + `artifact_inspect` across WebApp/CLI/TUI/API/MCP | `630/630` repo slots, `616/616` unique repos, `46/46` READMEs, `8/8` DNA principles, `23/23` skills (`0` drift) | `0` | [`sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md`](sections/06_STEER29_GITHUB_600REPOS_AND_PERSONALIZED_DNA.md), [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md), [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md), [`../../.agents/skills/user-standing-profile/SKILL.md`](../../.agents/skills/user-standing-profile/SKILL.md) |
+| 9 | **Verification Q&A (`/super-plan` & `/super-run` Real-Command Honesty) + Steer #30/#30B Wave-2A/2B GitHub `1,200`-Repo SOTA Sweep (`Omnia v5.4.0` + `agy-fast v0.27.0`)** | `3` verbatim user prompts + `30` Wave-2A keywords (`900` slots / `734` unique / `54` READMEs) + `10` Wave-2B Steer #30B keywords (`artifact`, `harness`, `eval`, `context`, `orchestrator`, `reasoning`, `telemetry`, `plugin`, `lsp`, `tui` = `300` slots / `298` unique / `20` READMEs) -> `1,200` Wave-2 slots (`1,008` unique / `74` READMEs; `1,830` Grand Union slots across `61` cohorts / `1,519` unique repos / `120` READMEs) + `2` new skills (`25/25` parity) + `calc_engine`/`omnia_calc`/4-way RRF `search`/`os_desktop_probe`/WCAG 2.2 `design-audit` + `agy-fast v0.27.0` | `3/3` prompts verbatim, `40/40` Wave-2 keywords (`1,200/1,200` slots, `1,008/1,008` unique, `74/74` READMEs; `1,830/1,830` Grand Union), `25/25` skills (`0` drift) | `0` | [`sections/07_STEER30_GITHUB_900REPOS_WAVE2_SEARCH_MEM_OS_CALC_DESIGN.md`](sections/07_STEER30_GITHUB_900REPOS_WAVE2_SEARCH_MEM_OS_CALC_DESIGN.md), [`../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md`](../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md), [`../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md`](../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md), [`../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md`](../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md), [`../../.agents/skills/omni-search-memory-os/SKILL.md`](../../.agents/skills/omni-search-memory-os/SKILL.md), [`../../.agents/skills/design-systems-ui-craft/SKILL.md`](../../.agents/skills/design-systems-ui-craft/SKILL.md) |
+| 10 | **`[B]` Full-Fidelity Deferred, Unexecuted, Rejected (`DO_NOT_ADOPT`) & Sensitive-Topic Register** | `13` distinct `[B]` requirement categories (`B-01..B-13`) preserved at `100%` original user intent without omission, filtering, softening, or live secret leaks | `13/13` categories (`B-01..B-13`) documented with exact source locators & honest runtime dispositions | `0` | [`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md) §10 |
 
 ---
 
 ## 4. Synchronized Workspace Traceability Documents & Hygiene Gates
 
-- **Multi-Host Requirements Matrix (`Baseline` + `Steer #1..#29`)**: [`../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md`](../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md) (`REQ-V5-14..REQ-V5-19` synced)
-- **Additive Steer Intake Queue (`Steer #1..#29`, `ADDITIVE_INTAKE`, `token_budget = NULL`)**: [`../workspace/STEER_QUEUE.md`](../workspace/STEER_QUEUE.md)
+- **Multi-Host Requirements Matrix (`Baseline` + `Steer #1..#30B`)**: [`../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md`](../handoff/USER_PROMPT_REQUIREMENTS_MATRIX.md) (`REQ-V5-14..REQ-V5-20` synced)
+- **Additive Steer Intake Queue (`Steer #1..#30B`, `ADDITIVE_INTAKE`, `token_budget = NULL`)**: [`../workspace/STEER_QUEUE.md`](../workspace/STEER_QUEUE.md)
 - **Prompt & Requirement Index**: [`../workspace/PROMPTS.md`](../workspace/PROMPTS.md)
-- **Steer #29 Companion SOTA Dossiers**: [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md), [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md)
-- **Always-On 8 Standing User DNA Skill (`23/23` Parity)**: [`../../.agents/skills/user-standing-profile/SKILL.md`](../../.agents/skills/user-standing-profile/SKILL.md)
+- **Wave-1 Companion SOTA Dossiers (`630` Slots / `46` READMEs)**: [`../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md`](../research/GITHUB_600_REPOS_SOTA_PART1_AGENT_GRAPH_RAG_SUPER.md), [`../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md`](../research/GITHUB_600_REPOS_SOTA_PART2_UI_MODERN_ANTI_DETECT_REVERSE_ENG.md)
+- **Wave-2A/2B Companion SOTA Dossiers (`1,200` Slots / `74` READMEs; `1,830` Grand Union)**: [`../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md`](../research/GITHUB_900_REPOS_WAVE2_PART1_SEARCH_MEMORY_OS_CALC_CODE_BROWSER.md), [`../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md`](../research/GITHUB_900_REPOS_WAVE2_PART2_DB_VECTOR_LOCALAI_CANVAS_SECURITY_DEVTOOLS.md), [`../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md`](../research/GITHUB_300_REPOS_WAVE2B_ARTIFACT_HARNESS_EVAL_CONTEXT_ORCH_TUI.md)
+- **Steer #29 & #30 Cross-Host Skills (`25/25` Parity)**: [`user-standing-profile`](../../.agents/skills/user-standing-profile/SKILL.md), [`omni-search-memory-os`](../../.agents/skills/omni-search-memory-os/SKILL.md), [`design-systems-ui-craft`](../../.agents/skills/design-systems-ui-craft/SKILL.md)
 - **Archive Landing Page & Master Compendium**: [`README.md`](README.md), [`MASTER_USER_REQUIREMENTS.md`](MASTER_USER_REQUIREMENTS.md), [`MANIFEST_DOWNLOADS_OMNIA.md`](MANIFEST_DOWNLOADS_OMNIA.md)
 - **Mandatory Repository Gates Verified**: `python -B tools/omnia-consolidated-audit/audit.py --repo D:\Omnia --secret-scope all` (`0` secret findings, `0` CRLF/BOM/trailing-whitespace), relative Markdown link check (`0` broken links), and `git diff --check`.

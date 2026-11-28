@@ -1,0 +1,4 @@
+interface:
+  display_name: "SOTA Agent Harness & Graph RAG"
+  short_description: "Graphify, LEANN, HippoRAG, ECC, Fabro & OmniRoute harness"
+  default_prompt: "Use $sota-agent-harness-and-graph-rag to orchestrate bidirectional Graphify/RRF discovery, 32-worker disjoint swarms, Strike-2 spectrum RCA, and cleanroom audits."

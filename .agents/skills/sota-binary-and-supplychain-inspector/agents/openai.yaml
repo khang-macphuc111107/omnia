@@ -1,0 +1,4 @@
+interface:
+  display_name: "SOTA Binary & Supply-Chain Inspector"
+  short_description: "Static binary, model, entropy & supply-chain inspector"
+  default_prompt: "Use $sota-binary-and-supplychain-inspector to inspect binaries, GGUF/Safetensors models, archives, JS/HTML bundles, and skill/MCP supply-chain artifacts."

@@ -617,6 +617,26 @@ const SLASH_DEFS: &[SlashDef] = &[
         desc: "Static binary, package, model & entropy/anomaly inspector (PE/ELF/WASM/GGUF/ZIP/JS)",
     },
     SlashDef {
+        cmd: "/calc",
+        usage: "/calc <expr>",
+        desc: "Evaluate math, unit, bitwise, or VRAM/KV expression inline",
+    },
+    SlashDef {
+        cmd: "/search",
+        usage: "/search <query> [--scope all|code|memory|graph|skills]",
+        desc: "Run bounded 4-way RRF Omni-Search with Ebbinghaus freshness",
+    },
+    SlashDef {
+        cmd: "/os",
+        usage: "/os",
+        desc: "Probe OS/Arch/Cores/Browsers & Computer-Use readiness snapshot",
+    },
+    SlashDef {
+        cmd: "/design",
+        usage: "/design [path]",
+        desc: "Audit WCAG AA/AAA design tokens & hygiene (default: ui/styles/tokens.css)",
+    },
+    SlashDef {
         cmd: "/todo",
         usage: "/todo [add <title>|done <id> [proof]]",
         desc: "Inspect, add, or receipt-verify Todo lifecycle tasks",
@@ -3309,6 +3329,36 @@ fn handle_slash_command(
                 state.push_line(TranscriptEntryKind::System, l);
             }
         }
+        "/calc" => {
+            let lines = execute_calc_command(arg);
+            for l in lines.into_iter().take(18) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/search" => {
+            state.drawer_tab = DrawerTab::Research;
+            let lines = execute_omni_search_command(&state.workspace, arg);
+            state.last_research_summary = lines.clone();
+            for l in lines.into_iter().take(20) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/os" => {
+            state.drawer_tab = DrawerTab::Status;
+            let lines = execute_os_probe_command(&state.workspace);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(20) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/design" => {
+            state.drawer_tab = DrawerTab::Status;
+            let lines = execute_design_audit_command(&state.workspace, arg);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(20) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
         "/learn" => {
             state.drawer_tab = DrawerTab::Lifecycle;
             match open_artifact_os(&state.workspace) {
@@ -5179,6 +5229,213 @@ fn execute_inspect_command(workspace: &Path, arg: &str) -> Vec<String> {
             Err(e) => vec![format!("Failed to serialize inspect report: {e}")],
         },
         Err(e) => vec![format!("Inspect failed: {}", redact_secrets(&e))],
+    }
+}
+
+fn execute_calc_command(arg: &str) -> Vec<String> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return vec![
+            "Usage: /calc <expr> (e.g. `/calc 16 GiB in MiB`, `/calc vram(7, 4, 8, 15)`, `/calc 0xff << 4`)".into(),
+        ];
+    }
+    let res = omnia_core::calc_engine::eval_expression(trimmed);
+    if !res.ok {
+        return vec![format!(
+            "Calc error: {}",
+            res.error.as_deref().unwrap_or("evaluation failed")
+        )];
+    }
+    let mut out = vec![format!(
+        "=== Calc: `{}` ===",
+        truncate_chars(&res.expr, 64)
+    )];
+    if let Some(ref u) = res.unit {
+        out.push(format!("  Result : {} {u}", res.formatted));
+    } else {
+        out.push(format!("  Result : {}", res.formatted));
+    }
+    if let Some(ref b) = res.bases {
+        out.push(format!(
+            "  Bases  : dec={} | hex={} | bin={} | oct={}",
+            b.dec, b.hex, b.bin, b.oct
+        ));
+    }
+    for step in res.steps.iter().take(8) {
+        out.push(format!("  Step   : {} => {}", step.label, step.value));
+    }
+    out
+}
+
+fn execute_omni_search_command(workspace: &Path, arg: &str) -> Vec<String> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return vec![
+            "Usage: /search <query> [--scope all|code|memory|graph|skills]".into(),
+        ];
+    }
+    let mut scope = "all".to_string();
+    let mut query_parts: Vec<&str> = Vec::new();
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i] == "--scope" {
+            if let Some(v) = tokens.get(i + 1) {
+                scope = (*v).to_string();
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(v) = tokens[i].strip_prefix("--scope=") {
+            scope = v.to_string();
+            i += 1;
+            continue;
+        }
+        query_parts.push(tokens[i]);
+        i += 1;
+    }
+    let query = query_parts.join(" ");
+    if query.is_empty() {
+        return vec!["Usage: /search <query> [--scope all|code|memory|graph|skills]".into()];
+    }
+    let rep = crate::run_omni_rrf_search(workspace, &query, &scope, 10);
+    let mut out = vec![format!(
+        "=== 4-Way RRF Omni-Search: `{}` (scope={} | {} hits) ===",
+        truncate_chars(&query, 44),
+        rep["scope"].as_str().unwrap_or("all"),
+        rep["totalCandidates"].as_u64().unwrap_or(0)
+    )];
+    out.push(format!(
+        "  Lanes : code={} | memory={} | graph={} | skills={}",
+        rep["laneCounts"]["code"].as_u64().unwrap_or(0),
+        rep["laneCounts"]["memory"].as_u64().unwrap_or(0),
+        rep["laneCounts"]["graph"].as_u64().unwrap_or(0),
+        rep["laneCounts"]["skills"].as_u64().unwrap_or(0)
+    ));
+    if let Some(hits) = rep["hits"].as_array() {
+        if hits.is_empty() {
+            out.push("  (no matches)".into());
+        } else {
+            for h in hits.iter().take(10) {
+                let lanes: Vec<&str> = h["lanes"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                out.push(format!(
+                    "  #{:<2} [{}] rrf={:.4} {}:{} — {}",
+                    h["rank"].as_u64().unwrap_or(0),
+                    lanes.join("+"),
+                    h["rrfScore"].as_f64().unwrap_or(0.0),
+                    truncate_chars(h["path"].as_str().unwrap_or("-"), 38),
+                    h["line"].as_u64().unwrap_or(1),
+                    truncate_chars(h["snippet"].as_str().unwrap_or(""), 56)
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn execute_os_probe_command(workspace: &Path) -> Vec<String> {
+    let snap = omnia_workspace_ops::os_desktop_probe::probe_os_desktop_snapshot(workspace);
+    let browsers: Vec<&str> = snap
+        .browser_engines_detected
+        .iter()
+        .filter(|b| b.installed)
+        .map(|b| b.name.as_str())
+        .collect();
+    let tools: Vec<&str> = snap
+        .shell_capabilities
+        .iter()
+        .filter(|t| t.available)
+        .map(|t| t.tool.as_str())
+        .collect();
+    vec![
+        format!("=== OS / Desktop Readiness [{}] ===", snap.status),
+        format!(
+            "  OS / Arch : {} {} ({}) | {} cores | page={} B",
+            snap.os_name, snap.os_family, snap.os_arch, snap.cpu_logical_cores, snap.page_size_bytes
+        ),
+        format!(
+            "  Desktop   : {} | UIA={} | WebView2={} | ConPTY={} | DPI={}",
+            snap.computer_use_readiness.wayland_or_win32_backend,
+            snap.computer_use_readiness.uia_server_available,
+            snap.computer_use_readiness.webview2_runtime_present,
+            snap.computer_use_readiness.conpty_supported,
+            snap.computer_use_readiness.dpi_aware_manifest_present
+        ),
+        format!(
+            "  Browsers  : {}",
+            if browsers.is_empty() {
+                "none".into()
+            } else {
+                browsers.join(", ")
+            }
+        ),
+        format!(
+            "  Tools     : {}",
+            if tools.is_empty() {
+                "none".into()
+            } else {
+                tools.join(", ")
+            }
+        ),
+        format!(
+            "  Workspace : valid={} | drive={} | targetLayoutSafe={}",
+            snap.workspace_valid,
+            snap.cwd_drive_kind,
+            snap.memory_and_runtime_hints.target_layout_safe
+        ),
+    ]
+}
+
+fn execute_design_audit_command(workspace: &Path, arg: &str) -> Vec<String> {
+    let raw = arg.trim();
+    let rel = if raw.is_empty() {
+        "ui/styles/tokens.css"
+    } else {
+        raw
+    };
+    let candidate = PathBuf::from(rel);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        workspace.join(candidate)
+    };
+    match omnia_workspace_ops::os_desktop_probe::audit_design_tokens_path(&resolved) {
+        Ok(rep) => {
+            let mut out = vec![
+                format!(
+                    "=== Design Token Audit [{}] ({}/100) ===",
+                    rep.status, rep.design_score
+                ),
+                format!(
+                    "  Source  : {} ({}) | tokens={}",
+                    rep.source_name, rep.input_format, rep.tokens_parsed
+                ),
+                format!(
+                    "  WCAG    : AAA={} | AA={} | AA-Large={} | FAIL={} | worst={}",
+                    rep.aaa_count,
+                    rep.aa_count,
+                    rep.aa_large_ui_count,
+                    rep.fail_count,
+                    rep.worst_contrast_ratio
+                        .map_or_else(|| "-".into(), |r| format!("{r:.2}:1"))
+                ),
+                format!(
+                    "  Hygiene : backdrop-filter={} | CDNs={} | reducedMotion={} | focusVisible={}",
+                    rep.backdrop_filter_count,
+                    rep.external_cdn_urls.len(),
+                    rep.a11y_reduced_motion_supported,
+                    rep.a11y_focus_visible_supported
+                ),
+            ];
+            for rec in rep.recommendations.iter().take(6) {
+                out.push(format!("  Rec     : {}", truncate_chars(rec, 88)));
+            }
+            out
+        }
+        Err(e) => vec![format!("Design audit failed: {}", redact_secrets(&e))],
     }
 }
 
@@ -7316,6 +7573,45 @@ mod tests {
         let joined = insp_lines.join("\n");
         assert!(joined.contains("Omnia Artifact Inspector"));
         assert!(joined.contains("module.wasm"));
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn v540_tui_calc_search_os_and_design_commands_work_hermetically() {
+        let cmds: Vec<&str> = SLASH_DEFS.iter().map(|d| d.cmd).collect();
+        for req in ["/calc", "/search", "/os", "/design"] {
+            assert!(cmds.contains(&req), "missing v5.4.0 slash command {req}");
+        }
+
+        let calc_lines = execute_calc_command("16 GiB in MiB");
+        assert!(calc_lines.iter().any(|l| l.contains("16384")));
+
+        let ws = env::temp_dir().join(format!(
+            "omnia_tui_v540_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(ws.join("ui").join("styles")).unwrap();
+        fs::write(
+            ws.join("demo.rs"),
+            "pub fn tui_v540_search_marker() -> bool { true }\n",
+        )
+        .unwrap();
+        fs::write(
+            ws.join("ui").join("styles").join("tokens.css"),
+            ":root { --bg: #0c0e14; --fg: #f5f7fc; }\n@media (prefers-reduced-motion: reduce) {}\n:focus-visible { outline: 2px solid #fff; }\n",
+        )
+        .unwrap();
+
+        let search_lines = execute_omni_search_command(&ws, "tui_v540_search_marker");
+        assert!(search_lines.iter().any(|l| l.contains("demo.rs")));
+
+        let os_lines = execute_os_probe_command(&ws);
+        assert!(os_lines.iter().any(|l| l.contains("OS / Desktop Readiness")));
+
+        let design_lines = execute_design_audit_command(&ws, "");
+        assert!(design_lines.iter().any(|l| l.contains("Design Token Audit")));
 
         let _ = fs::remove_dir_all(&ws);
     }

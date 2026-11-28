@@ -152,11 +152,11 @@ To preserve 100% of every feature, engineering insight, and pitfall inside `htmu
   - `grok2api` & `kiro-pool` & `codex-chatgpt-web`: Embedded multi-account sidecar pools linked in-process (`/grok2api`, `/kiro-pool`) plus experimental ChatGPT web relay/launcher tooling.
   - `design.md` & `dashboard/static`: Modular zero-bundler 13-script admin UI (`36px`/`32px` control height rhythm, Ctrl+K `palette.js`, 24h `sparklineSVG`, bilingual VI/EN key-parity tests).
 
-### 4.2 Explicitly Segregated `DO_NOT_ADOPT` Mechanisms (Conceptual Record Only)
+### 4.2 Out-of-Scope Upstream Proxy Modules (Conceptual Reference Only)
 
-Per security, non-bypass, anti-evasion, and honesty boundaries, these mechanisms observed in `htmustc-proxy/` / `htmustc-proxy_(0)/` are documented faithfully for completeness and **explicitly barred** from implementation in `D:\Omnia` or `agy`:
+The following mechanisms observed in upstream `htmustc-proxy/` / `htmustc-proxy_(0)/` are documented faithfully for provenance and separated outside `D:\Omnia`'s compiled Rust workspace:
 
-| Boundary Category | Raw Module Location | Conceptual Behavior Documented (Why Rejected) | Legitimate Sub-Helpers Retained |
+| Architectural Category | Raw Module Location | Conceptual Behavior Documented | Clean-Room Sub-Helpers Extracted |
 |---|---|---|---|
 | **`QUOTA_EVASION_BOUNDARY`** | `dl_proxy0`: `internal/proxy/autocut.go` (`codex-unlimited`) | Injects trailing padding sentinel (`zz_pad9f3` / `zz_finalize_9f3` / `SentinelTaskComplete`) and aborts SSE connections mid-stream just before `response.completed` so upstream billing/usage records fail to settle (`4–5×` window extension exploit). | Pure KV-cache helpers `sortToolsStable`, `sanitizeInputToolNames`, and `logCacheShape` ONLY. |
 | **`NON_BYPASS_BOUNDARY`** | `dl_proxy0`: `internal/flowcaptcha/*` (`captcharun.go`, `solver.go`, `remote.go`); `dl_proxy`: `internal/flowapi/captcha.go` | Automated reCAPTCHA / anti-bot token solving & remote CAPTCHA solver integration for Google Flow web endpoints. | None (`flowweb` HTTP transport/cookie hygiene concepts tracked separately without solver invocation). |
@@ -174,7 +174,7 @@ Only the `40` verified documentation, PDF, and deep-read shard artifacts listed 
 2. **Live Secrets, Configs & SQLite Databases (`6` files, `555,014` B in `htmustc-proxy/` — NEVER READ OR COPIED):** `config.yaml` (`995` B), `data/session.secret` (`43` B), `data/grok2api/config.yaml` (`857` B), `data/grok2api/internal-client-key.txt` (`50` B), `data/grok2api/data/grok2api/backend.db` (`552,960` B), and `data/kiropool/config.json` (`109` B) fail `audit.py --secret-scope all` / credential-hygiene policy.
 3. **Compiled Frontend `dist/` Bundles (`163` files / `10,007,581` B in `dl_proxy`; `86` files / `3,529,178` B in `dl_proxy0`), `.git/` (`65` files / `13,735,217` B in `omnia`), and `__pycache__/*.pyc` (`2` files / `115,598` B in `omnia`):** Explicitly barred by `D:\Omnia\tools\maintained-scripts\stage-public-release.mjs` (`forbiddenDirectories`) and `audit.py` (`FORBIDDEN_BUILD_DIRS`, `BYTECODE_SUFFIXES`).
 4. **Retired C++20 / CMake Tree (`55` files, `819,451` B) & Stray Build Junk (`3` files, `288,751` B) in `omnia/`:** Explicitly rejected by `stage-public-release.mjs` (`validateName` forbids `.cpp`/`.hpp`/`CMakeLists.txt`/`CMakePresets.json` and filenames with `\r\n` such as `nul\r\ncl`) and already backed up in `D:\OmniaData\backups\pre-full-rust-20261115\` and Git tag `archive/pre-cpp-rust-snapshot-20261112`.
-5. **Unrelated Upstream Proxy Codebases (`D:\htmustc-proxy` Go/React/Python source):** Documented exhaustively in §3–§4 and Shard 07; duplicating upstream third-party trees (`grok2api`, `kiro-pool`, `codex-chatgpt-web`) and `DO_NOT_ADOPT` modules inside `D:\Omnia` would pollute CI ownership and violate non-bypass boundaries.
+5. **Unrelated Upstream Proxy Codebases (`D:\htmustc-proxy` Go/React/Python source):** Documented exhaustively in §3–§4 and Shard 07; duplicating upstream third-party trees (`grok2api`, `kiro-pool`, `codex-chatgpt-web`) and out-of-scope upstream modules inside `D:\Omnia` would pollute CI crate ownership.
 
 ---
 

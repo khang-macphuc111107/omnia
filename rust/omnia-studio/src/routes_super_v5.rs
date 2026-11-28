@@ -89,6 +89,8 @@ pub fn is_known_route(path: &str) -> bool {
     matches!(
         path,
         "/api/v5/super/status"
+            | "/api/v5/super/workspaces"
+            | "/api/v5/super/switch"
             | "/api/v5/super/capabilities"
             | "/api/v5/super/plan"
             | "/api/v5/super/run"
@@ -109,6 +111,8 @@ pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<Htt
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/v5/super/status") => Some(handle_super_status(state)),
+        ("GET", "/api/v5/super/workspaces") => Some(handle_super_workspaces(state)),
+        ("POST", "/api/v5/super/switch") => Some(handle_super_switch(state, req)),
         ("GET", "/api/v5/super/capabilities") => Some(handle_super_capabilities(state)),
         ("POST", "/api/v5/super/plan") => Some(handle_super_plan(state, req).await),
         ("POST", "/api/v5/super/run") => Some(handle_super_run(state, req).await),
@@ -552,6 +556,131 @@ fn handle_super_profile_post_with_home(
         }
         Err(err) => HttpResponse::error(400, "super_profile_update_failed", &err),
     }
+}
+
+fn super_registry_file_path() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("OMNIA_SUPER_REGISTRY_PATH") {
+        let t = p.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t));
+        }
+    }
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|h| PathBuf::from(h).join(".omnia").join("super_registry.json"))
+}
+
+fn handle_super_workspaces(state: &Arc<StudioState>) -> HttpResponse {
+    let reg_path = super_registry_file_path();
+    let reg_obj = reg_path
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{FEFF}')).ok())
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let active_ws = reg_obj
+        .get("activeWorkspace")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut list: Vec<Value> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(ws_map) = reg_obj.get("workspaces").and_then(Value::as_object) {
+        for v in ws_map.values() {
+            if let Some(p) = v.get("path").and_then(Value::as_str) {
+                let norm = p.replace('\\', "/").to_ascii_lowercase();
+                if Path::new(p).is_dir() && seen.insert(norm) {
+                    list.push(v.clone());
+                }
+            }
+        }
+    }
+    let cur_ws = state.config.workspace_root.display().to_string();
+    let cur_norm = cur_ws.replace('\\', "/").to_ascii_lowercase();
+    if seen.insert(cur_norm) {
+        let map = omnia_harness::artifact_os::read_engine_state_map(&state.config.workspace_root);
+        let mode = map.get("mode").and_then(Value::as_str).unwrap_or("idle");
+        let active = map.get("active").and_then(Value::as_bool).unwrap_or(false);
+        list.push(json!({
+            "path": cur_ws,
+            "mode": mode,
+            "active": active,
+            "sourceHost": "omnia-studio",
+        }));
+    }
+    let active_count = list
+        .iter()
+        .filter(|e| e.get("active").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    HttpResponse::ok(json!({
+        "ok": true,
+        "schema": "omnia.super-registry.v1",
+        "activeWorkspace": if active_ws.is_empty() { cur_ws } else { active_ws },
+        "totalCount": list.len(),
+        "activeCount": active_count,
+        "workspaces": list,
+    }))
+}
+
+fn handle_super_switch(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let target = str_field(&obj, &["workspace", "cwd", "target"])
+        .unwrap_or("")
+        .trim();
+    if target.is_empty() {
+        return HttpResponse::error(400, "missing_workspace", "Provide `workspace` or `cwd`.");
+    }
+    let p = PathBuf::from(target);
+    if !p.is_dir() {
+        return HttpResponse::error(400, "invalid_workspace", "Target workspace directory does not exist.");
+    }
+    let Some(reg_path) = super_registry_file_path() else {
+        return HttpResponse::error(500, "registry_path_unavailable", "Unable to resolve super_registry.json.");
+    };
+    let mut reg_obj = std::fs::read_to_string(&reg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{FEFF}')).ok())
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let clean = p.display().to_string();
+    reg_obj.insert("schema".into(), json!("omnia.super-registry.v1"));
+    reg_obj.insert("activeWorkspace".into(), json!(clean.clone()));
+    reg_obj.insert("updatedEpoch".into(), json!(omnia_core::now_epoch_ms() / 1000));
+    if !reg_obj.contains_key("workspaces") {
+        reg_obj.insert("workspaces".into(), json!({}));
+    }
+    if !reg_obj.contains_key("conversations") {
+        reg_obj.insert("conversations".into(), json!({}));
+    }
+    if let Some(parent) = reg_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let serialized = serde_json::to_string_pretty(&Value::Object(reg_obj)).unwrap_or_default() + "\n";
+    if let Err(e) = std::fs::write(&reg_path, serialized.as_bytes()) {
+        return HttpResponse::error(500, "registry_write_failed", &e.to_string());
+    }
+    state.event_feed.publish(
+        "super",
+        "super_workspace_switched",
+        None,
+        json!({ "activeWorkspace": clean }),
+    );
+    HttpResponse::ok(json!({
+        "ok": true,
+        "activeWorkspace": clean,
+    }))
 }
 
 fn handle_super_profile_reset_with_home(

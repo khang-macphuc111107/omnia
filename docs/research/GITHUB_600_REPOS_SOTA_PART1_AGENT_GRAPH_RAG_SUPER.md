@@ -522,6 +522,19 @@ Every Next-Wave capability integrates uniformly across **all 5 surfaces** (`Omni
 | **4. `AgentShield` + `Impeccable` 62-Rule Slop + `DESIGN.md` (`Quality & UI v2`)** | Live `DESIGN.md` Token Studio & 62-Rule DOM/CSS Anti-Slop Inspector (`SystemHardwarePanel` / `ArtifactCanvasDrawer`) | `omnia audit --shield --slop` & `agy-fast health --shield --slop` | Shield & Anti-Slop Pass/Fail Gate badge in Status Drawer | `POST /api/v5/audit/{shield,slop,design-tokens}` | Extend `agy-fast:workspace_health` (`shield` matrix) & `agy-fast:omni_skills(verify='slop')` (`62` rules) |
 | **5. `OmniRoute` Pool Ledger + Trajectory Replay (`Ops & Bench v2`)** | Real Free-Pool Quota Visualizer (`RouterLab`) + Step-by-Step `LLM Space` Trajectory Time-Travel Debugger | `omnia router pools` & `omnia replay <session> --step N` | Quota Pool Headroom gauge + Step Replay scrubber | `GET /api/v5/router/pools`, `GET/POST /api/v5/sessions/:id/replay` | Add `pool_headroom` to `omnia_super_engine(status)` & step trace summary to `omnia_studio_bridge` |
 
+### 3.3 Hands-On Execution Playbook Links (`"Cầm Tay Chỉ Việc"` Skills)
+
+All five architectural tracks above are now packaged as directly invocable, step-by-step skills synchronized across `D:\Omnia\.agents\skills`, `E:\Users\khang\.codex\skills`, `E:\Users\khang\.agents\skills`, and `C:\Users\khang\.gemini\config\skills`:
+
+| Next-Wave Track | Executable Skill (`SKILL.md` + `references/`) | Concrete Playbook Coverage |
+|---|---|---|
+| **1. Graphify + LEANN + HippoRAG + ECC + Fabro + OmniRoute** | [`sota-agent-harness-and-graph-rag`](../../.agents/skills/sota-agent-harness-and-graph-rag/SKILL.md) | `graphify_query` + `quick_outline` discovery, `EXTRACTED`/`INFERRED` + `# WHY:` edges, 2-hop PPR, Wave-1 Spec-Oracle, `<= 32` disjoint peer-mesh swarm, Strike-2 spectrum RCA, and dual-pool quota routing. |
+| **2. Caveman + Ponytail + Context-Mode + CodeGraph TTL + KV Prefix-0** | [`token-economics-and-context-compaction`](../../.agents/skills/token-economics-and-context-compaction/SKILL.md) | Pre-create lookup gate, lossless-disk output compaction, `Blocks` script reuse, graph-slice residual eviction, and Prefix-0 BLAKE3 KV-cache invariance. |
+| **3. REA + Paranoia + DiE + Veritensor + SkillSpector + PDF-Inspector** | [`sota-binary-and-supplychain-inspector`](../../.agents/skills/sota-binary-and-supplychain-inspector/SKILL.md) | `omnia inspect` / `agy-fast inspect` / `omnia_artifact_inspect` OVTK workflows, Shannon entropy (`>= 7.2`), PE/ELF/Mach-O/GGUF/Safetensors/ZIP/SQLite/JS checks, and SkillSpector/Veritensor audits. |
+| **4. 4-Way RRF Search + Ebbinghaus Memory + OS Probe + Calc/VRAM** | [`omni-search-memory-os`](../../.agents/skills/omni-search-memory-os/SKILL.md) | `omnia search`, Ebbinghaus retention decay + 3-way lesson sync, read-only OS/UIA/WebView2 probing, and `calc_engine` VRAM/KV-cache math. |
+| **5. DESIGN.md + TasteCode + Impeccable + WCAG 2.2 + Vietnamese IME** | [`design-systems-ui-craft`](../../.agents/skills/design-systems-ui-craft/SKILL.md) | `DESIGN.md` tokens, `omnia design-audit`, zero-CDN/zero-`backdrop-filter`, `1440/1024/820/768/390` CDP sweeps, and IME focus preservation. |
+| **6. Permanent Always-On User DNA & No-Nerf Harness Defaults** | [`user-standing-profile`](../../.agents/skills/user-standing-profile/SKILL.md) | `<HOME>/.omnia/user_profile.json` SSOT, `ApprovalMode::Yolo`, `EffortLevel::Max`, `tokenBudget = null`, `ADDITIVE_INTAKE`, and step-by-step OVTK fallback chains. |
+
 ---
 
 *Generated strictly from verified repository JSON (`github_20kw_600repos.json`), read-only `gh api` README extractions (`30/30`), and observed `D:\Omnia` / `agy-fast` baselines. Pure UTF-8 LF, zero secrets, zero edits outside this file.*

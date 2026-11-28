@@ -1,0 +1,4 @@
+interface:
+  display_name: "Omni Search, Temporal Memory, OS & Calc"
+  short_description: "4-way RRF search, Ebbinghaus memory, lawful OS & calc math"
+  default_prompt: "Use $omni-search-memory-os to execute 4-way RRF search, temporal Ebbinghaus memory sync, lawful read-only OS/browser readiness checks, and deterministic VRAM/KV/unit calculations."
