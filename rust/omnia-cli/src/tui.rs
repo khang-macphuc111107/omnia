@@ -647,6 +647,16 @@ const SLASH_DEFS: &[SlashDef] = &[
         desc: "Run 7-gate zero-dependency deterministic verifiers on workspace or file",
     },
     SlashDef {
+        cmd: "/context",
+        usage: "/context",
+        desc: "Show live LSM context-memory status, CAS headVersion & ready tasks",
+    },
+    SlashDef {
+        cmd: "/hydrate",
+        usage: "/hydrate",
+        desc: "Display the <= 2.5 KB Cold-Start Session Resume Brief inline",
+    },
+    SlashDef {
         cmd: "/todo",
         usage: "/todo [add <title>|done <id> [proof]]",
         desc: "Inspect, add, or receipt-verify Todo lifecycle tasks",
@@ -3385,6 +3395,22 @@ fn handle_slash_command(
                 state.push_line(TranscriptEntryKind::System, l);
             }
         }
+        "/context" => {
+            state.drawer_tab = DrawerTab::Memory;
+            let lines = execute_context_command(&state.workspace);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(24) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/hydrate" => {
+            state.drawer_tab = DrawerTab::Memory;
+            let lines = execute_hydrate_command(&state.workspace);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(48) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
         "/learn" => {
             state.drawer_tab = DrawerTab::Lifecycle;
             match open_artifact_os(&state.workspace) {
@@ -5586,6 +5612,69 @@ fn execute_verify_command(workspace: &Path, arg: &str) -> Vec<String> {
         }
         Err(e) => vec![format!("Verify failed: {}", redact_secrets(&e))],
     }
+}
+
+fn execute_context_command(workspace: &Path) -> Vec<String> {
+    let st = omnia_workspace_ops::continuity_kernel::continuity_status(workspace);
+    let brief = omnia_workspace_ops::continuity_kernel::hydrate_session(workspace);
+    let mut out = vec![
+        "=== Continuity Kernel (LSM + CAS) ===".to_string(),
+        format!(
+            "  CAS headVersion={} | prefix0Invariant={} | brief={}/{} B",
+            st.head_version, st.prefix0_invariant, brief.brief_bytes, brief.max_brief_bytes
+        ),
+        format!(
+            "  LSM Blocks: {} (L0={} L1={} L2={} L3={}) | raw={} B -> {} B ({:.2}x)",
+            st.lsm_block_count,
+            st.tier_counts.l0_raw,
+            st.tier_counts.l1_capture,
+            st.tier_counts.l2_distill,
+            st.tier_counts.l3_condense,
+            st.total_raw_bytes,
+            st.total_compressed_bytes,
+            st.compression_ratio
+        ),
+        format!(
+            "  Tasks: pending={} in_progress={} verified={} blocked={} cancelled={} | Decisions: {}/{} active",
+            st.task_counts.pending,
+            st.task_counts.in_progress,
+            st.task_counts.verified,
+            st.task_counts.blocked,
+            st.task_counts.cancelled,
+            st.active_decisions,
+            st.total_decisions
+        ),
+    ];
+    if brief.ready_tasks.is_empty() {
+        out.push("  Ready tasks: (none)".to_string());
+    } else {
+        out.push(format!("  Ready tasks ({}):", brief.ready_tasks.len()));
+        for item in brief.ready_tasks.iter().take(8) {
+            out.push(format!("    - {}", truncate_chars(&redact_secrets(item), 84)));
+        }
+    }
+    if !brief.active_claims.is_empty() {
+        out.push(format!("  Active claims ({}):", brief.active_claims.len()));
+        for item in brief.active_claims.iter().take(6) {
+            out.push(format!("    * {}", truncate_chars(&redact_secrets(item), 84)));
+        }
+    }
+    out
+}
+
+fn execute_hydrate_command(workspace: &Path) -> Vec<String> {
+    let brief = omnia_workspace_ops::continuity_kernel::hydrate_session(workspace);
+    let mut out = vec![format!(
+        "=== Cold-Start Session Resume Brief ({}/{} B | CAS v{}) ===",
+        brief.brief_bytes, brief.max_brief_bytes, brief.head_version
+    )];
+    let safe_md = redact_secrets(&brief.brief_markdown);
+    for line in safe_md.lines() {
+        if !line.trim().is_empty() {
+            out.push(line.to_string());
+        }
+    }
+    out
 }
 
 fn execute_auto_proceed_command(
@@ -7792,6 +7881,58 @@ mod tests {
 
         let bad_lines = execute_verify_command(&ws, "NUL");
         assert!(bad_lines.iter().any(|l| l.contains("Verify failed:")));
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn v550_tui_context_and_hydrate_commands_work_hermetically() {
+        let cmds: Vec<&str> = SLASH_DEFS.iter().map(|d| d.cmd).collect();
+        for req in ["/context", "/hydrate"] {
+            assert!(cmds.contains(&req), "missing v5.5.0 slash command {req}");
+        }
+
+        let ws = env::temp_dir().join(format!(
+            "omnia_tui_v550_ctx_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(&ws).unwrap();
+
+        let block = omnia_workspace_ops::continuity_kernel::compress_context_block(
+            &ws,
+            "tui-capture",
+            "Anchor needle: OMNIA_TUI_CTX_NEEDLE_771 in rust/omnia-cli/src/tui.rs",
+            "L1_CAPTURE",
+            &["tui".to_string()],
+            Some("auto"),
+        )
+        .unwrap();
+        assert!(block.ok);
+
+        let added = omnia_workspace_ops::continuity_kernel::add_continuity_task(
+            &ws,
+            None,
+            "CTX-TUI-01",
+            "Verify TUI /context and /hydrate output",
+            &[],
+            &["rust/omnia-cli/src/tui.rs".to_string()],
+        )
+        .unwrap();
+        assert!(added.ok);
+
+        let ctx_lines = execute_context_command(&ws);
+        assert!(ctx_lines
+            .iter()
+            .any(|l| l.contains("Continuity Kernel (LSM + CAS)")));
+        assert!(ctx_lines.iter().any(|l| l.contains("CAS headVersion=1")));
+        assert!(ctx_lines.iter().any(|l| l.contains("CTX-TUI-01")));
+
+        let hyd_lines = execute_hydrate_command(&ws);
+        assert!(hyd_lines
+            .iter()
+            .any(|l| l.contains("Cold-Start Session Resume Brief")));
+        assert!(hyd_lines.iter().any(|l| l.contains("CTX-TUI-01")));
 
         let _ = fs::remove_dir_all(&ws);
     }

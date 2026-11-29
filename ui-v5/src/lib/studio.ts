@@ -412,6 +412,147 @@ export interface DeterministicVerifyResponse {
 }
 
 // ============================================================================
+// Steer #32 — Long-Horizon Continuity, LSM Context Kernel & Task Graph
+// ============================================================================
+
+export interface ContextTierCounts {
+  L0_RAW?: number;
+  L1_CAPTURE?: number;
+  L2_DISTILL?: number;
+  L3_CONDENSE?: number;
+  [key: string]: number | undefined;
+}
+
+export interface ContextTaskCounts {
+  pending?: number;
+  in_progress?: number;
+  inProgress?: number;
+  verified?: number;
+  blocked?: number;
+  cancelled?: number;
+  [key: string]: number | undefined;
+}
+
+export interface ContextStatusPayload {
+  headVersion?: number;
+  head_version?: number;
+  lsmBlockCount?: number;
+  lsm_block_count?: number;
+  tierCounts?: ContextTierCounts;
+  tier_counts?: ContextTierCounts;
+  totalRawBytes?: number;
+  total_raw_bytes?: number;
+  totalCompressedBytes?: number;
+  total_compressed_bytes?: number;
+  compressionRatio?: number;
+  compression_ratio?: number;
+  taskCounts?: ContextTaskCounts;
+  task_counts?: ContextTaskCounts;
+  activeDecisions?: number;
+  active_decisions?: number;
+  prefix0Invariant?: boolean;
+  prefix0_invariant?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ContextStatusResponse {
+  ok?: boolean;
+  status?: ContextStatusPayload;
+  [key: string]: unknown;
+}
+
+export interface ContextHydrationBrief {
+  briefMarkdown?: string;
+  brief_markdown?: string;
+  briefBytes?: number;
+  brief_bytes?: number;
+  maxBriefBytes?: number;
+  max_brief_bytes?: number;
+  headVersion?: number;
+  head_version?: number;
+  readyTasks?: unknown[];
+  ready_tasks?: unknown[];
+  activeClaims?: unknown[];
+  active_claims?: unknown[];
+  activeDecisions?: unknown[];
+  active_decisions?: unknown[];
+  lsmBlockCount?: number;
+  lsm_block_count?: number;
+  compressionRatio?: number;
+  compression_ratio?: number;
+  prefix0Invariant?: boolean;
+  prefix0_invariant?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ContextHydrateResponse {
+  ok?: boolean;
+  brief?: ContextHydrationBrief;
+  [key: string]: unknown;
+}
+
+export interface ContextCompressRequest {
+  label: string;
+  rawText: string;
+  tier?: string;
+  tags?: string[];
+  crushMode?: string;
+}
+
+export interface ContextCompressResponse {
+  ok?: boolean;
+  block?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ContextSearchHit {
+  blockId?: string;
+  block_id?: string;
+  id?: string;
+  tier?: string;
+  matchKind?: 'exact_needle' | 'anchor' | 'summary' | string;
+  match_kind?: 'exact_needle' | 'anchor' | 'summary' | string;
+  score?: number;
+  summary?: string;
+  matchedAnchors?: string[];
+  matched_anchors?: string[];
+  [key: string]: unknown;
+}
+
+export interface ContextSearchPayload {
+  query?: string;
+  totalHits?: number;
+  total_hits?: number;
+  hits?: ContextSearchHit[];
+  [key: string]: unknown;
+}
+
+export interface ContextSearchResponse {
+  ok?: boolean;
+  result?: ContextSearchPayload;
+  [key: string]: unknown;
+}
+
+export interface ContextTaskMutationRequest {
+  action: 'add' | 'claim' | 'complete';
+  expectedHeadVersion?: number;
+  id: string;
+  title?: string;
+  owner?: string;
+  leaseTtlSecs?: number;
+  ownedPaths?: string[];
+  dependsOn?: string[];
+  receipt?: string;
+}
+
+export interface ContextTaskMutationResponse {
+  ok?: boolean;
+  mutation?: Record<string, unknown>;
+  error?: string;
+  [key: string]: unknown;
+}
+
+// ============================================================================
 // Steer #27B — Native Computer Use Types (`/api/v5/computer/*`)
 // ============================================================================
 
@@ -748,6 +889,40 @@ export class StudioV5Client {
     payload: DeterministicVerifyRequest,
   ): Promise<StudioApiResult<DeterministicVerifyResponse>> {
     return api.safeJson<DeterministicVerifyResponse>('/api/v5/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // --- Steer #32: Long-Horizon Continuity, LSM Context Kernel & Task Graph ---
+  getContextStatus(): Promise<StudioApiResult<ContextStatusResponse>> {
+    return api.safeJson<ContextStatusResponse>('/api/v5/context/status');
+  }
+
+  hydrateContextSession(): Promise<StudioApiResult<ContextHydrateResponse>> {
+    return api.safeJson<ContextHydrateResponse>('/api/v5/context/hydrate');
+  }
+
+  compressContextBlock(
+    payload: ContextCompressRequest,
+  ): Promise<StudioApiResult<ContextCompressResponse>> {
+    return api.safeJson<ContextCompressResponse>('/api/v5/context/compress', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  searchContextBlocks(query: string, limit = 12): Promise<StudioApiResult<ContextSearchResponse>> {
+    return api.safeJson<ContextSearchResponse>('/api/v5/context/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, limit }),
+    });
+  }
+
+  mutateContextTask(
+    payload: ContextTaskMutationRequest,
+  ): Promise<StudioApiResult<ContextTaskMutationResponse>> {
+    return api.safeJson<ContextTaskMutationResponse>('/api/v5/context/task', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

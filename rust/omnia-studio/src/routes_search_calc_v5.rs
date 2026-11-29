@@ -1,7 +1,8 @@
-//! Steer #30/#31 Omnia v5.5.0 Studio HTTP routes for Deterministic Scientific/Systems Calc,
+//! Steer #30-#32 Omnia v5.5.0 Studio HTTP routes for Deterministic Scientific/Systems Calc,
 //! 4-Way RRF Omni-Search with Ebbinghaus Memory Decay, Read-Only OS/Desktop Readiness Probe,
-//! WCAG 2.2 AA/AAA Design Token Auditing, Tri-Target Unified Bridge, and 7-Gate Deterministic
-//! Phase-3 Verifiers (`/api/v5/{calc,search,memory,os,design,bridge,verify}/*`).
+//! WCAG 2.2 AA/AAA Design Token Auditing, Tri-Target Unified Bridge, 7-Gate Deterministic
+//! Phase-3 Verifiers, and Long-Horizon Continuity / LSM Context-Memory Kernel
+//! (`/api/v5/{calc,search,memory,os,design,bridge,verify,context}/*`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +15,11 @@ use omnia_core::calc_engine::{calc_capabilities_json, eval_request, CalcRequest}
 use omnia_core::{now_epoch_ms, SecretRedactor};
 use omnia_harness::artifact_os::validate_no_proto_pollution;
 use omnia_harness::proactive_rag::{fold_vietnamese_ascii, tokenize_folded};
+use omnia_workspace_ops::continuity_kernel::{
+    add_continuity_task, claim_continuity_task, complete_continuity_task, compress_context_block,
+    continuity_status, decompress_context_block, evaluate_skill_promotion, hydrate_session,
+    record_bitemporal_decision, search_context_blocks,
+};
 use omnia_workspace_ops::os_desktop_probe::{
     audit_design_tokens_path, audit_design_tokens_str, probe_os_desktop_snapshot,
     MAX_DESIGN_FILE_BYTES,
@@ -36,7 +42,8 @@ const MAX_CODE_WALK_DEPTH: usize = 6;
 const MAX_CODE_FILE_BYTES: u64 = 128 * 1024;
 const MAX_CHANNEL_HITS: usize = 40;
 
-/// Returns `true` when `path` belongs to the Steer #30/#31 `/api/v5/{calc,search,memory,os,design,bridge,verify}/*` surface.
+/// Returns `true` when `path` belongs to the Steer #30-#32
+/// `/api/v5/{calc,search,memory,os,design,bridge,verify,context}/*` surface.
 #[must_use]
 pub fn is_known_route(path: &str) -> bool {
     matches!(
@@ -49,10 +56,18 @@ pub fn is_known_route(path: &str) -> bool {
             | "/api/v5/design/audit"
             | "/api/v5/bridge/tri-target"
             | "/api/v5/verify"
+            | "/api/v5/context/status"
+            | "/api/v5/context/hydrate"
+            | "/api/v5/context/compress"
+            | "/api/v5/context/decompress"
+            | "/api/v5/context/search"
+            | "/api/v5/context/task"
+            | "/api/v5/context/promote"
     )
 }
 
-/// Dispatches all Steer #30/#31 `/api/v5/{calc,search,memory,os,design,bridge,verify}/*` routes cleanly.
+/// Dispatches all Steer #30-#32
+/// `/api/v5/{calc,search,memory,os,design,bridge,verify,context}/*` routes cleanly.
 pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<HttpResponse> {
     if !is_known_route(req.path.as_str()) {
         return None;
@@ -67,10 +82,17 @@ pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<Htt
         ("POST", "/api/v5/design/audit") => Some(handle_design_audit(state, req)),
         ("GET", "/api/v5/bridge/tri-target") => Some(handle_tri_target_bridge(state)),
         ("POST", "/api/v5/verify") => Some(handle_deterministic_verify(state, req)),
+        ("GET", "/api/v5/context/status") => Some(handle_context_status(state)),
+        ("GET", "/api/v5/context/hydrate") => Some(handle_context_hydrate(state)),
+        ("POST", "/api/v5/context/compress") => Some(handle_context_compress(state, req)),
+        ("POST", "/api/v5/context/decompress") => Some(handle_context_decompress(state, req)),
+        ("POST", "/api/v5/context/search") => Some(handle_context_search(state, req)),
+        ("POST", "/api/v5/context/task") => Some(handle_context_task(state, req)),
+        ("POST", "/api/v5/context/promote") => Some(handle_context_promote(state, req)),
         _ => Some(HttpResponse::error(
             405,
             "method_not_allowed",
-            "HTTP method not allowed for v5 search/calc/os/design/bridge/verify route.",
+            "HTTP method not allowed for v5 search/calc/os/design/bridge/verify/context route.",
         )),
     }
 }
@@ -1067,8 +1089,12 @@ fn handle_tri_target_bridge(state: &Arc<StudioState>) -> HttpResponse {
     }))
 }
 
-fn parse_verify_checks(obj: &Map<String, Value>) -> Result<Vec<String>, HttpResponse> {
-    let Some(val) = obj.get("checks") else {
+fn parse_str_list_opt(
+    obj: &Map<String, Value>,
+    keys: &[&str],
+    err_code: &str,
+) -> Result<Vec<String>, HttpResponse> {
+    let Some(val) = keys.iter().find_map(|k| obj.get(*k)) else {
         return Ok(Vec::new());
     };
     match val {
@@ -1080,28 +1106,44 @@ fn parse_verify_checks(obj: &Map<String, Value>) -> Result<Vec<String>, HttpResp
             .map(ToOwned::to_owned)
             .collect()),
         Value::Array(arr) => {
-            let mut checks = Vec::with_capacity(arr.len());
+            let mut out = Vec::with_capacity(arr.len());
             for item in arr {
                 let Some(raw) = item.as_str() else {
                     return Err(HttpResponse::error(
                         400,
-                        "invalid_verify_checks",
-                        "Field 'checks' array items must all be strings.",
+                        err_code,
+                        "List items must all be strings.",
                     ));
                 };
                 let trimmed = raw.trim();
                 if !trimmed.is_empty() {
-                    checks.push(trimmed.to_string());
+                    out.push(trimmed.to_string());
                 }
             }
-            Ok(checks)
+            Ok(out)
         }
         _ => Err(HttpResponse::error(
             400,
-            "invalid_verify_checks",
-            "Field 'checks' must be an array of check names or a comma-separated string.",
+            err_code,
+            "Field must be an array of strings or a comma-separated string.",
         )),
     }
+}
+
+fn parse_opt_u64(
+    obj: &Map<String, Value>,
+    keys: &[&str],
+    err_code: &str,
+) -> Result<Option<u64>, HttpResponse> {
+    let Some(val) = keys.iter().find_map(|k| obj.get(*k)) else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(None);
+    }
+    val.as_u64()
+        .map(Some)
+        .ok_or_else(|| HttpResponse::error(400, err_code, "Field must be a non-negative integer."))
 }
 
 fn handle_deterministic_verify(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
@@ -1109,7 +1151,7 @@ fn handle_deterministic_verify(state: &Arc<StudioState>, req: &HttpRequest) -> H
         Ok(m) => m,
         Err(resp) => return resp,
     };
-    let checks = match parse_verify_checks(&obj) {
+    let checks = match parse_str_list_opt(&obj, &["checks"], "invalid_verify_checks") {
         Ok(c) => c,
         Err(resp) => return resp,
     };
@@ -1156,6 +1198,348 @@ fn handle_deterministic_verify(state: &Arc<StudioState>, req: &HttpRequest) -> H
             HttpResponse::error(status, "verify_failed", &clean_err)
         }
     }
+}
+
+fn handle_context_status(state: &Arc<StudioState>) -> HttpResponse {
+    let status = continuity_status(&state.config.workspace_root);
+    let val = serde_json::to_value(&status).unwrap_or_else(|_| json!({}));
+    HttpResponse::ok(json!({
+        "ok": true,
+        "state": "online",
+        "status": SecretRedactor::redact_json(&val),
+    }))
+}
+
+fn handle_context_hydrate(state: &Arc<StudioState>) -> HttpResponse {
+    let brief = hydrate_session(&state.config.workspace_root);
+    let val = serde_json::to_value(&brief).unwrap_or_else(|_| json!({}));
+    HttpResponse::ok(json!({
+        "ok": true,
+        "state": "online",
+        "brief": SecretRedactor::redact_json(&val),
+    }))
+}
+
+fn handle_context_compress(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let raw_text_opt = ["rawText", "raw_text", "text", "content"]
+        .iter()
+        .find_map(|k| obj.get(*k))
+        .and_then(Value::as_str);
+    let Some(raw_text) = raw_text_opt.filter(|s| !s.trim().is_empty()) else {
+        return HttpResponse::error(
+            400,
+            "missing_raw_text",
+            "Field 'rawText' must be a non-empty string.",
+        );
+    };
+    let label = str_field(&obj, &["label", "title", "name"]).unwrap_or("context-block");
+    let tier = str_field(&obj, &["tier"]).unwrap_or("L1_CAPTURE");
+    let crush_mode = str_field(&obj, &["crushMode", "crush_mode", "crush"]);
+    let tags = match parse_str_list_opt(&obj, &["tags"], "invalid_context_tags") {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+
+    match compress_context_block(
+        &state.config.workspace_root,
+        label,
+        raw_text,
+        tier,
+        &tags,
+        crush_mode,
+    ) {
+        Ok(res) => {
+            let val = serde_json::to_value(&res).unwrap_or_else(|_| json!({ "ok": true }));
+            HttpResponse::ok(SecretRedactor::redact_json(&val))
+        }
+        Err(err) => {
+            let clean = SecretRedactor::redact(&err);
+            let status = if clean.contains("exceeds safety cap") {
+                413
+            } else {
+                400
+            };
+            HttpResponse::error(status, "context_compress_failed", &clean)
+        }
+    }
+}
+
+fn handle_context_decompress(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    for key in ["blockId", "block_id", "id"] {
+        if obj.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) {
+            return HttpResponse::error(
+                400,
+                "invalid_block_id",
+                "Field 'blockId' must be a string.",
+            );
+        }
+    }
+    let Some(block_id) = str_field(&obj, &["blockId", "block_id", "id"]) else {
+        return HttpResponse::error(
+            400,
+            "missing_block_id",
+            "Field 'blockId' is required for context decompression.",
+        );
+    };
+
+    match decompress_context_block(&state.config.workspace_root, block_id) {
+        Ok(result) => {
+            let val = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+            HttpResponse::ok(json!({
+                "ok": true,
+                "state": "online",
+                "result": SecretRedactor::redact_json(&val),
+            }))
+        }
+        Err(err) => {
+            let clean = SecretRedactor::redact(&err);
+            let low = clean.to_ascii_lowercase();
+            let status = if low.starts_with("invalid_block_id:")
+                || low.starts_with("unsafe_raw_payload:")
+                || low.contains("reparse")
+                || low.contains("traversal")
+            {
+                403
+            } else if low.starts_with("block_not_found:") || low.starts_with("raw_payload_missing")
+            {
+                404
+            } else {
+                400
+            };
+            HttpResponse::error(status, "context_decompress_failed", &clean)
+        }
+    }
+}
+
+fn handle_context_search(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let Some(query) = str_field(&obj, &["query", "q"]) else {
+        return HttpResponse::error(
+            400,
+            "missing_search_query",
+            "Field 'query' is required for context search.",
+        );
+    };
+    let limit = match parse_opt_u64(&obj, &["limit"], "invalid_search_limit") {
+        Ok(opt) => opt.unwrap_or(12).clamp(1, 50) as usize,
+        Err(resp) => return resp,
+    };
+    let result = search_context_blocks(&state.config.workspace_root, query, limit);
+    let val = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+    HttpResponse::ok(json!({
+        "ok": true,
+        "state": "online",
+        "result": SecretRedactor::redact_json(&val),
+    }))
+}
+
+fn handle_context_task(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let Some(action_raw) = str_field(&obj, &["action", "op"]) else {
+        return HttpResponse::error(
+            400,
+            "missing_task_action",
+            "Field 'action' ('add'|'claim'|'complete'|'decision') is required.",
+        );
+    };
+    let action = action_raw.to_ascii_lowercase();
+    let expected_ver = match parse_opt_u64(
+        &obj,
+        &[
+            "expectedHeadVersion",
+            "expected_head_version",
+            "expectedVersion",
+            "expected_version",
+        ],
+        "invalid_expected_version",
+    ) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let Some(id) = str_field(
+        &obj,
+        &["id", "taskId", "task_id", "decisionId", "decision_id"],
+    ) else {
+        return HttpResponse::error(
+            400,
+            "missing_task_id",
+            "Field 'id' is required for task/decision mutations.",
+        );
+    };
+
+    let ws = &state.config.workspace_root;
+    let res = match action.as_str() {
+        "add" | "task_add" => {
+            let title = str_field(&obj, &["title", "name"]).unwrap_or("");
+            let depends_on = match parse_str_list_opt(
+                &obj,
+                &["dependsOn", "depends_on"],
+                "invalid_depends_on",
+            ) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            let owned_paths = match parse_str_list_opt(
+                &obj,
+                &["ownedPaths", "owned_paths", "paths"],
+                "invalid_owned_paths",
+            ) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            add_continuity_task(ws, expected_ver, id, title, &depends_on, &owned_paths)
+        }
+        "claim" | "task_claim" => {
+            let owner = str_field(&obj, &["owner"]).unwrap_or("");
+            let lease_ttl = match parse_opt_u64(
+                &obj,
+                &["leaseTtlSecs", "lease_ttl_secs", "ttlSecs", "ttl"],
+                "invalid_lease_ttl",
+            ) {
+                Ok(v) => v.unwrap_or(600),
+                Err(resp) => return resp,
+            };
+            let owned_paths = match parse_str_list_opt(
+                &obj,
+                &["ownedPaths", "owned_paths", "paths"],
+                "invalid_owned_paths",
+            ) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            claim_continuity_task(ws, expected_ver, id, owner, lease_ttl, &owned_paths)
+        }
+        "complete" | "task_done" | "done" => {
+            let owner = str_field(&obj, &["owner"]).unwrap_or("");
+            let receipt = str_field(&obj, &["receipt", "evidence"]).unwrap_or("");
+            complete_continuity_task(ws, expected_ver, id, owner, receipt)
+        }
+        "decision" | "record_decision" => {
+            let summary = str_field(&obj, &["summary", "title"]).unwrap_or("");
+            let rationale = str_field(&obj, &["rationale", "reason"]).unwrap_or("");
+            let supersedes = str_field(&obj, &["supersedes", "supersedesId", "supersedes_id"]);
+            record_bitemporal_decision(ws, expected_ver, id, summary, rationale, supersedes)
+        }
+        _ => {
+            return HttpResponse::error(
+                400,
+                "invalid_task_action",
+                "Action must be one of: add, claim, complete, decision.",
+            );
+        }
+    };
+
+    match res {
+        Ok(mutation) => {
+            let val = serde_json::to_value(&mutation).unwrap_or_else(|_| json!({}));
+            HttpResponse::ok(json!({
+                "ok": true,
+                "state": "online",
+                "mutation": SecretRedactor::redact_json(&val),
+            }))
+        }
+        Err(err) => {
+            let clean = SecretRedactor::redact(&err);
+            let low = clean.to_ascii_lowercase();
+            let (status, code) = if low.starts_with("cas_conflict:")
+                || low.starts_with("lease_conflict:")
+                || low.starts_with("ownership_collision:")
+                || low.starts_with("dependency_blocked:")
+                || low.starts_with("invalid_transition:")
+                || low.starts_with("duplicate_task_id:")
+                || low.starts_with("duplicate_decision_id:")
+            {
+                (409, "context_task_conflict")
+            } else if low.starts_with("task_not_found:")
+                || low.starts_with("superseded_decision_not_found:")
+            {
+                (404, "context_task_not_found")
+            } else if low.starts_with("forbidden") || low.contains("reparse") {
+                (403, "context_task_forbidden")
+            } else {
+                (400, "context_task_error")
+            };
+            HttpResponse::error(status, code, &clean)
+        }
+    }
+}
+
+fn handle_context_promote(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let Some(slug) = str_field(&obj, &["slug", "name"]) else {
+        return HttpResponse::error(
+            400,
+            "missing_skill_slug",
+            "Field 'slug' is required for skill promotion evaluation.",
+        );
+    };
+    let draft_opt = ["draftSkillMd", "draft_skill_md", "draft", "content"]
+        .iter()
+        .find_map(|k| obj.get(*k))
+        .and_then(Value::as_str);
+    let Some(draft) = draft_opt.filter(|s| !s.trim().is_empty()) else {
+        return HttpResponse::error(
+            400,
+            "missing_skill_draft",
+            "Field 'draftSkillMd' must be a non-empty string.",
+        );
+    };
+    let receipts = match parse_str_list_opt(
+        &obj,
+        &["proofReceipts", "proof_receipts", "receipts"],
+        "invalid_proof_receipts",
+    ) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let helpful = match parse_opt_u64(
+        &obj,
+        &["helpfulCount", "helpful_count", "helpful"],
+        "invalid_helpful_count",
+    ) {
+        Ok(v) => v.unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+        Err(resp) => return resp,
+    };
+    let harmful = match parse_opt_u64(
+        &obj,
+        &["harmfulCount", "harmful_count", "harmful"],
+        "invalid_harmful_count",
+    ) {
+        Ok(v) => v.unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+        Err(resp) => return resp,
+    };
+
+    let verdict = evaluate_skill_promotion(
+        &state.config.workspace_root,
+        slug,
+        draft,
+        &receipts,
+        helpful,
+        harmful,
+    );
+    let val = serde_json::to_value(&verdict).unwrap_or_else(|_| json!({}));
+    HttpResponse::ok(json!({
+        "ok": true,
+        "state": "online",
+        "verdict": SecretRedactor::redact_json(&val),
+    }))
 }
 
 #[cfg(test)]
@@ -1537,7 +1921,7 @@ mod tests {
         assert_eq!(body["report"]["status"], "ok");
         assert!(body["report"]["parityScore"].as_u64().unwrap() <= 100);
         assert_eq!(body["report"]["parityMatrix"].as_array().unwrap().len(), 12);
-        assert_eq!(body["report"]["omnia"]["mcpToolsCount"], 14);
+        assert_eq!(body["report"]["omnia"]["mcpToolsCount"], 15);
         assert!(body["report"]["agyFast"].is_object());
         assert!(body["report"]["antigravity"].is_object());
         let _ = fs::remove_dir_all(tmp);
@@ -1683,6 +2067,512 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(missing.status, 400);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_status_and_hydrate_return_200_with_brief_under_2560_bytes() {
+        let (state, tmp) = make_test_state();
+
+        let status_resp = dispatch(
+            &state,
+            &make_req("GET", "/api/v5/context/status", Value::Null),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status_resp.status, 200);
+        let sj: Value = serde_json::from_slice(&status_resp.body).unwrap();
+        assert_eq!(sj["ok"], true);
+        assert_eq!(sj["status"]["headVersion"], 0);
+        assert_eq!(sj["status"]["prefix0Invariant"], true);
+        assert!(sj["status"]["tierCounts"].is_object());
+
+        let hydrate_resp = dispatch(
+            &state,
+            &make_req("GET", "/api/v5/context/hydrate", Value::Null),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hydrate_resp.status, 200);
+        let hj: Value = serde_json::from_slice(&hydrate_resp.body).unwrap();
+        assert_eq!(hj["ok"], true);
+        assert_eq!(hj["brief"]["maxBriefBytes"], 2560);
+        assert!(hj["brief"]["briefBytes"].as_u64().unwrap() <= 2560);
+        assert_eq!(hj["brief"]["prefix0Invariant"], true);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_compress_decompress_and_hybrid_search_round_trip() {
+        let (state, tmp) = make_test_state();
+        let raw_payload = "Commit 9db412f9 updated rust/omnia-studio/src/routes_search_calc_v5.rs with DOD-16 <= 2560 B.\nSecond line preserves exact anchor needles.";
+
+        let comp_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/compress",
+                json!({
+                    "label": "anchor-log",
+                    "rawText": raw_payload,
+                    "tier": "L1_CAPTURE",
+                    "tags": ["steer32", "rust"],
+                    "crushMode": "auto"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(comp_resp.status, 200);
+        let cj: Value = serde_json::from_slice(&comp_resp.body).unwrap();
+        assert_eq!(cj["ok"], true);
+        assert_eq!(cj["block"]["id"], "m00001");
+        assert_eq!(cj["block"]["tier"], "L1_CAPTURE");
+
+        let decomp_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/decompress",
+                json!({ "blockId": "m00001" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(decomp_resp.status, 200);
+        let dj: Value = serde_json::from_slice(&decomp_resp.body).unwrap();
+        assert_eq!(dj["ok"], true);
+        assert_eq!(dj["result"]["sha256Verified"], true);
+        assert_eq!(dj["result"]["rawContent"], raw_payload);
+
+        let search_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/search",
+                json!({ "query": "9db412f9", "limit": 5 }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(search_resp.status, 200);
+        let sj: Value = serde_json::from_slice(&search_resp.body).unwrap();
+        assert_eq!(sj["ok"], true);
+        assert!(sj["result"]["totalHits"].as_u64().unwrap() >= 1);
+        assert_eq!(sj["result"]["hits"][0]["blockId"], "m00001");
+        assert_eq!(sj["result"]["hits"][0]["matchKind"], "exact_needle");
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_decompress_blocks_traversal_with_403_and_missing_with_404() {
+        let (state, tmp) = make_test_state();
+
+        for bad_id in ["../escape", "m00001/../../etc/passwd", "bad-id", r"..\..\x"] {
+            let r = dispatch(
+                &state,
+                &make_req(
+                    "POST",
+                    "/api/v5/context/decompress",
+                    json!({ "blockId": bad_id }),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                r.status, 403,
+                "expected 403 for invalid/traversal blockId {bad_id}"
+            );
+        }
+
+        let not_found = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/decompress",
+                json!({ "blockId": "m99999" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(not_found.status, 404);
+
+        let missing = dispatch(
+            &state,
+            &make_req("POST", "/api/v5/context/decompress", json!({})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing.status, 400);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_task_lifecycle_enforces_409_cas_ownership_dependency_and_lease_conflicts() {
+        let (state, tmp) = make_test_state();
+
+        let add1 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "add",
+                    "expectedHeadVersion": 0,
+                    "id": "t1",
+                    "title": "Build routes",
+                    "ownedPaths": ["rust/omnia-studio/src/a.rs"]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(add1.status, 200);
+        let a1: Value = serde_json::from_slice(&add1.body).unwrap();
+        assert_eq!(a1["mutation"]["headVersion"], 1);
+
+        let add2 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "add",
+                    "expectedHeadVersion": 1,
+                    "id": "t2",
+                    "title": "Verify routes",
+                    "dependsOn": ["t1"],
+                    "ownedPaths": ["rust/omnia-studio/src/b.rs"]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(add2.status, 200);
+        let a2: Value = serde_json::from_slice(&add2.body).unwrap();
+        assert_eq!(a2["mutation"]["headVersion"], 2);
+
+        // Stale CAS version -> 409 Conflict
+        let stale_cas = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "claim",
+                    "expectedHeadVersion": 0,
+                    "id": "t1",
+                    "owner": "worker-a"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stale_cas.status, 409);
+
+        // Dependency t1 not verified yet -> 409 Conflict
+        let dep_blocked = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "claim",
+                    "expectedHeadVersion": 2,
+                    "id": "t2",
+                    "owner": "worker-b"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dep_blocked.status, 409);
+
+        // Valid claim on t1 -> headVersion = 3
+        let claim1 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "claim",
+                    "expectedHeadVersion": 2,
+                    "id": "t1",
+                    "owner": "worker-a",
+                    "leaseTtlSecs": 300
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(claim1.status, 200);
+
+        // Lease held by worker-a -> 409 Conflict for worker-b
+        let lease_conflict = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "claim",
+                    "expectedHeadVersion": 3,
+                    "id": "t1",
+                    "owner": "worker-b"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(lease_conflict.status, 409);
+
+        // Overlapping ownedPaths -> 409 Conflict
+        let add3 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "add",
+                    "expectedHeadVersion": 3,
+                    "id": "t3",
+                    "title": "Overlapping edit",
+                    "ownedPaths": ["rust/omnia-studio/src"]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(add3.status, 200);
+
+        let path_collision = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "claim",
+                    "expectedHeadVersion": 4,
+                    "id": "t3",
+                    "owner": "worker-c"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(path_collision.status, 409);
+
+        // Complete t1 with missing receipt -> 400; with receipt -> 200
+        let no_receipt = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "complete",
+                    "expectedHeadVersion": 4,
+                    "id": "t1",
+                    "owner": "worker-a",
+                    "receipt": ""
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(no_receipt.status, 400);
+
+        let done1 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "complete",
+                    "expectedHeadVersion": 4,
+                    "id": "t1",
+                    "owner": "worker-a",
+                    "receipt": "unit tests PASS"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done1.status, 200);
+        let d1j: Value = serde_json::from_slice(&done1.body).unwrap();
+        assert_eq!(d1j["mutation"]["task"]["status"], "verified");
+
+        // Bi-temporal decisions + supersession + <= 2560 B hydration brief
+        let dec1 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "decision",
+                    "expectedHeadVersion": 5,
+                    "id": "dec-1",
+                    "summary": "Initial storage engine",
+                    "rationale": "Baseline JSON state"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dec1.status, 200);
+
+        let dec2 = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/task",
+                json!({
+                    "action": "decision",
+                    "expectedHeadVersion": 6,
+                    "id": "dec-2",
+                    "summary": "Atomic JSON + SHA-256 raw blocks",
+                    "rationale": "Keeps index tiny with lossless verify",
+                    "supersedes": "dec-1"
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dec2.status, 200);
+
+        let status_after = dispatch(
+            &state,
+            &make_req("GET", "/api/v5/context/status", Value::Null),
+        )
+        .await
+        .unwrap();
+        let st: Value = serde_json::from_slice(&status_after.body).unwrap();
+        assert_eq!(st["status"]["activeDecisions"], 1);
+        assert_eq!(st["status"]["totalDecisions"], 2);
+
+        let hydrate_after = dispatch(
+            &state,
+            &make_req("GET", "/api/v5/context/hydrate", Value::Null),
+        )
+        .await
+        .unwrap();
+        let hy: Value = serde_json::from_slice(&hydrate_after.body).unwrap();
+        assert!(hy["brief"]["briefBytes"].as_u64().unwrap() <= 2560);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_promote_evaluates_evidence_and_rejects_shadowing_or_missing_fields() {
+        let (state, tmp) = make_test_state();
+        let valid_md = "---\nname: good-skill-check\ndescription: Validates deterministic verification gates with zero secrets.\n---\n\n# Good Skill Check\n\nRun focused verification and record exact output.\n";
+
+        let ok_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/promote",
+                json!({
+                    "slug": "good-skill-check",
+                    "draftSkillMd": valid_md,
+                    "proofReceipts": ["cargo test --offline PASS (exit 0)"],
+                    "helpfulCount": 3,
+                    "harmfulCount": 0
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_resp.status, 200);
+        let oj: Value = serde_json::from_slice(&ok_resp.body).unwrap();
+        assert_eq!(oj["ok"], true);
+        assert_eq!(oj["verdict"]["eligible"], true);
+
+        let shadow_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/promote",
+                json!({
+                    "slug": "learn",
+                    "draftSkillMd": valid_md,
+                    "proofReceipts": [],
+                    "helpfulCount": 0,
+                    "harmfulCount": 0
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(shadow_resp.status, 200);
+        let sj: Value = serde_json::from_slice(&shadow_resp.body).unwrap();
+        assert_eq!(sj["ok"], true);
+        assert_eq!(sj["verdict"]["eligible"], false);
+        assert!(!sj["verdict"]["failedGates"].as_array().unwrap().is_empty());
+
+        let missing_raw = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/compress",
+                json!({ "label": "empty-note" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing_raw.status, 400);
+
+        let missing_draft = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/context/promote",
+                json!({ "slug": "good-skill-check" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing_draft.status, 400);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn context_routes_enforce_405_and_reject_proto_pollution() {
+        let (state, tmp) = make_test_state();
+
+        for (method, path) in [
+            ("POST", "/api/v5/context/status"),
+            ("POST", "/api/v5/context/hydrate"),
+            ("GET", "/api/v5/context/compress"),
+            ("GET", "/api/v5/context/decompress"),
+            ("GET", "/api/v5/context/search"),
+            ("GET", "/api/v5/context/task"),
+            ("GET", "/api/v5/context/promote"),
+        ] {
+            let resp = dispatch(&state, &make_req(method, path, json!({})))
+                .await
+                .unwrap();
+            assert_eq!(resp.status, 405, "expected 405 for {method} {path}");
+        }
+
+        for path in [
+            "/api/v5/context/compress",
+            "/api/v5/context/decompress",
+            "/api/v5/context/search",
+            "/api/v5/context/task",
+            "/api/v5/context/promote",
+        ] {
+            let proto = dispatch(
+                &state,
+                &make_req("POST", path, json!({ "__proto__": { "x": 1 } })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(proto.status, 400, "expected 400 proto rejection on {path}");
+        }
 
         let _ = fs::remove_dir_all(tmp);
     }

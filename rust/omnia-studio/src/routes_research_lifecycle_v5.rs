@@ -76,7 +76,7 @@ pub fn is_known_route(path: &str) -> bool {
     )
 }
 
-/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect,search,calc,memory,os,design,bridge,verify}/*` endpoints.
+/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect,search,calc,memory,os,design,bridge,verify,context}/*` endpoints.
 pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<HttpResponse> {
     if let Some(resp) = crate::routes_super_v5::dispatch(state, req).await {
         return Some(resp);
@@ -2545,6 +2545,8 @@ mod tests {
             "/api/v5/memory/health",
             "/api/v5/os/snapshot",
             "/api/v5/bridge/tri-target",
+            "/api/v5/context/status",
+            "/api/v5/context/hydrate",
         ] {
             assert!(is_known_route(path), "expected known route for {path}");
             let req = make_req("GET", path, "", Value::Null);
@@ -2563,5 +2565,17 @@ mod tests {
             .await
             .expect("delegated verify route matched");
         assert_eq!(verify_resp.status, 403);
+
+        assert!(is_known_route("/api/v5/context/decompress"));
+        let decomp_req = make_req(
+            "POST",
+            "/api/v5/context/decompress",
+            "",
+            json!({ "blockId": "../escape" }),
+        );
+        let decomp_resp = dispatch(&state, &decomp_req)
+            .await
+            .expect("delegated decompress route matched");
+        assert_eq!(decomp_resp.status, 403);
     }
 }

@@ -45,6 +45,7 @@ const OMNIA_V5_MCP_TOOLS: &[&str] = &[
     "omnia_os_probe",
     "omnia_design_audit",
     "omnia_tri_bridge",
+    "omnia_context_kernel",
 ];
 
 const SLASH_BRIDGE_SKILLS: &[&str] = &[
@@ -877,7 +878,7 @@ fn build_parity_matrix_and_gaps(
     );
     push_row(
         "mcp_server_bridge",
-        omnia.mcp_tools_count >= 14,
+        omnia.mcp_tools_count >= 15,
         agy_fast.mcp_lazy_mode && agy_fast.mcp_tools_parity_count >= 11,
         agy_has_omnia_mcp && antigravity.plugins_enabled > 0,
         format!(
@@ -941,7 +942,7 @@ fn build_parity_matrix_and_gaps(
     }
     if !agy_has_omnia_mcp {
         recommendations.push(
-            "Register `omnia` (`--mcp`) in <HOME>/.gemini/config/mcp_config.json so Antigravity can call all 14 Omnia MCP tools.".to_string(),
+            "Register `omnia` (`--mcp`) in <HOME>/.gemini/config/mcp_config.json so Antigravity can call all 15 Omnia MCP tools.".to_string(),
         );
     }
     if !omnia.user_profile_present {
@@ -2071,7 +2072,7 @@ mod tests {
         let report = probe_tri_target_bridge_with_home(&ws.0, Some(&home.0));
         assert_eq!(report.status, "ok");
         assert_eq!(report.omnia.workspace_skills_count, 4);
-        assert_eq!(report.omnia.mcp_tools_count, 14);
+        assert_eq!(report.omnia.mcp_tools_count, 15);
         assert!(report.omnia.user_profile_present);
         assert!(report.omnia.user_profile_always_on);
         assert_eq!(report.omnia.max_concurrent_swarm, 32);

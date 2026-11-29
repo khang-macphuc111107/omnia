@@ -34,7 +34,7 @@ use serde_json::json;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -307,6 +307,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "context" => match run_context_cmd(&args[1..]) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("omnia context error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
         "arena" => match run_arena_cmd(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -374,6 +382,7 @@ USAGE:
   omnia design-audit <path> [--json]
   omnia bridge [--cwd <dir>] [--json]
   omnia verify [path] [--checks all|preservation,contrast,tokens,secrets,skill-doctor,slop,hygiene] [--cwd <dir>] [--json]
+  omnia context <status|hydrate|compress|decompress|search|task-add|task-claim|task-done|decision|promote-check> [opts] [--cwd <dir>] [--json]
   omnia rewind --workspace <dir> --turn <n> [--session <id>] [--preview]
   omnia net [--dns] [--proxy] [--all] [--full|--exhaustive] [--single-stream] [--radar] [--trace <host>] [--custom-dns <ip>] [--custom-host <host>] [--monitor] [--offline] [--json] [--privacy-mask]
   omnia speedtest [--quick | --standard | --exhaustive | --full] [--single-stream] [--url <override>] [--json] [--privacy-mask]
@@ -425,7 +434,7 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     None
 }
 
-fn extract_positional_prompt(args: &[String]) -> Option<String> {
+fn extract_positional_tokens(args: &[String]) -> Vec<String> {
     const VALUE_FLAGS: &[&str] = &[
         "--workspace",
         "--cwd",
@@ -493,6 +502,21 @@ fn extract_positional_prompt(args: &[String]) -> Option<String> {
         "--profile-file",
         "--precision",
         "--checks",
+        "--label",
+        "--text",
+        "--crush",
+        "--tags",
+        "--depends",
+        "--paths",
+        "--expected-version",
+        "--owner",
+        "--ttl",
+        "--receipt",
+        "--rationale",
+        "--supersedes",
+        "--draft",
+        "--helpful",
+        "--harmful",
     ];
     let mut i = 0;
     let mut positionals = Vec::new();
@@ -513,6 +537,11 @@ fn extract_positional_prompt(args: &[String]) -> Option<String> {
         positionals.push(a.clone());
         i += 1;
     }
+    positionals
+}
+
+fn extract_positional_prompt(args: &[String]) -> Option<String> {
+    let positionals = extract_positional_tokens(args);
     if positionals.is_empty() {
         None
     } else {
@@ -1999,7 +2028,7 @@ fn run_skills_cmd(args: &[String]) -> Result<()> {
 fn run_mcp_cmd(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 14 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc\n  - omnia_omni_search\n  - omnia_os_probe\n  - omnia_design_audit\n  - omnia_tri_bridge"
+            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 15 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc\n  - omnia_omni_search\n  - omnia_os_probe\n  - omnia_design_audit\n  - omnia_tri_bridge\n  - omnia_context_kernel"
         );
         return Ok(());
     }
@@ -3605,6 +3634,508 @@ fn run_verify_cmd(args: &[String]) -> Result<bool> {
     Ok(report.passed)
 }
 
+fn arg_values_all(args: &[String], flag: &str) -> Vec<String> {
+    let prefix = format!("{flag}=");
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        if args[i] == flag {
+            if let Some(val) = args.get(i + 1) {
+                let t = val.trim();
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(rest) = args[i].strip_prefix(&prefix) {
+            let t = rest.trim();
+            if !t.is_empty() {
+                out.push(t.to_string());
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn parse_csv_flag(args: &[String], flag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in arg_values_all(args, flag) {
+        for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            out.push(part.to_string());
+        }
+    }
+    out
+}
+
+fn parse_opt_u64_flag(args: &[String], flag: &str) -> Result<Option<u64>> {
+    match arg_value(args, flag) {
+        Some(raw) => {
+            let parsed = raw
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| anyhow::anyhow!("invalid integer for {flag}: `{raw}`"))?;
+            Ok(Some(parsed))
+        }
+        None => Ok(None),
+    }
+}
+
+fn emit_context_failure(json_out: bool, err: &str) -> Result<bool> {
+    let safe = redact_secrets(err);
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": false,
+                "error": safe
+            }))?
+        );
+        return Ok(false);
+    }
+    bail!("{safe}");
+}
+
+fn load_promote_draft_arg(workspace: &Path, raw: &str) -> Result<String> {
+    if !raw.contains('\n') && !raw.contains('\r') {
+        let p = Path::new(raw);
+        let cand = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            workspace.join(p)
+        };
+        if cand.is_file() {
+            let meta = fs::metadata(&cand)
+                .with_context(|| format!("failed to stat draft file {}", cand.display()))?;
+            if meta.len() > 64 * 1024 {
+                bail!(
+                    "promote-check draft file exceeds 64 KiB read limit ({} bytes)",
+                    meta.len()
+                );
+            }
+            return fs::read_to_string(&cand)
+                .with_context(|| format!("failed to read draft file {}", cand.display()));
+        }
+    }
+    Ok(raw.to_string())
+}
+
+fn run_context_cmd(args: &[String]) -> Result<bool> {
+    use omnia_workspace_ops::continuity_kernel::{
+        add_continuity_task, claim_continuity_task, complete_continuity_task,
+        compress_context_block, continuity_status, decompress_context_block,
+        evaluate_skill_promotion, hydrate_session, record_bitemporal_decision,
+        search_context_blocks,
+    };
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "\
+Usage: omnia context <subcommand> [opts] [--cwd <dir>] [--json]
+
+SUBCOMMANDS:
+  status                                                          Show LSM tiers, bytes, CAS version, tasks & decisions
+  hydrate                                                         Print <= 2.5 KB Cold-Start Session Resume Brief
+  compress --label <L> --text <T> [--tier L1_CAPTURE] [--crush auto|json-fold|code-trim|log-select] [--tags a,b]
+  decompress <block_id>                                           SHA-256 verified lossless block decompression
+  search <query> [--limit N]                                      Hybrid exact-needle + anchor + BM25 search
+  task-add <id> <title> [--depends a,b] [--paths p1,p2] [--expected-version N]
+  task-claim <id> --owner <O> [--ttl 600] [--paths p1,p2] [--expected-version N]
+  task-done <id> --owner <O> --receipt <R> [--expected-version N]
+  decision <id> --summary <S> [--rationale <R>] [--supersedes <OLD>] [--expected-version N]
+  promote-check <slug> --draft <text_or_path> --receipt <R> [--helpful 1] [--harmful 0]"
+        );
+        return Ok(true);
+    }
+
+    let (sub, rest) = match args.first().map(String::as_str) {
+        None => ("status", args),
+        Some(flag) if flag.starts_with("--") => ("status", args),
+        Some(first) => (first, &args[1..]),
+    };
+    let workspace = resolve_workspace_arg(rest);
+    let json_out = rest.iter().any(|a| a == "--json");
+    let positionals = extract_positional_tokens(rest);
+    let expected_version = parse_opt_u64_flag(rest, "--expected-version")?;
+
+    match sub {
+        "status" => {
+            let rep = continuity_status(&workspace);
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+                return Ok(true);
+            }
+            println!(
+                "Omnia Continuity Kernel | CAS headVersion={} | prefix0Invariant={}",
+                rep.head_version, rep.prefix0_invariant
+            );
+            println!(
+                "  LSM Blocks: {} (L0_RAW={}, L1_CAPTURE={}, L2_DISTILL={}, L3_CONDENSE={}) | raw={} B -> compressed={} B ({:.2}x)",
+                rep.lsm_block_count,
+                rep.tier_counts.l0_raw,
+                rep.tier_counts.l1_capture,
+                rep.tier_counts.l2_distill,
+                rep.tier_counts.l3_condense,
+                rep.total_raw_bytes,
+                rep.total_compressed_bytes,
+                rep.compression_ratio
+            );
+            println!(
+                "  Tasks: pending={} in_progress={} verified={} blocked={} cancelled={} | Decisions: {}/{} active",
+                rep.task_counts.pending,
+                rep.task_counts.in_progress,
+                rep.task_counts.verified,
+                rep.task_counts.blocked,
+                rep.task_counts.cancelled,
+                rep.active_decisions,
+                rep.total_decisions
+            );
+            Ok(true)
+        }
+        "hydrate" => {
+            let brief = hydrate_session(&workspace);
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&brief)?);
+                return Ok(true);
+            }
+            println!("{}", redact_secrets(&brief.brief_markdown));
+            Ok(true)
+        }
+        "compress" => {
+            let label = arg_value(rest, "--label")
+                .or_else(|| positionals.first().cloned())
+                .unwrap_or_else(|| "capture".to_string());
+            let text = arg_value(rest, "--text")
+                .or_else(|| {
+                    if arg_value(rest, "--label").is_some() {
+                        (!positionals.is_empty()).then(|| positionals.join(" "))
+                    } else if positionals.len() > 1 {
+                        Some(positionals[1..].join(" "))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context compress requires non-empty --text <T>",
+                );
+            }
+            let tier = arg_value(rest, "--tier").unwrap_or_else(|| "L1_CAPTURE".to_string());
+            let crush = arg_value(rest, "--crush");
+            let tags = parse_csv_flag(rest, "--tags");
+            match compress_context_block(&workspace, &label, &text, &tier, &tags, crush.as_deref())
+            {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Compressed {} [{}] ({}) | raw={} B -> {} B ({:.2}x) | anchors={} | sha256={}",
+                            res.block.id,
+                            res.block.tier,
+                            res.block.label,
+                            res.block.raw_bytes,
+                            res.compressed_bytes,
+                            res.compression_ratio,
+                            res.block.exact_anchors.len(),
+                            &res.block.sha256[..res.block.sha256.len().min(16)]
+                        );
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "decompress" => {
+            let block_id = positionals
+                .first()
+                .cloned()
+                .or_else(|| arg_value(rest, "--id"))
+                .unwrap_or_default();
+            if block_id.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context decompress requires <block_id>",
+                );
+            }
+            match decompress_context_block(&workspace, block_id.trim()) {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Decompressed {} [{}] ({}) | sha256_verified={} | {} B\n{}",
+                            res.block_id,
+                            res.tier,
+                            res.label,
+                            res.sha256_verified,
+                            res.raw_bytes,
+                            redact_secrets(&res.raw_content)
+                        );
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "search" => {
+            let query = arg_value(rest, "--query")
+                .or_else(|| (!positionals.is_empty()).then(|| positionals.join(" ")))
+                .unwrap_or_default();
+            if query.trim().is_empty() {
+                return emit_context_failure(json_out, "omnia context search requires <query>");
+            }
+            let limit = parse_opt_u64_flag(rest, "--limit")?
+                .unwrap_or(10)
+                .clamp(1, 100) as usize;
+            let res = search_context_blocks(&workspace, query.trim(), limit);
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                return Ok(true);
+            }
+            println!(
+                "Context Search \"{}\" -> {} hits",
+                redact_secrets(&res.query),
+                res.total_hits
+            );
+            for h in &res.hits {
+                println!(
+                    "  [{} | {} | {:.2}] {} ({}) — {}",
+                    h.tier,
+                    h.match_kind,
+                    h.score,
+                    h.block_id,
+                    h.label,
+                    redact_secrets(&h.summary)
+                );
+            }
+            Ok(true)
+        }
+        "task-add" => {
+            let (id, title) = if let Some(flag_id) = arg_value(rest, "--id") {
+                let t = arg_value(rest, "--title")
+                    .or_else(|| (!positionals.is_empty()).then(|| positionals.join(" ")))
+                    .unwrap_or_default();
+                (flag_id, t)
+            } else {
+                let id = positionals.first().cloned().unwrap_or_default();
+                let t = arg_value(rest, "--title").unwrap_or_else(|| {
+                    if positionals.len() > 1 {
+                        positionals[1..].join(" ")
+                    } else {
+                        String::new()
+                    }
+                });
+                (id, t)
+            };
+            if id.trim().is_empty() || title.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context task-add requires <id> <title>",
+                );
+            }
+            let depends = parse_csv_flag(rest, "--depends");
+            let paths = parse_csv_flag(rest, "--paths");
+            match add_continuity_task(
+                &workspace,
+                expected_version,
+                id.trim(),
+                title.trim(),
+                &depends,
+                &paths,
+            ) {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!("Task added: {} (CAS headVersion={})", id.trim(), res.head_version);
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "task-claim" => {
+            let id = positionals
+                .first()
+                .cloned()
+                .or_else(|| arg_value(rest, "--id"))
+                .unwrap_or_default();
+            let owner = arg_value(rest, "--owner").unwrap_or_default();
+            if id.trim().is_empty() || owner.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context task-claim requires <id> --owner <O>",
+                );
+            }
+            let ttl = parse_opt_u64_flag(rest, "--ttl")?.unwrap_or(600);
+            let paths = parse_csv_flag(rest, "--paths");
+            match claim_continuity_task(
+                &workspace,
+                expected_version,
+                id.trim(),
+                owner.trim(),
+                ttl,
+                &paths,
+            ) {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Task claimed: {} by {} (ttl={}s, CAS headVersion={})",
+                            id.trim(),
+                            owner.trim(),
+                            ttl,
+                            res.head_version
+                        );
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "task-done" => {
+            let id = positionals
+                .first()
+                .cloned()
+                .or_else(|| arg_value(rest, "--id"))
+                .unwrap_or_default();
+            let owner = arg_value(rest, "--owner").unwrap_or_default();
+            let receipt = arg_value(rest, "--receipt").unwrap_or_default();
+            if id.trim().is_empty() || owner.trim().is_empty() || receipt.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context task-done requires <id> --owner <O> --receipt <R>",
+                );
+            }
+            match complete_continuity_task(
+                &workspace,
+                expected_version,
+                id.trim(),
+                owner.trim(),
+                receipt.trim(),
+            ) {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Task verified: {} by {} (CAS headVersion={})",
+                            id.trim(),
+                            owner.trim(),
+                            res.head_version
+                        );
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "decision" => {
+            let id = positionals
+                .first()
+                .cloned()
+                .or_else(|| arg_value(rest, "--id"))
+                .unwrap_or_default();
+            let summary = arg_value(rest, "--summary").unwrap_or_else(|| {
+                if positionals.len() > 1 {
+                    positionals[1..].join(" ")
+                } else {
+                    String::new()
+                }
+            });
+            if id.trim().is_empty() || summary.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context decision requires <id> --summary <S>",
+                );
+            }
+            let rationale = arg_value(rest, "--rationale").unwrap_or_default();
+            let supersedes = arg_value(rest, "--supersedes");
+            match record_bitemporal_decision(
+                &workspace,
+                expected_version,
+                id.trim(),
+                summary.trim(),
+                rationale.trim(),
+                supersedes.as_deref(),
+            ) {
+                Ok(res) => {
+                    if json_out {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Decision recorded: {} (CAS headVersion={})",
+                            id.trim(),
+                            res.head_version
+                        );
+                    }
+                    Ok(true)
+                }
+                Err(e) => emit_context_failure(json_out, &e),
+            }
+        }
+        "promote-check" => {
+            let slug = positionals
+                .first()
+                .cloned()
+                .or_else(|| arg_value(rest, "--id"))
+                .unwrap_or_default();
+            let draft_raw = arg_value(rest, "--draft").unwrap_or_default();
+            if slug.trim().is_empty() || draft_raw.trim().is_empty() {
+                return emit_context_failure(
+                    json_out,
+                    "omnia context promote-check requires <slug> --draft <text_or_path>",
+                );
+            }
+            let draft = load_promote_draft_arg(&workspace, &draft_raw)?;
+            let receipts = arg_values_all(rest, "--receipt");
+            let helpful = parse_opt_u64_flag(rest, "--helpful")?
+                .unwrap_or(1)
+                .min(u64::from(u32::MAX)) as u32;
+            let harmful = parse_opt_u64_flag(rest, "--harmful")?
+                .unwrap_or(0)
+                .min(u64::from(u32::MAX)) as u32;
+            let verdict = evaluate_skill_promotion(
+                &workspace,
+                slug.trim(),
+                &draft,
+                &receipts,
+                helpful,
+                harmful,
+            );
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&verdict)?);
+                return Ok(true);
+            }
+            println!(
+                "Skill Promotion Gate [{}] | slug={} | score={}/100",
+                if verdict.eligible { "ELIGIBLE" } else { "BLOCKED" },
+                slug.trim(),
+                verdict.score
+            );
+            println!("  Passed ({}): {}", verdict.passed_gates.len(), verdict.passed_gates.join(", "));
+            if !verdict.failed_gates.is_empty() {
+                println!(
+                    "  Failed ({}): {}",
+                    verdict.failed_gates.len(),
+                    verdict.failed_gates.join(", ")
+                );
+            }
+            println!("  Recommendation: {}", redact_secrets(&verdict.recommendation));
+            Ok(verdict.eligible)
+        }
+        other => bail!(
+            "unknown omnia context subcommand `{other}` (expected: status|hydrate|compress|decompress|search|task-add|task-claim|task-done|decision|promote-check)"
+        ),
+    }
+}
+
 fn parse_cli_arena_models(raw: Option<&str>) -> Result<Vec<String>> {
     let default_pair = "claude-sonnet-5-5,gpt-6.2-sol";
     let src = raw.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_pair);
@@ -4388,6 +4919,158 @@ mod tests {
             &[],
         );
         assert!(forbidden.is_err());
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn cli_v550_context_kernel_works_hermetically() {
+        let ws = env::temp_dir().join(format!(
+            "omnia_cli_v550_ctx_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.display().to_string();
+
+        let s = |vals: &[&str]| -> Vec<String> { vals.iter().map(|v| (*v).to_string()).collect() };
+
+        let parsed_pos = extract_positional_tokens(&s(&[
+            "CTX-01",
+            "Wire",
+            "LSM",
+            "--depends",
+            "CTX-00",
+            "--paths",
+            "rust/omnia-cli/src/main.rs",
+            "--expected-version",
+            "0",
+        ]));
+        assert_eq!(parsed_pos, vec!["CTX-01", "Wire", "LSM"]);
+
+        assert!(run_context_cmd(&s(&[
+            "compress",
+            "--label",
+            "build-log",
+            "--text",
+            "Exact needle OMNIA_CLI_CTX_991 in rust/omnia-cli/src/main.rs",
+            "--tier",
+            "L1_CAPTURE",
+            "--crush",
+            "auto",
+            "--tags",
+            "cli,lsm",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&["decompress", "m00001", "--cwd", &ws_str, "--json"])).unwrap());
+        assert!(!run_context_cmd(&s(&["decompress", "../evil", "--cwd", &ws_str, "--json"])).unwrap());
+        assert!(run_context_cmd(&s(&["decompress", "../evil", "--cwd", &ws_str])).is_err());
+
+        assert!(run_context_cmd(&s(&[
+            "search",
+            "OMNIA_CLI_CTX_991",
+            "--limit",
+            "5",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&[
+            "task-add",
+            "CTX-01",
+            "Wire continuity CLI",
+            "--paths",
+            "rust/omnia-cli/src/main.rs",
+            "--expected-version",
+            "0",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&[
+            "task-claim",
+            "CTX-01",
+            "--owner",
+            "cli-tui-cockpit",
+            "--ttl",
+            "600",
+            "--paths",
+            "rust/omnia-cli/src/main.rs",
+            "--expected-version",
+            "1",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&[
+            "task-done",
+            "CTX-01",
+            "--owner",
+            "cli-tui-cockpit",
+            "--receipt",
+            "cargo test -p omnia-cli passed",
+            "--expected-version",
+            "2",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&[
+            "decision",
+            "DEC-01",
+            "--summary",
+            "Keep hydration brief <= 2560 B",
+            "--rationale",
+            "Deterministic cold-start resume",
+            "--expected-version",
+            "3",
+            "--cwd",
+            &ws_str,
+            "--json"
+        ]))
+        .unwrap());
+
+        assert!(run_context_cmd(&s(&["status", "--cwd", &ws_str, "--json"])).unwrap());
+        assert!(run_context_cmd(&s(&["hydrate", "--cwd", &ws_str, "--json"])).unwrap());
+
+        let brief = omnia_workspace_ops::continuity_kernel::hydrate_session(&ws);
+        assert!(brief.brief_bytes <= omnia_workspace_ops::continuity_kernel::MAX_HYDRATION_BRIEF_BYTES);
+        assert_eq!(brief.head_version, 4);
+
+        let draft_path = ws.join("candidate_skill.md");
+        fs::write(
+            &draft_path,
+            "---\nname: lsm-hydrate-check\ndescription: Deterministic LSM continuity verification.\n---\n# LSM Hydrate Check\n\nVerify SHA-256 reversible decompression and CAS leases before completion.\n",
+        )
+        .unwrap();
+        let draft_path_str = draft_path.display().to_string();
+        assert!(run_context_cmd(&s(&[
+            "promote-check",
+            "lsm-hydrate-check",
+            "--draft",
+            &draft_path_str,
+            "--receipt",
+            "cli_v550_context_kernel_works_hermetically passed",
+            "--helpful",
+            "2",
+            "--harmful",
+            "0",
+            "--cwd",
+            &ws_str
+        ]))
+        .unwrap());
 
         let _ = fs::remove_dir_all(&ws);
     }

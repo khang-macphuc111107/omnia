@@ -4,7 +4,7 @@
 //! - Negotiates MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
 //! - Handles `roots/list` cleanly
 //! - Accepts optional per-call `cwd` on EVERY tool (falling back to startup workspace)
-//! - Exposes 14 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
+//! - Exposes 15 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
 //!   1. `omni_search_skills`
 //!   2. `omni_load_skill`
 //!   3. `graphify_query`
@@ -19,6 +19,7 @@
 //!  12. `omnia_os_probe` (read-only OS/desktop/browser/UIA readiness snapshot)
 //!  13. `omnia_design_audit` (WCAG 2.2 AA/AAA design token & hygiene auditor)
 //!  14. `omnia_tri_bridge` (Tri-Target bridge parity probe & 7-gate deterministic verifiers)
+//!  15. `omnia_context_kernel` (LSM context blocks, CAS task graph, hydration & skill promotion)
 
 use crate::super_cmds::{
     activate_super_plan, activate_super_run, apply_standing_profile_patch,
@@ -177,7 +178,7 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     (out, true)
 }
 
-/// Returns the 14 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
+/// Returns the 15 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
 #[must_use]
 pub fn mcp_tool_definitions() -> Value {
     json!([
@@ -374,6 +375,28 @@ pub fn mcp_tool_definitions() -> Value {
                     "checks": { "type": "array", "items": { "type": "string" } },
                     "cwd": { "type": "string" }
                 }
+            }
+        },
+        {
+            "name": "omnia_context_kernel",
+            "description": "LSM context, CAS tasks, hydrate & skill gate.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string" },
+                    "id": { "type": "string" },
+                    "label": { "type": "string" },
+                    "text": { "type": "string" },
+                    "query": { "type": "string" },
+                    "tier": { "type": "string" },
+                    "owner": { "type": "string" },
+                    "paths": { "type": "array", "items": { "type": "string" } },
+                    "receipt": { "type": "string" },
+                    "expectedHeadVersion": { "type": "integer" },
+                    "limit": { "type": "integer" },
+                    "cwd": { "type": "string" }
+                },
+                "required": ["action"]
             }
         }
     ])
@@ -1692,6 +1715,227 @@ fn exec_omnia_tri_bridge(ctx: &McpServerContext, args: &Value) -> Value {
     }
 }
 
+fn ctx_str_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(s) = args
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn ctx_str_list_arg(args: &Value, key: &str) -> Vec<String> {
+    match args.get(key) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        Some(Value::String(s)) => s
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn exec_omnia_context_kernel(call_ws: &Path, args: &Value) -> Value {
+    use omnia_workspace_ops::continuity_kernel::{
+        add_continuity_task, claim_continuity_task, complete_continuity_task,
+        compress_context_block, continuity_status, decompress_context_block,
+        evaluate_skill_promotion, hydrate_session, record_bitemporal_decision,
+        search_context_blocks,
+    };
+
+    let raw_action = ctx_str_arg(args, &["action"]).unwrap_or("");
+    let action = raw_action.to_ascii_lowercase().replace('-', "_");
+    let expected_version = args
+        .get("expectedHeadVersion")
+        .or_else(|| args.get("expectedVersion"))
+        .and_then(Value::as_u64);
+
+    match action.as_str() {
+        "status" => {
+            let rep = continuity_status(call_ws);
+            match serde_json::to_value(&rep) {
+                Ok(val) => tool_ok_json(&val),
+                Err(e) => tool_err_text(&format!("omnia_context_kernel status serialize failed: {e}")),
+            }
+        }
+        "hydrate" => {
+            let brief = hydrate_session(call_ws);
+            match serde_json::to_value(&brief) {
+                Ok(val) => tool_ok_json(&val),
+                Err(e) => tool_err_text(&format!("omnia_context_kernel hydrate serialize failed: {e}")),
+            }
+        }
+        "compress" => {
+            let Some(text) = ctx_str_arg(args, &["text", "content"]) else {
+                return tool_err_text("omnia_context_kernel compress requires non-empty `text`.");
+            };
+            let label = ctx_str_arg(args, &["label", "id"]).unwrap_or("capture");
+            let tier = ctx_str_arg(args, &["tier"]).unwrap_or("L1_CAPTURE");
+            let tags = ctx_str_list_arg(args, "tags");
+            let crush = ctx_str_arg(args, &["crushMode", "crush"]);
+            match compress_context_block(call_ws, label, text, tier, &tags, crush) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel compress serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel compress failed: {e}")),
+            }
+        }
+        "decompress" => {
+            let Some(block_id) = ctx_str_arg(args, &["id", "blockId"]) else {
+                return tool_err_text("omnia_context_kernel decompress requires non-empty `id`.");
+            };
+            match decompress_context_block(call_ws, block_id) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel decompress serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel decompress failed: {e}")),
+            }
+        }
+        "search" => {
+            let Some(query) = ctx_str_arg(args, &["query", "text"]) else {
+                return tool_err_text("omnia_context_kernel search requires non-empty `query`.");
+            };
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(10)
+                .clamp(1, 100) as usize;
+            let res = search_context_blocks(call_ws, query, limit);
+            match serde_json::to_value(&res) {
+                Ok(val) => tool_ok_json(&val),
+                Err(e) => tool_err_text(&format!("omnia_context_kernel search serialize failed: {e}")),
+            }
+        }
+        "task_add" => {
+            let Some(id) = ctx_str_arg(args, &["id"]) else {
+                return tool_err_text("omnia_context_kernel task_add requires non-empty `id`.");
+            };
+            let Some(title) = ctx_str_arg(args, &["label", "title", "text"]) else {
+                return tool_err_text("omnia_context_kernel task_add requires `label` (or `text`) title.");
+            };
+            let depends = ctx_str_list_arg(args, "dependsOn");
+            let paths = ctx_str_list_arg(args, "paths");
+            match add_continuity_task(call_ws, expected_version, id, title, &depends, &paths) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel task_add serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel task_add failed: {e}")),
+            }
+        }
+        "task_claim" => {
+            let Some(id) = ctx_str_arg(args, &["id"]) else {
+                return tool_err_text("omnia_context_kernel task_claim requires non-empty `id`.");
+            };
+            let Some(owner) = ctx_str_arg(args, &["owner"]) else {
+                return tool_err_text("omnia_context_kernel task_claim requires non-empty `owner`.");
+            };
+            let ttl = args
+                .get("ttlSecs")
+                .or_else(|| args.get("ttl"))
+                .and_then(Value::as_u64)
+                .unwrap_or(600);
+            let paths = ctx_str_list_arg(args, "paths");
+            match claim_continuity_task(call_ws, expected_version, id, owner, ttl, &paths) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel task_claim serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel task_claim failed: {e}")),
+            }
+        }
+        "task_done" => {
+            let Some(id) = ctx_str_arg(args, &["id"]) else {
+                return tool_err_text("omnia_context_kernel task_done requires non-empty `id`.");
+            };
+            let Some(owner) = ctx_str_arg(args, &["owner"]) else {
+                return tool_err_text("omnia_context_kernel task_done requires non-empty `owner`.");
+            };
+            let Some(receipt) = ctx_str_arg(args, &["receipt"]) else {
+                return tool_err_text("omnia_context_kernel task_done requires non-empty `receipt`.");
+            };
+            match complete_continuity_task(call_ws, expected_version, id, owner, receipt) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel task_done serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel task_done failed: {e}")),
+            }
+        }
+        "decision" => {
+            let Some(id) = ctx_str_arg(args, &["id"]) else {
+                return tool_err_text("omnia_context_kernel decision requires non-empty `id`.");
+            };
+            let Some(summary) = ctx_str_arg(args, &["label", "summary"]) else {
+                return tool_err_text("omnia_context_kernel decision requires non-empty `label` summary.");
+            };
+            let rationale = ctx_str_arg(args, &["text", "rationale"]).unwrap_or("");
+            let supersedes = ctx_str_arg(args, &["supersedes"]);
+            match record_bitemporal_decision(
+                call_ws,
+                expected_version,
+                id,
+                summary,
+                rationale,
+                supersedes,
+            ) {
+                Ok(res) => match serde_json::to_value(&res) {
+                    Ok(val) => tool_ok_json(&val),
+                    Err(e) => tool_err_text(&format!("omnia_context_kernel decision serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_context_kernel decision failed: {e}")),
+            }
+        }
+        "promote_check" => {
+            let Some(slug) = ctx_str_arg(args, &["id", "slug", "label"]) else {
+                return tool_err_text("omnia_context_kernel promote_check requires non-empty `id` slug.");
+            };
+            let Some(draft) = ctx_str_arg(args, &["text", "draft"]) else {
+                return tool_err_text("omnia_context_kernel promote_check requires non-empty `text` draft.");
+            };
+            let mut receipts = ctx_str_list_arg(args, "proofReceipts");
+            if let Some(r) = ctx_str_arg(args, &["receipt"]) {
+                receipts.push(r.to_string());
+            }
+            let helpful = args
+                .get("helpfulCount")
+                .or_else(|| args.get("helpful"))
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .min(u64::from(u32::MAX)) as u32;
+            let harmful = args
+                .get("harmfulCount")
+                .or_else(|| args.get("harmful"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .min(u64::from(u32::MAX)) as u32;
+            let verdict = evaluate_skill_promotion(call_ws, slug, draft, &receipts, helpful, harmful);
+            match serde_json::to_value(&verdict) {
+                Ok(val) => tool_ok_json(&val),
+                Err(e) => tool_err_text(&format!("omnia_context_kernel promote_check serialize failed: {e}")),
+            }
+        }
+        _ => tool_err_text(&format!(
+            "Unknown omnia_context_kernel action `{raw_action}` (expected: status|hydrate|compress|decompress|search|task_add|task_claim|task_done|decision|promote_check)."
+        )),
+    }
+}
+
 fn jsonrpc_ok(id: Value, result: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -1791,6 +2035,10 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                 "omnia_os_probe" => exec_omnia_os_probe(ctx, &tool_args),
                 "omnia_design_audit" => exec_omnia_design_audit(ctx, &tool_args),
                 "omnia_tri_bridge" => exec_omnia_tri_bridge(ctx, &tool_args),
+                "omnia_context_kernel" => {
+                    let call_ws = resolve_call_workspace(ctx, &tool_args);
+                    exec_omnia_context_kernel(&call_ws, &tool_args)
+                }
                 other => {
                     return Some(jsonrpc_err(
                         req_id,
@@ -1942,14 +2190,14 @@ mod tests {
         let root_uri = roots["result"]["roots"][0]["uri"].as_str().unwrap();
         assert!(root_uri.starts_with("file:///"));
 
-        // 2. tools/list: exactly 14 tools, EVERY schema <= 800 B and accepting `cwd`!
+        // 2. tools/list: exactly 15 tools, EVERY schema <= 800 B (omnia_context_kernel <= 520 B) and accepting `cwd`!
         let list = handle_jsonrpc_message(
             &mut ctx,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -1967,21 +2215,28 @@ mod tests {
                 "omnia_omni_search",
                 "omnia_os_probe",
                 "omnia_design_audit",
-                "omnia_tri_bridge"
+                "omnia_tri_bridge",
+                "omnia_context_kernel"
             ]
         );
         for tool in tools {
             let serialized = serde_json::to_string(tool).unwrap();
+            let tool_name = tool["name"].as_str().unwrap_or("-");
             assert!(
                 serialized.len() <= 800,
-                "MCP tool `{}` schema exceeded 800 B ceiling ({} B)",
-                tool["name"].as_str().unwrap_or("-"),
+                "MCP tool `{tool_name}` schema exceeded 800 B ceiling ({} B)",
                 serialized.len()
             );
+            if tool_name == "omnia_context_kernel" {
+                assert!(
+                    serialized.len() <= 520,
+                    "MCP tool `omnia_context_kernel` schema exceeded 520 B ceiling ({} B)",
+                    serialized.len()
+                );
+            }
             assert!(
                 tool["inputSchema"]["properties"]["cwd"].is_object(),
-                "MCP tool `{}` must accept optional `cwd`",
-                tool["name"].as_str().unwrap_or("-")
+                "MCP tool `{tool_name}` must accept optional `cwd`"
             );
         }
 
@@ -2407,6 +2662,209 @@ mod tests {
             let resp = handle_jsonrpc_message(&mut ctx, &ver_bad.to_string()).unwrap();
             assert_eq!(resp["result"]["isError"], json!(true));
         }
+
+        // 15. omnia_context_kernel: compress -> decompress -> search -> task_add -> task_claim -> task_done -> decision -> hydrate (<= 2560 B) -> promote_check -> traversal reject
+        let ctx_compress = json!({
+            "jsonrpc": "2.0",
+            "id": 38,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "compress",
+                    "label": "mcp-capture",
+                    "text": "Exact needle OMNIA_MCP_CTX_404 in rust/omnia-cli/src/mcp_server.rs",
+                    "tier": "L1_CAPTURE",
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let comp_resp = handle_jsonrpc_message(&mut ctx, &ctx_compress.to_string()).unwrap();
+        assert_eq!(comp_resp["result"]["isError"], json!(false));
+        let comp_json: Value =
+            serde_json::from_str(comp_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let block_id = comp_json["block"]["id"].as_str().unwrap().to_string();
+        assert_eq!(block_id, "m00001");
+
+        let ctx_decomp = json!({
+            "jsonrpc": "2.0",
+            "id": 39,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "decompress",
+                    "id": block_id,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let decomp_resp = handle_jsonrpc_message(&mut ctx, &ctx_decomp.to_string()).unwrap();
+        assert_eq!(decomp_resp["result"]["isError"], json!(false));
+        let decomp_json: Value =
+            serde_json::from_str(decomp_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(decomp_json["sha256Verified"], json!(true));
+        assert!(decomp_json["rawContent"]
+            .as_str()
+            .unwrap()
+            .contains("OMNIA_MCP_CTX_404"));
+
+        let ctx_search = json!({
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "search",
+                    "query": "OMNIA_MCP_CTX_404",
+                    "limit": 5,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let search_resp = handle_jsonrpc_message(&mut ctx, &ctx_search.to_string()).unwrap();
+        assert_eq!(search_resp["result"]["isError"], json!(false));
+        assert!(search_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("m00001"));
+
+        let ctx_task_add = json!({
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "task_add",
+                    "id": "MCP-T1",
+                    "label": "Verify MCP context kernel",
+                    "paths": ["rust/omnia-cli/src/mcp_server.rs"],
+                    "expectedHeadVersion": 0,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let add_resp = handle_jsonrpc_message(&mut ctx, &ctx_task_add.to_string()).unwrap();
+        assert_eq!(add_resp["result"]["isError"], json!(false));
+
+        let ctx_task_claim = json!({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "task_claim",
+                    "id": "MCP-T1",
+                    "owner": "cli-tui-cockpit",
+                    "paths": ["rust/omnia-cli/src/mcp_server.rs"],
+                    "expectedHeadVersion": 1,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let claim_resp = handle_jsonrpc_message(&mut ctx, &ctx_task_claim.to_string()).unwrap();
+        assert_eq!(claim_resp["result"]["isError"], json!(false));
+
+        let ctx_hydrate = json!({
+            "jsonrpc": "2.0",
+            "id": 43,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "hydrate",
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let hyd_resp = handle_jsonrpc_message(&mut ctx, &ctx_hydrate.to_string()).unwrap();
+        assert_eq!(hyd_resp["result"]["isError"], json!(false));
+        let hyd_json: Value =
+            serde_json::from_str(hyd_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(hyd_json["briefBytes"].as_u64().unwrap() <= 2560);
+        assert_eq!(hyd_json["headVersion"], json!(2));
+
+        let ctx_task_done = json!({
+            "jsonrpc": "2.0",
+            "id": 44,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "task_done",
+                    "id": "MCP-T1",
+                    "owner": "cli-tui-cockpit",
+                    "receipt": "mcp_server tests verified",
+                    "expectedHeadVersion": 2,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let done_resp = handle_jsonrpc_message(&mut ctx, &ctx_task_done.to_string()).unwrap();
+        assert_eq!(done_resp["result"]["isError"], json!(false));
+
+        let ctx_decision = json!({
+            "jsonrpc": "2.0",
+            "id": 45,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "decision",
+                    "id": "MCP-D1",
+                    "label": "Enforce <= 520 B schema for omnia_context_kernel",
+                    "text": "Keeps MCP tools/list compact across 15 tools",
+                    "expectedHeadVersion": 3,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let dec_resp = handle_jsonrpc_message(&mut ctx, &ctx_decision.to_string()).unwrap();
+        assert_eq!(dec_resp["result"]["isError"], json!(false));
+
+        let ctx_promote = json!({
+            "jsonrpc": "2.0",
+            "id": 46,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "promote_check",
+                    "id": "mcp-context-gate",
+                    "text": "---\nname: mcp-context-gate\ndescription: Verify LSM/CAS MCP tool contract.\n---\n# MCP Context Gate\n\nCheck SHA-256 round-trip and traversal rejection.\n",
+                    "receipt": "omnia_context_kernel unit tests passed",
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let prom_resp = handle_jsonrpc_message(&mut ctx, &ctx_promote.to_string()).unwrap();
+        assert_eq!(prom_resp["result"]["isError"], json!(false));
+        let prom_json: Value =
+            serde_json::from_str(prom_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(prom_json["eligible"], json!(true));
+
+        let ctx_bad_id = json!({
+            "jsonrpc": "2.0",
+            "id": 47,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_context_kernel",
+                "arguments": {
+                    "action": "decompress",
+                    "id": "../evil",
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let bad_id_resp = handle_jsonrpc_message(&mut ctx, &ctx_bad_id.to_string()).unwrap();
+        assert_eq!(bad_id_resp["result"]["isError"], json!(true));
 
         let _ = fs::remove_dir_all(&ws_a);
         let _ = fs::remove_dir_all(&ws_b);

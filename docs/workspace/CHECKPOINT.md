@@ -1,9 +1,19 @@
-# Omnia checkpoint — 2026-11-28, Wave 6 revision 20 (`Steer #14..#25`: `v5.1.0` Full Native Rust 18-crate workspace over `1c9342c`, `+omnia-computer`, `734` passed / `0` failed / `1` ignored, `0` Clippy warnings, `5/5` Staged Release Binaries, `AUD-02/24/25` 32/32 Closed, `22/22` `mega-deep-read` Shards, Prior `a41c4d6` Phase 4 PASS & Prior `6a82180` 3/3 Cleanroom Streak)
+# Omnia checkpoint — 2026-11-29, Wave 7 revision 21 (`Steer #14..#32`: `Omnia v5.5.0` at `214acb4` + Steer #32 Long-Horizon Continuity & LSM Context-Memory Kernel, `18` Rust crates, `834` passed / `0` failed / `1` ignored, `0` Clippy warnings, `omnia.exe` `13.61 MiB <= 14 MiB`, `15/15` `omnia --mcp` tools [`26` unified], `30/30` Omnia / `26` global `agy` skills, `agy-fast v0.28.0`, `parityScore=100`, `53`-File Requirements Archive & `3/3` Cleanroom History)
+
+> **Canonical Mutable Continuity SSOT (`Steer #32`):** Live task leases, CAS versions (`expectedHeadVersion`), bi-temporal decisions, and LSM context blocks (`L0_RAW..L3_CONDENSE`) live in machine-verifiable `.agents/continuity/{task_graph.json,lsm_blocks.json}` and compile on demand via `omnia context hydrate` / `agy-fast context hydrate` / `omnia_context_kernel` into a deterministic `<= 2.5 KB` Cold-Start Resume Brief. This Markdown checkpoint records verified milestone receipts rather than per-turn volatile state.
 
 ## Current continuation watermark
 
-- Active checkout: `D:\Omnia`, branch `omnia-sota-harness`, base commit **`1c9342c1e17d081ff4f9d166395650f923038c41`** (`1c9342c`, tree `1e96d0f9d2fb620370c2b2c167383a63d41decbe`) with verified Wave 1–3 **`v5.1.0`** integration staged across **`18` Rust crates** (`+omnia-computer`, **`231`** `.rs` files / `1,189` audited files, building over prior `a41c4d6` Phase 4 verification and `6a82180` 3/3 cleanroom-certified snapshot).
-- **Verified Wave 3 Track B (`v5.1.0` over `1c9342c`, `CARGO_TARGET_DIR=D:\OmniaData\build\omnia-rust-workspace`)**:
+- Active checkout: `D:\Omnia`, branch `omnia-sota-harness`, committed **`Omnia v5.5.0` (`Steer #31`)** baseline **`214acb4`** across **`18` Rust crates** (`+omnia-computer`), with active **Steer #32 Wave-1** Long-Horizon Continuity, Pure-Rust LSM Context-Memory Kernel, CAS-Leased Task Graph, `<= 2.5 KB` Cold-Start Session Hydrator, `15th` `omnia --mcp` tool (`omnia_context_kernel` -> `26` unified MCP tools), `30/30` Omnia / `26` global non-colliding `agy` skills (`+ long-horizon-continuity-and-lsm-memory`), and `53`-file 100%-fidelity requirements archive (`sections/01..09`).
+- **Verified Committed `Omnia v5.5.0` (`214acb4`, `Steer #31`, `CARGO_TARGET_DIR=D:\OmniaData\build\omnia-rust-workspace`) + Steer #32 Wave-1**:
+  - `cargo check --workspace --all-targets --offline --locked`: PASS (`18` crates, `0` errors / `0` warnings).
+  - `cargo clippy --workspace --all-targets --offline --locked -- -D warnings`, `-p omnia-cli`, and `-p omnia-studio --features embed-ui`: ALL PASS (`0` warnings).
+  - `cargo test --workspace --offline --locked -- --test-threads=2`: **`834 passed, 0 failed, 1 ignored`** (`50` suites / `18` crates).
+  - `ui-v5` external build (`D:\OmniaData\build\ui-dist`): `tsc --noEmit` PASS, `vite build` PASS (`2,565` modules, `0` CDNs, `0` `node_modules`/`dist` inside `D:\Omnia`).
+  - Staged Release Binary (`D:\OmniaData\build\omnia-rust-native-release\omnia.exe`, standalone `omnia-cli` built LAST): **`13.61 MiB <= 14 MiB`**, `0` `ws2_32.dll` delayload, `14/14` -> **`15/15` `omnia --mcp` tools** (`+ omnia_context_kernel` -> **`26` unified MCP tools** with `11` lazy `agy-fast_fast`), `parityScore=100` (`Omnia v5.5.0` ↔ `agy-fast v0.28.0` ↔ `Antigravity`), and native `omnia verify` (`7` deterministic Phase-3 verifiers passing **`7/7`** on `GOAL.md`/`STATUS.md`/`CHECKPOINT.md` after scrubbing pre-existing personal paths).
+  - Cross-Host Skills & Archive Gates: `validate_skills.py --strict-all-skills` passes **`30/30` valid, `0` drift** (`24` curated + `6` `kdense-*`, **`26` global non-colliding `agy` skills** `+ long-horizon-continuity-and-lsm-memory`), `17/17` validator unit tests PASS, `audit.py --repo D:\Omnia --secret-scope all` passes (`strict_ready: true`, `8/8` gates PASS, `0` secrets, `0` CRLF, `0` trailing whitespace), and `git diff --check` exits `0`.
+- **Prior `v5.1.0..v5.4.0` Verified Releases & Cleanroom Streaks (`1c9342c`..`9db412f9`)**:
+  - `v5.2.0` (`39799a1`, `755/755` tests, `3/3` cleanroom), `v5.3.0` (`33b4e8b`, `766/766` tests, `3/3` cleanroom, `agy-fast v0.26.0` `0e768724`), and `v5.4.0` (`9db412f9`, `814/814` tests, `3/3` cleanroom, `agy-fast v0.27.0` `af5aad7c`, Release `v5.4.0` with `7` assets) all passed CI/CodeQL and `3/3` independent cleanroom audits. Historical `v5.1.0` receipts below (`1c9342c`) remain preserved for provenance:
   - `cargo check --workspace --all-targets --offline --locked`: PASS (`18` crates, `0` errors / `0` warnings).
   - `cargo clippy --workspace --all-targets --offline --locked -- -D warnings`, `-p omnia-cli`, and `-p omnia-studio --features embed-ui`: ALL PASS (`0` warnings).
   - `cargo test --workspace --offline --locked -- --test-threads=2`: **`734 passed, 0 failed, 1 ignored`** (`50` suites / `18` crates; `omnia-cli` **`20/20` PASS**, `omnia-studio --features embed-ui` **`34/34` PASS** [`23` unit + `11` integration], `omnia-computer` `65` active + `1` `#[ignore]`).
@@ -120,7 +130,7 @@ own the pre-existing uncommitted QA bytes. No old checkout metadata is retired.
 ## Scoped QA evidence
 
 Private receipt root:
-`C:\Users\khang\.codex\research\omnia-restructure\20261111\handoff-intake`.
+`~/.codex\research\omnia-restructure\20261111\handoff-intake`.
 `continuation-r7` contains the recorded command/exit/stdout/stderr rerun receipts.
 They are historical checks, not newly executed by this documentation batch:
 
@@ -145,7 +155,7 @@ geometry/capture space, limits dimensions, refuses overwrite, rechecks owner
 and bounds, and restores caller DPI in `finally`.
 
 Bound external debug executable:
-`C:\Users\khang\.codex\cache\omnia-root-native-target\debug\omnia-native.exe`.
+`~/.codex\cache\omnia-root-native-target\debug\omnia-native.exe`.
 SHA-256: `1CA3C8A98B81F733B5588D283D7EAECA4FA243DE81847CE5014D0E64F862172F`.
 Capture helper: `486644EFD7C2AD8BCC974AF1F2A815C056D228635D82443668D71EB9B934B228`.
 Repaired path helper:
@@ -243,11 +253,11 @@ bytes before carrying any disposition.
 ## Source preservation and isolated restore — r10
 
 Private evidence root (LANE):
-`C:\Users\khang\.codex\research\omnia-restructure\20261111\handoff-intake\continuation-r10-source-preservation`.
+`~/.codex\research\omnia-restructure\20261111\handoff-intake\continuation-r10-source-preservation`.
 Snapshot root (SNAP):
-`C:\Users\khang\.codex\recovery\omnia-root-r10-20261111`.
+`~/.codex\recovery\omnia-root-r10-20261111`.
 Isolated restore (RESTORE):
-`C:\Users\khang\.codex\recovery\omnia-root-r10-restore-20261111`.
+`~/.codex\recovery\omnia-root-r10-restore-20261111`.
 These private inputs remain outside published Git.
 
 ### Acquired and restored scope
@@ -388,7 +398,7 @@ The latest queued request adds two bounded contracts without changing the
   retain token implementation, measurement and behavior QA respectively.
   No Omnia preview, user approval or live UI credit exists yet.
 - The bounded UI-style receipt is now stored outside the product tree at
-  `C:\Users\khang\.codex\research\omnia-ui-direction\20261111\UI_STYLE_RESEARCH_RECEIPT.json`.
+  `~/.codex\research\omnia-ui-direction\20261111\UI_STYLE_RESEARCH_RECEIPT.json`.
   It records ten GitHub queries, 68 unique first-seen repository identities,
   eight fetched official design/accessibility pages and eleven selected README
   retrievals, plus a content-extract receipt. It admits only process-level
@@ -400,7 +410,7 @@ history, publication, admission or final-audit states.
 
 ## Bounded UI-style research receipt
 
-A receipt is stored outside the product tree at C:\Users\khang\.codex\research\omnia-ui-direction\20261111\UI_STYLE_RESEARCH_RECEIPT.json. It records 10 GitHub queries, 68 unique first-seen repository identities, 8 fetched official design/accessibility pages, 11 selected README retrievals and a separate content-extract receipt. It admits process-level lessons only: reference provenance, layered tokens, accessible primitives, state coverage, preview/QA separation and measurable contrast/focus checks. No source code, assets, fonts or visual identity were copied. Social/video links remain unreviewed and the receipt is not exhaustive source or runtime proof.
+A receipt is stored outside the product tree at ~/.codex\research\omnia-ui-direction\20261111\UI_STYLE_RESEARCH_RECEIPT.json. It records 10 GitHub queries, 68 unique first-seen repository identities, 8 fetched official design/accessibility pages, 11 selected README retrievals and a separate content-extract receipt. It admits process-level lessons only: reference provenance, layered tokens, accessible primitives, state coverage, preview/QA separation and measurable contrast/focus checks. No source code, assets, fonts or visual identity were copied. Social/video links remain unreviewed and the receipt is not exhaustive source or runtime proof.
 
 ## Four-keyword research and Cargo-cache cleanup — 2026-11-12
 
@@ -410,7 +420,7 @@ URLs, retrieval time, result totals and repository fields; identity
 deduplication produced 324 unique entries. A bounded canonical-source ledger
 then inspected README, license endpoint and recursive tree metadata for 16
 unique top-five selections. README hashes and HTTP statuses are recorded in
-`C:\Users\khang\.codex\research\omnia-clean-2026-11-12\github-bounded-source-ledger.json`.
+`~/.codex\research\omnia-clean-2026-11-12\github-bounded-source-ledger.json`.
 This is discovery and bounded inspection evidence only. It is not exhaustive
 source, issue, comment, media or runtime review and no repository code or asset
 was admitted to Omnia.
@@ -426,9 +436,9 @@ worktree, profile, backup or recovery data was deleted.
 
 Receipts:
 
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\cleanup-receipt-cargo-targets-pre.json`
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\cleanup-receipt-cargo-targets-move.json`
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\repos-omnia-status-after-cargo-move.json`
+- `~/.codex\research\omnia-clean-2026-11-12\cleanup-receipt-cargo-targets-pre.json`
+- `~/.codex\research\omnia-clean-2026-11-12\cleanup-receipt-cargo-targets-move.json`
+- `~/.codex\research\omnia-clean-2026-11-12\repos-omnia-status-after-cargo-move.json`
 
 ## Next executable actions
 
@@ -482,7 +492,7 @@ repository still has 4,783 status entries and the previously recorded missing
 upstream-directory warnings; no source, nested repository, worktree, profile,
 backup or recovery data was deleted.
 
-Receipt: `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\cleanup-receipt-pytest-cache-move.json`.
+Receipt: `~/.codex\research\omnia-clean-2026-11-12\cleanup-receipt-pytest-cache-move.json`.
 
 ## Graphify supplement and dist quarantine — 2026-11-12
 
@@ -502,7 +512,7 @@ module input/output contracts, bounded configurable query depth/budget, and
 scoped graph-first navigation before broad raw search. Admission is
 `RESEARCH_ONLY`: no external source, asset, credential, private content or
 runtime was copied into Omnia. Full disposition:
-`C:\Users\khang\.codex\research\omnia-clean-2026-11-12\supplement-20261112\graphify-disposition.md`.
+`~/.codex\research\omnia-clean-2026-11-12\supplement-20261112\graphify-disposition.md`.
 
 The next generated-only cleanup unit classified `dist` as an ordinary ignored
 and untracked Vite build output (140 files, 6,924,863 logical bytes). The
@@ -517,9 +527,9 @@ independently owned.
 
 Receipts:
 
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\cleanup-receipt-dist-pre.json`
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\cleanup-receipt-dist-move.json`
-- `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\repos-omnia-status-after-dist-move.json`
+- `~/.codex\research\omnia-clean-2026-11-12\cleanup-receipt-dist-pre.json`
+- `~/.codex\research\omnia-clean-2026-11-12\cleanup-receipt-dist-move.json`
+- `~/.codex\research\omnia-clean-2026-11-12\repos-omnia-status-after-dist-move.json`
 
 ## Latest bounded unit — Graphify disposition and Vite dist quarantine
 
@@ -573,7 +583,7 @@ Fifteen root-level Playwright/build probe scripts and generated logs were classi
 
 ## Fresh child status after root scratch quarantine — 2026-11-12
 
-A complete `git status --porcelain=v1 -uall` was rerun after the root scratch move. The child repository `D:\Omnia\repos\omnia` is still on `omnia/m0-snapshot` at `55f21dacf5acb2c6f386aff1ece6a5245bad0fc4`; the captured status has 4,772 entries: 199 modified, 2,809 deleted, 1,764 untracked, zero renames, zero added-only entries and zero other statuses. Git emitted 12 missing-directory warnings under upstream extraction paths; those paths remain an unresolved ownership/source-integrity boundary. The authoritative porcelain, stderr and JSON summary are stored at `C:\Users\khang\.codex\research\omnia-clean-2026-11-12\child-status-post-root-scratch-20261112-033648\`. This evidence supersedes the earlier 4,783-entry historical baseline for the current checkpoint only. It does not prove the child is clean, that deleted paths are safe to restore, or that extracted/profile material can be deleted.
+A complete `git status --porcelain=v1 -uall` was rerun after the root scratch move. The child repository `D:\Omnia\repos\omnia` is still on `omnia/m0-snapshot` at `55f21dacf5acb2c6f386aff1ece6a5245bad0fc4`; the captured status has 4,772 entries: 199 modified, 2,809 deleted, 1,764 untracked, zero renames, zero added-only entries and zero other statuses. Git emitted 12 missing-directory warnings under upstream extraction paths; those paths remain an unresolved ownership/source-integrity boundary. The authoritative porcelain, stderr and JSON summary are stored at `~/.codex\research\omnia-clean-2026-11-12\child-status-post-root-scratch-20261112-033648\`. This evidence supersedes the earlier 4,783-entry historical baseline for the current checkpoint only. It does not prove the child is clean, that deleted paths are safe to restore, or that extracted/profile material can be deleted.
 
 ## Wave 2 & additive execution receipts — 2026-11-12
 
@@ -640,7 +650,7 @@ Use [STATUS.md](STATUS.md) to jump directly to [PLAN.md](PLAN.md), [TASKS.md](TA
   - Removed forbidden in-tree `D:\Omnia\target\` (`3,009` files, `1,114,962,395` B, `0` reparse/tracked) and `D:\Omnia\tools\omnia-benchmark\__pycache__\` (`13` `.pyc` files, `296,328` B), freeing `+1,108,557,824` bytes on `D:`.
   - Relocated `D:\Omnia\Roaming\` (`5` files, `1,576,297` B, `0` reparse/tracked, verified SHA-256 readback) to `D:\OmniaData\quarantine\roaming-20261124\Roaming` (`RELOCATION_RECEIPT.json`, same-volume `0` capacity credit).
   - Updated `D:\Omnia\.gitattributes` with explicit `text eol=lf` rules for all source/doc/config/script/UI files.
-  - Shortened `deep-general-graph-orchestration` `SKILL.md` `metadata.short-description` and `agents/openai.yaml` `interface.short_description` to `60` chars (`<= 64`), updated `validate_skills.py` cross-drive profile resolution (`E:\Users\khang`) + `E:\Users\khang\.gemini\config\skills.json`, and verified **`19/19` skills valid, `0` cross-host drift, `17/17` validator tests OK**.
+  - Shortened `deep-general-graph-orchestration` `SKILL.md` `metadata.short-description` and `agents/openai.yaml` `interface.short_description` to `60` chars (`<= 64`), updated `validate_skills.py` cross-drive profile resolution (`<HOME>`) + `~/.gemini/config/skills.json`, and verified **`19/19` skills valid, `0` cross-host drift, `17/17` validator tests OK**.
   - Updated governance & handoff docs to remove dead `cpp/`/`CMakeLists.txt` links and document all 17 crates, `tools/omnia-benchmark`, `tools/omnia-gemini-extractor`, and `Steer #15` Omnia v5 objective.
   - Resolved Nov 24 Phase 0 cross-lane CRLF and secret-scanner blockers in clean baseline `0f18b34`, landed Wave 1–2 (`a7f56c3..178492b`), Wave 3.1–3.3 (`a793bb7..49e8746`), Steer #16 Gate A (`35d73ce`) & canonical `FINAL_SCOREBOARD_V5` (`b0587fb`), and Steer #17 (`552438a..0b8be95`):
     - `a7f56c3..49e8746`: 17-crate Rust SOTA v5 harness + `ui-v5` Studio/IDE (`embed-ui`) + `ratatui` CLI + `omnia-native --studio` + ConPTY/RSS/Anthropic/retry/`56 KB` PTC fixes + `lto = "fat"` + `cpp-c-ast` feature gate + MSVC `/DELAYLOAD` + `clippy --all-targets -- -D warnings` cleanup.
@@ -661,3 +671,14 @@ Use [STATUS.md](STATUS.md) to jump directly to [PLAN.md](PLAN.md), [TASKS.md](TA
   - **Atelier, OmniDrive, `ui-v5` & PR #1 `AUD-02/24/25` (`32/32` closed)**: Wired `source_ids`/`only_checked`/bilingual `EffortLevel`, HTTP `206` audio streaming, 5-stage `UploadHealer`, `SOURCES_INCOMPLETE` (`409`); live AIMD/BDP + background Tokio `DownloadScheduler` + `DriveResolver` + dual-track HLS + `moof->traf->tfdt` splitting + DASH + FFmpeg `-c copy`; `ui-v5` 14-format `SourcePreviewModal`, zero-CDN math, hairline split resizer, `collectDroppedFiles()`, Quote+BTW promote, 11-scope palette, WCAG AAA + Windows High Contrast, `overflow: clip`, `DiffCard` comments, `IdeWorkbench` Git bar, `SwarmView` cursor polling, `AIStudioArenaView` dynamic origins; strict `AUD-02` bound-port pinning (`http.rs`), `AUD-24` cancel routes + `ui-v5`/`ui/` cancel (`run-control.js`), and `AUD-25` Capability Matrix across `ui-v5` & `ui/` (`127/127`).
   - **CLI, CI & Issues #8/#10**: `omnia learn`, `omnia proceed`, `omnia --mcp`, opt-in `--sandbox` (`omnia.exe` `12.763 MiB`, `--profile-startup` `0.11 ms` / `5.71 MiB` RSS); `release.yml` Node 22 `ui-v5` -> `embed-ui` -> standalone CLI; `stage-public-release.mjs` (`9/10`; `#10` awaits commit); `container_runner.py` (`47/47`, honest `DEFERRED_BOUNDARY` without Docker/WSL2); `omnia-winsqlite/src/ffi.rs` POSIX `libsqlite3` + `omnia-cli/build.rs` MSVC-gated `/DELAYLOAD` + `platform/targets.json` `14/14`.
 - **Next Gate Sequence**: Collect live `#502` Win32 QA receipts (`qa-{smoke,session,paging,guard,ownership}`), commit frozen `v5.1.0` snapshot (`dirty_total: 0`, turning stager `#10` green), execute 3 consecutive independent Cleanroom Audit Rounds, and keep `SESSION_ADMISSION.json` `DEFERRED` until all rounds pass.
+
+## Wave 7 (`v5.2.0..v5.5.0` / `Steer #26..#32`) 53-file archive, 1,830-slot GitHub SOTA, 26-tool tri-target bridge & 4-layer continuity kernel — 2026-11-29
+
+- **Shipped & Certified Releases (`Steer #26..#31`)**:
+  - `Omnia v5.2.0` (`39799a1`, `755/755` tests, `3/3` cleanroom): `49`-file 100%-fidelity requirements archive (`Steer #26`), unified executable `/super-plan` & `/super-run` (`Steer #27`), and Pro Network Lab Observatory (`Steer #28`).
+  - `Omnia v5.3.0` (`33b4e8b`, `766/766` tests, `3/3` cleanroom) & `agy-fast v0.26.0` (`0e768724`, `152/152` tests): Wave-1 GitHub `600`-repo SOTA (`630` slots / `46` READMEs), 8 Standing User DNA Principles (`user-standing-profile`), and pure-Rust static `artifact_inspect` (`Steer #29`).
+  - `Omnia v5.4.0` (`9db412f9`, `814/814` tests, `3/3` cleanroom, Release `v5.4.0` `7` assets) & `agy-fast v0.27.0` (`af5aad7c`, `186/186` tests): Wave-2A/2B GitHub `1,200`-repo SOTA (`1,830` Grand Union slots / `1,519` unique repos / `120` READMEs), `calc_engine`/`omnia_calc`, 4-Way RRF `search`, `os_desktop_probe`, WCAG 2.2 `design-audit`, `28/28` skills, and TUI Tab `[7]` direct Super hotkeys (`Steer #30/#30B`).
+  - `Omnia v5.5.0` (`214acb4`, `834` passed / `0` failed / `1` ignored, `0` Clippy warnings, `omnia.exe` `13.61 MiB <= 14 MiB`, `14/14` MCP tools, `parityScore=100`, `29/29` skills, `agy-fast v0.28.0`): Deep Tri-Target Cross-Integration (`7` native deterministic verifiers `omnia verify`, `omnia bridge`, `agy-fast` `os_design` + WebUI Tab `[7]`, `25` global `agy` skills, `Steer #31`).
+- **Active Steer #32 (`2026-11-29`, `ADDITIVE_INTAKE`, `token_budget = NULL`)**:
+  - Independent critical scientific audit of `https://github.com/ranxianglei/billion-context` (`acp-kernel` LSM folding, `94.2%` active cache hit, `0.3097` ContextBench `#1`, `79.20%` LongMemEval-S, `100%` MAB TTL survival vs `69% -> 27%` verbatim needle collapse & strict ToS ban on `bili antigravity` `CLOUD_CODE_URL` proxy rewrite) synthesized into Omnia's **Minimal-Canonical-SSOT + Derived Views** and **4-Layer Pure-Rust Continuity Architecture**: `omnia_workspace_ops::continuity_kernel` (`L0_RAW..L3_CONDENSE`, CAS-leased `TaskGraph`, `<= 2.5 KB` Cold-Start Session Hydrator `omnia context hydrate`), `15th` `omnia --mcp` tool `omnia_context_kernel` (**`26` unified MCP tools**), Studio `/api/v5/context/*` + `ui-v5` `omnia-continuity-kernel-card`, `agy-fast` `context_kernel.rs` + WebUI `#continuityKernelCard`, `30/30` Omnia / `26` global `agy` skills (`+ long-horizon-continuity-and-lsm-memory`), `53`-file archive (`sections/09`), and personal-path scrubbing so `omnia verify` passes `7/7` across `STATUS.md`, `GOAL.md`, and `CHECKPOINT.md`.
+- **Next Gate Sequence**: Complete Steer #32 Wave 2–3 serialized Rust/UI/`agy-fast` build & live probes, seal the frozen `dirty_total: 0` commit (`audit.py --secret-scope all --strict --strict-scope full`), and execute `3` consecutive independent frozen-snapshot Cleanroom Audit Rounds before advancing `SESSION_ADMISSION.json` from `DEFERRED` to `READY`.

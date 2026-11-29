@@ -1,0 +1,4 @@
+interface:
+  display_name: "Long-Horizon Continuity & LSM Memory"
+  short_description: "Minimal SSOT, LSM context kernel, 2.5KB hydrate & skill sync."
+  default_prompt: "Use $long-horizon-continuity-and-lsm-memory to manage CAS task graphs, LSM context compression, cold-start session hydration, and evidence-gated skill promotion."

@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod artifact_inspect;
+pub mod continuity_kernel;
 pub mod egress;
 pub mod fs_ops;
 pub mod hardware;
@@ -40,6 +41,16 @@ use std::io;
 use std::path::Path;
 use thiserror::Error;
 
+pub use continuity_kernel::{
+    add_continuity_task, claim_continuity_task, complete_continuity_task, compress_context_block,
+    continuity_status, crush_payload, decompress_context_block, evaluate_skill_promotion,
+    extract_exact_anchors, fold_context_blocks, hydrate_session, is_valid_block_id,
+    record_bitemporal_decision, search_context_blocks, BiTemporalDecision, ContinuityStatusReport,
+    ContinuityTask, LsmBlock, LsmCompressResult, LsmDecompressResult, LsmSearchHit,
+    LsmSearchResult, SessionHydrationBrief, SkillPromotionVerdict, TaskCounts,
+    TaskGraphMutationResult, TierCounts, CONTINUITY_DIR_REL, LSM_BLOCKS_FILE_REL,
+    MAX_HYDRATION_BRIEF_BYTES, MAX_RAW_BLOCK_BYTES, MAX_SKILL_DRAFT_BYTES, TASK_GRAPH_FILE_REL,
+};
 pub use fs_ops::{
     read_snippet, read_text_file, rollback_write, unified_diff, write_atomic, DiffSummary,
     LineEndingPolicy, NumberedLine, ReadFileResult, RollbackOutcome, RollbackReceipt,

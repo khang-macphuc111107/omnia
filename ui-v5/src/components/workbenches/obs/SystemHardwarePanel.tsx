@@ -25,6 +25,7 @@ import {
   type ArtifactSectionEntropy,
   type CalcEvalResponse,
   type ComputerStatusResponse,
+  type ContextSearchHit,
   type DeterministicVerifyCheckResult,
   type DeterministicVerifyFinding,
   type InspectFormatCapability,
@@ -290,6 +291,26 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [verifyError, setVerifyError] = createSignal('');
   const [verifyReport, setVerifyReport] = createSignal<Record<string, unknown> | null>(null);
 
+  // Steer #32 Long-Horizon Continuity, LSM Context-Memory Kernel & Hydrator state
+  const [contextStatus, setContextStatus] = createSignal<Record<string, unknown> | null>(null);
+  const [hydrateBrief, setHydrateBrief] = createSignal<Record<string, unknown> | null>(null);
+  const [hydrateBusy, setHydrateBusy] = createSignal(false);
+  const [hydrateCopied, setHydrateCopied] = createSignal(false);
+  const [hydrateError, setHydrateError] = createSignal('');
+  const [ctxSearchQuery, setCtxSearchQuery] = createSignal('');
+  const [ctxSearchBusy, setCtxSearchBusy] = createSignal(false);
+  const [ctxSearchError, setCtxSearchError] = createSignal('');
+  const [ctxSearchHits, setCtxSearchHits] = createSignal<ContextSearchHit[]>([]);
+  const [ctxSearchTotal, setCtxSearchTotal] = createSignal<number | null>(null);
+  const [compressDrawerOpen, setCompressDrawerOpen] = createSignal(false);
+  const [compressLabel, setCompressLabel] = createSignal('');
+  const [compressTier, setCompressTier] = createSignal('L1_CAPTURE');
+  const [compressCrushMode, setCompressCrushMode] = createSignal('auto');
+  const [compressTags, setCompressTags] = createSignal('continuity,note');
+  const [compressRawText, setCompressRawText] = createSignal('');
+  const [compressBusy, setCompressBusy] = createSignal(false);
+  const [compressMsg, setCompressMsg] = createSignal('');
+
   // AUD-25 Studio Capability Matrix state (Transport Reachability vs Service Health vs Capabilities)
   const [capRows, setCapRows] = createSignal<CapabilityMatrixRow[]>([]);
   const [capFilter, setCapFilter] = createSignal<'all' | 'ready' | 'attention'>('all');
@@ -383,7 +404,7 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
 
   const loadSystem = async () => {
     setLoading(true);
-    const [sysRes, nvRes, compRes, supRes, fmtRes, osRes, bridgeRes] = await Promise.all([
+    const [sysRes, nvRes, compRes, supRes, fmtRes, osRes, bridgeRes, ctxRes] = await Promise.all([
       api.getSystemSnapshot(privacyMask()),
       api.getNvidiaHardware(),
       studioV5.getComputerStatus(),
@@ -391,6 +412,7 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
       studioV5.inspectFormats(),
       studioV5.getOsSnapshot(),
       studioV5.getTriTargetBridge(),
+      studioV5.getContextStatus(),
       probeCapabilitiesAndHealth(),
     ]);
     if (sysRes.ok) {
@@ -419,8 +441,168 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
           : (bridgeRes.data as Record<string, unknown>);
       setTriBridge(unwrapped);
     }
+    if (ctxRes.ok) {
+      const unwrapped =
+        ctxRes.data.status && typeof ctxRes.data.status === 'object'
+          ? (ctxRes.data.status as Record<string, unknown>)
+          : (ctxRes.data as Record<string, unknown>);
+      setContextStatus(unwrapped);
+    }
     setLoading(false);
   };
+
+  const refreshContextStatusOnly = async () => {
+    const ctxRes = await studioV5.getContextStatus();
+    if (ctxRes.ok) {
+      const unwrapped =
+        ctxRes.data.status && typeof ctxRes.data.status === 'object'
+          ? (ctxRes.data.status as Record<string, unknown>)
+          : (ctxRes.data as Record<string, unknown>);
+      setContextStatus(unwrapped);
+    }
+  };
+
+  const runHydrateSession = async () => {
+    if (hydrateBusy()) return;
+    setHydrateBusy(true);
+    setHydrateError('');
+    setHydrateCopied(false);
+    const res = await studioV5.hydrateContextSession();
+    setHydrateBusy(false);
+    if (res.ok) {
+      const brief =
+        res.data.brief && typeof res.data.brief === 'object'
+          ? (res.data.brief as Record<string, unknown>)
+          : (res.data as Record<string, unknown>);
+      setHydrateBrief(brief);
+      void refreshContextStatusOnly();
+    } else {
+      setHydrateError(`Hydrate failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const runContextSearch = async () => {
+    if (ctxSearchBusy()) return;
+    const q = ctxSearchQuery().trim();
+    if (!q) {
+      setCtxSearchHits([]);
+      setCtxSearchTotal(null);
+      return;
+    }
+    setCtxSearchBusy(true);
+    setCtxSearchError('');
+    const res = await studioV5.searchContextBlocks(q, 12);
+    setCtxSearchBusy(false);
+    if (res.ok) {
+      const payload =
+        res.data.result && typeof res.data.result === 'object'
+          ? (res.data.result as Record<string, unknown>)
+          : (res.data as Record<string, unknown>);
+      const rawHits = payload.hits;
+      const hits: ContextSearchHit[] = Array.isArray(rawHits) ? (rawHits as ContextSearchHit[]) : [];
+      setCtxSearchHits(hits);
+      const total = Number(payload.totalHits ?? payload.total_hits ?? hits.length) || hits.length;
+      setCtxSearchTotal(total);
+    } else {
+      setCtxSearchError(`Context search failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const runCompressContextNote = async () => {
+    if (compressBusy()) return;
+    const label = compressLabel().trim() || 'session-note';
+    const rawText = compressRawText().trim();
+    if (!rawText) {
+      setCompressMsg('Enter raw text or log content to compress into the LSM context store.');
+      return;
+    }
+    const tags = compressTags()
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setCompressBusy(true);
+    setCompressMsg('');
+    const res = await studioV5.compressContextBlock({
+      label,
+      rawText,
+      tier: compressTier(),
+      tags,
+      crushMode: compressCrushMode(),
+    });
+    setCompressBusy(false);
+    if (res.ok) {
+      const blk = (res.data.block && typeof res.data.block === 'object' ? res.data.block : res.data) as Record<
+        string,
+        unknown
+      >;
+      const id = String(blk.id ?? blk.blockId ?? blk.block_id ?? 'm00001');
+      const sha = String(blk.sha256 ?? '').slice(0, 12);
+      setCompressMsg(`Compressed -> ${id}${sha ? ` (sha256:${sha})` : ''} into ${compressTier()}`);
+      setCompressLabel('');
+      setCompressRawText('');
+      void refreshContextStatusOnly();
+    } else {
+      setCompressMsg(`Compress failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const normalizedContextStatus = createMemo(() => {
+    const s = contextStatus();
+    const tiers = ((s?.tierCounts ?? s?.tier_counts ?? {}) as Record<string, unknown>);
+    const l0 = Number(tiers.L0_RAW ?? tiers.l0Raw ?? tiers.l0_raw ?? 0) || 0;
+    const l1 = Number(tiers.L1_CAPTURE ?? tiers.l1Capture ?? tiers.l1_capture ?? 0) || 0;
+    const l2 = Number(tiers.L2_DISTILL ?? tiers.l2Distill ?? tiers.l2_distill ?? 0) || 0;
+    const l3 = Number(tiers.L3_CONDENSE ?? tiers.l3Condense ?? tiers.l3_condense ?? 0) || 0;
+    const tasks = ((s?.taskCounts ?? s?.task_counts ?? {}) as Record<string, unknown>);
+    const pending = Number(tasks.pending ?? tasks.ready ?? 0) || 0;
+    const inProgress = Number(tasks.in_progress ?? tasks.inProgress ?? tasks.claimed ?? 0) || 0;
+    const verified = Number(tasks.verified ?? 0) || 0;
+    const blocked = Number(tasks.blocked ?? 0) || 0;
+    const rawBytes = Number(s?.totalRawBytes ?? s?.total_raw_bytes ?? 0) || 0;
+    const compBytes = Number(s?.totalCompressedBytes ?? s?.total_compressed_bytes ?? 0) || 0;
+    const ratioRaw = Number(s?.compressionRatio ?? s?.compression_ratio ?? NaN);
+    const ratio = Number.isFinite(ratioRaw)
+      ? ratioRaw
+      : compBytes > 0
+        ? rawBytes / compBytes
+        : 1.0;
+    return {
+      loaded: Boolean(s),
+      headVersion: Number(s?.headVersion ?? s?.head_version ?? 0) || 0,
+      blockCount: Number(s?.lsmBlockCount ?? s?.lsm_block_count ?? l0 + l1 + l2 + l3) || 0,
+      l0,
+      l1,
+      l2,
+      l3,
+      rawBytes,
+      compBytes,
+      ratio,
+      pending,
+      inProgress,
+      verified,
+      blocked,
+      activeDecisions: Number(s?.activeDecisions ?? s?.active_decisions ?? 0) || 0,
+      prefix0Invariant: (s?.prefix0Invariant ?? s?.prefix0_invariant) !== false,
+    };
+  });
+
+  const normalizedHydrate = createMemo(() => {
+    const b = hydrateBrief();
+    if (!b) return null;
+    const markdown = String(b.briefMarkdown ?? b.brief_markdown ?? '');
+    const maxBytes = Number(b.maxBriefBytes ?? b.max_brief_bytes ?? 2560) || 2560;
+    const bytes =
+      Number(b.briefBytes ?? b.brief_bytes ?? new TextEncoder().encode(markdown).length) || 0;
+    return {
+      markdown,
+      bytes,
+      maxBytes,
+      headVersion: Number(b.headVersion ?? b.head_version ?? 0) || 0,
+      blockCount: Number(b.lsmBlockCount ?? b.lsm_block_count ?? 0) || 0,
+      ratio: Number(b.compressionRatio ?? b.compression_ratio ?? 1) || 1,
+      prefix0Invariant: (b.prefix0Invariant ?? b.prefix0_invariant) !== false,
+    };
+  });
 
   const runSevenGateVerify = async (overridePath?: string, overrideCheck?: VerifyCheckFilter) => {
     if (verifyBusy()) return;
@@ -2813,6 +2995,416 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
                 </Show>
               </div>
             )}
+          </Show>
+        </div>
+      </section>
+
+      {/* Steer #32: Long-Horizon Continuity, LSM Context-Memory Kernel & <= 2.5 KB Hydrator Card */}
+      <section
+        data-testid="omnia-continuity-kernel-card"
+        class="omnia-surface-panel rounded-lg p-4 space-y-4 border-[var(--border-accent)] min-w-0"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <Database class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+            <span class="font-bold text-[13px] text-[var(--ink-primary)]">
+              Long-Horizon Continuity, 4-Layer LSM Context Kernel &amp; Session Hydrator
+            </span>
+            <span
+              class="omnia-badge font-mono-num text-[10px]"
+              classList={{
+                'text-[var(--status-emerald)]': normalizedContextStatus().prefix0Invariant,
+                'text-[var(--accent-amber)]': !normalizedContextStatus().prefix0Invariant,
+              }}
+            >
+              Prefix-0 Invariant: {normalizedContextStatus().prefix0Invariant ? 'LOCKED' : 'CHECK'}
+            </span>
+            <span class="omnia-badge font-mono-num text-[10px] text-[var(--accent-cyan)]">
+              CAS v{normalizedContextStatus().headVersion}
+            </span>
+            <span class="omnia-badge font-mono-num text-[10px] text-[var(--accent-amber)]">
+              Ratio {normalizedContextStatus().ratio.toFixed(2)}x
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="omnia-ctx-compress-toggle"
+              aria-expanded={compressDrawerOpen()}
+              class="omnia-btn text-[11px]"
+              onClick={() => setCompressDrawerOpen(!compressDrawerOpen())}
+            >
+              <Layers class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
+              <span>{compressDrawerOpen() ? 'Hide Compress Note' : 'Compress Note'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="omnia-ctx-hydrate-btn"
+              disabled={hydrateBusy()}
+              class="omnia-btn omnia-btn-primary text-[11px]"
+              onClick={() => void runHydrateSession()}
+            >
+              <RefreshCw class="w-3.5 h-3.5" classList={{ 'animate-spin': hydrateBusy() }} />
+              <span>{hydrateBusy() ? 'Hydrating...' : 'Hydrate Session (<= 2.5 KB)'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live CAS Task Graph Counters + Pure-SVG LSM Tier Breakdown Bar (L0/L1/L2/L3) */}
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 text-[11.5px] font-mono-num min-w-0">
+          <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+              <span class="uppercase font-semibold text-[var(--ink-muted)]">
+                LSM Context-Memory Tiers (L0 / L1 / L2 / L3)
+              </span>
+              <span class="text-[var(--ink-secondary)]">
+                {normalizedContextStatus().blockCount} blocks · {formatBytes(normalizedContextStatus().compBytes)} /{' '}
+                {formatBytes(normalizedContextStatus().rawBytes)}
+              </span>
+            </div>
+
+            {(() => {
+              const st = () => normalizedContextStatus();
+              const total = () => Math.max(1, st().l0 + st().l1 + st().l2 + st().l3);
+              const barW = 420;
+              const segs = () => {
+                const counts = [
+                  { id: 'L0_RAW', label: 'L0', count: st().l0, fill: 'var(--accent-cyan)' },
+                  { id: 'L1_CAPTURE', label: 'L1', count: st().l1, fill: 'var(--status-emerald)' },
+                  { id: 'L2_DISTILL', label: 'L2', count: st().l2, fill: 'var(--accent-amber)' },
+                  { id: 'L3_CONDENSE', label: 'L3', count: st().l3, fill: 'var(--ink-secondary)' },
+                ];
+                let cursor = 0;
+                return counts.map((c) => {
+                  const w = st().l0 + st().l1 + st().l2 + st().l3 > 0 ? (c.count / total()) * barW : 0;
+                  const seg = { ...c, x: cursor, w };
+                  cursor += w;
+                  return seg;
+                });
+              };
+              return (
+                <div class="space-y-1.5">
+                  <svg
+                    data-testid="omnia-lsm-tier-svg"
+                    role="img"
+                    aria-label="LSM Context-Memory tier distribution across L0, L1, L2, and L3"
+                    viewBox="0 0 420 20"
+                    class="w-full h-5 block rounded overflow-hidden"
+                  >
+                    <rect
+                      x="0"
+                      y="2"
+                      width={barW}
+                      height="16"
+                      rx="3"
+                      fill="var(--bg-panel)"
+                      stroke="var(--border-subtle)"
+                      stroke-width="1"
+                    />
+                    <For each={segs()}>
+                      {(seg) => (
+                        <Show when={seg.w > 0}>
+                          <rect
+                            x={seg.x}
+                            y="2"
+                            width={Math.max(3, seg.w)}
+                            height="16"
+                            fill={seg.fill}
+                            stroke="var(--bg-canvas)"
+                            stroke-width="1"
+                          />
+                        </Show>
+                      )}
+                    </For>
+                  </svg>
+                  <div class="flex flex-wrap gap-1.5 text-[10px]">
+                    <span class="omnia-badge text-[var(--accent-cyan)]">L0_RAW: {st().l0}</span>
+                    <span class="omnia-badge text-[var(--status-emerald)]">L1_CAPTURE: {st().l1}</span>
+                    <span class="omnia-badge text-[var(--accent-amber)]">L2_DISTILL: {st().l2}</span>
+                    <span class="omnia-badge text-[var(--ink-secondary)]">L3_CONDENSE: {st().l3}</span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+              <span class="uppercase font-semibold text-[var(--ink-muted)]">
+                CAS-Leased Task Graph &amp; Bi-Temporal Decisions
+              </span>
+              <span class="text-[var(--accent-cyan)]">headVersion: {normalizedContextStatus().headVersion}</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[10.5px]">
+              <div class="p-2 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                <div class="text-[9.5px] text-[var(--ink-muted)]">READY</div>
+                <div class="font-bold text-[13px] text-[var(--accent-cyan)]">{normalizedContextStatus().pending}</div>
+              </div>
+              <div class="p-2 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                <div class="text-[9.5px] text-[var(--ink-muted)]">CLAIMED</div>
+                <div class="font-bold text-[13px] text-[var(--accent-amber)]">{normalizedContextStatus().inProgress}</div>
+              </div>
+              <div class="p-2 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                <div class="text-[9.5px] text-[var(--ink-muted)]">VERIFIED</div>
+                <div class="font-bold text-[13px] text-[var(--status-emerald)]">{normalizedContextStatus().verified}</div>
+              </div>
+              <div class="p-2 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                <div class="text-[9.5px] text-[var(--ink-muted)]">BLOCKED</div>
+                <div class="font-bold text-[13px] text-[var(--status-coral)]">{normalizedContextStatus().blocked}</div>
+              </div>
+              <div class="p-2 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                <div class="text-[9.5px] text-[var(--ink-muted)]">DECISIONS</div>
+                <div class="font-bold text-[13px] text-[var(--ink-primary)]">{normalizedContextStatus().activeDecisions}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Compress Note Drawer */}
+        <Show when={compressDrawerOpen()}>
+          <div
+            data-testid="omnia-ctx-compress-drawer"
+            class="p-3 rounded border border-[var(--border-accent)] bg-[var(--bg-canvas)] space-y-2 text-[11.5px] font-mono-num min-w-0"
+          >
+            <div class="font-semibold text-[12px] text-[var(--ink-primary)]">
+              Compress Note into Reversible SHA-256 LSM Store (POST /api/v5/context/compress)
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input
+                type="text"
+                data-testid="omnia-ctx-compress-label"
+                aria-label="Context block label"
+                value={compressLabel()}
+                onInput={(e) => setCompressLabel(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                }}
+                placeholder="label (e.g. wave3-receipt)"
+                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] text-[var(--ink-primary)]"
+              />
+              <select
+                aria-label="LSM tier"
+                value={compressTier()}
+                onChange={(e) => setCompressTier(e.currentTarget.value)}
+                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] text-[var(--ink-primary)]"
+              >
+                <option value="L0_RAW">L0_RAW</option>
+                <option value="L1_CAPTURE">L1_CAPTURE</option>
+                <option value="L2_DISTILL">L2_DISTILL</option>
+                <option value="L3_CONDENSE">L3_CONDENSE</option>
+              </select>
+              <select
+                aria-label="Crush mode"
+                value={compressCrushMode()}
+                onChange={(e) => setCompressCrushMode(e.currentTarget.value)}
+                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] text-[var(--ink-primary)]"
+              >
+                <option value="auto">crush: auto</option>
+                <option value="json-fold">crush: json-fold</option>
+                <option value="code-trim">crush: code-trim</option>
+                <option value="log-select">crush: log-select</option>
+              </select>
+              <input
+                type="text"
+                aria-label="Comma-separated tags"
+                value={compressTags()}
+                onInput={(e) => setCompressTags(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                }}
+                placeholder="tags (comma-separated)"
+                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11px] text-[var(--ink-primary)]"
+              />
+            </div>
+            <textarea
+              rows={3}
+              data-testid="omnia-ctx-compress-raw"
+              aria-label="Raw note or log payload"
+              value={compressRawText()}
+              onInput={(e) => setCompressRawText(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  void runCompressContextNote();
+                }
+              }}
+              placeholder="Paste architecture decisions, command receipts, commit SHAs, or error logs (exact anchors extracted automatically)..."
+              class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-[11px] text-[var(--ink-primary)]"
+            />
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[10.5px] text-[var(--accent-cyan)]">
+                {compressMsg() ? maskText(compressMsg(), privacyMask()) : 'Exact SHA-256 reversible raw storage.'}
+              </span>
+              <button
+                type="button"
+                data-testid="omnia-ctx-compress-submit"
+                disabled={compressBusy()}
+                class="omnia-btn omnia-btn-primary text-[11px]"
+                onClick={() => void runCompressContextNote()}
+              >
+                <span>{compressBusy() ? 'Compressing...' : 'Compress & Store'}</span>
+              </button>
+            </div>
+          </div>
+        </Show>
+
+        {/* Cold-Start Resume Brief Output (<= 2560 B) */}
+        <Show when={hydrateError()}>
+          <div class="px-3 py-1.5 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[11px] font-mono-num text-[var(--status-coral)]">
+            {maskText(hydrateError(), privacyMask())}
+          </div>
+        </Show>
+
+        <Show when={normalizedHydrate()}>
+          {(brief) => (
+            <div
+              data-testid="omnia-ctx-hydrate-brief"
+              class="p-3 rounded border border-[var(--status-emerald)] bg-[var(--bg-canvas)] space-y-2 text-[11.5px] font-mono-num min-w-0"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-semibold text-[var(--status-emerald)]">Cold-Start Resume Brief</span>
+                  <span
+                    class="omnia-badge text-[10px]"
+                    classList={{
+                      'text-[var(--status-emerald)]': brief().bytes <= brief().maxBytes,
+                      'text-[var(--status-coral)] border-[var(--status-coral)]': brief().bytes > brief().maxBytes,
+                    }}
+                  >
+                    {brief().bytes} / {brief().maxBytes} B
+                  </span>
+                  <span class="omnia-badge text-[10px] text-[var(--accent-cyan)]">
+                    CAS v{brief().headVersion} · {brief().blockCount} blocks
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="omnia-ctx-copy-brief"
+                  class="omnia-btn px-2 py-0.5 text-[10.5px]"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(brief().markdown).catch(() => {});
+                    setHydrateCopied(true);
+                  }}
+                >
+                  <Copy class="w-3 h-3 text-[var(--accent-cyan)]" />
+                  <span>{hydrateCopied() ? 'Copied Brief!' : 'Copy for New Session'}</span>
+                </button>
+              </div>
+              <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] max-h-56 overflow-auto whitespace-pre-wrap m-0">
+                {maskText(brief().markdown, privacyMask())}
+              </pre>
+            </div>
+          )}
+        </Show>
+
+        {/* Hybrid Semantic + Exact-Needle Context Search */}
+        <div
+          data-testid="omnia-ctx-search"
+          class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 text-[11.5px] font-mono-num min-w-0"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span class="font-semibold text-[var(--ink-primary)] flex items-center gap-1.5">
+              <Search class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+              <span>Hybrid Semantic + Exact-Needle Context Search (POST /api/v5/context/search)</span>
+            </span>
+            <Show when={ctxSearchTotal() !== null}>
+              <span class="text-[10.5px] text-[var(--ink-muted)]">{ctxSearchTotal()} hit(s)</span>
+            </Show>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <input
+              type="text"
+              data-testid="omnia-ctx-search-input"
+              aria-label="Search LSM context blocks"
+              value={ctxSearchQuery()}
+              onInput={(e) => setCtxSearchQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void runContextSearch();
+                }
+              }}
+              placeholder="Search exact commit SHA, error code, DOD-ID, file path, or concept..."
+              class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+            />
+            <button
+              type="button"
+              data-testid="omnia-ctx-search-btn"
+              disabled={ctxSearchBusy()}
+              class="omnia-btn text-[11.5px] shrink-0"
+              onClick={() => void runContextSearch()}
+            >
+              <Search class="w-3.5 h-3.5" />
+              <span>{ctxSearchBusy() ? 'Searching...' : 'Search Blocks'}</span>
+            </button>
+          </div>
+
+          <Show when={ctxSearchError()}>
+            <div class="px-2.5 py-1 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[10.5px] text-[var(--status-coral)]">
+              {maskText(ctxSearchError(), privacyMask())}
+            </div>
+          </Show>
+
+          <Show when={ctxSearchHits().length > 0}>
+            <div class="space-y-1.5 max-h-48 overflow-y-auto text-[10.5px]">
+              <For each={ctxSearchHits()}>
+                {(hit) => {
+                  const id = () => String(hit.blockId ?? hit.block_id ?? hit.id ?? 'block');
+                  const mk = () => String(hit.matchKind ?? hit.match_kind ?? 'summary').toLowerCase();
+                  const anchors = () => {
+                    const raw = hit.matchedAnchors ?? hit.matched_anchors;
+                    return Array.isArray(raw) ? raw.map(String) : [];
+                  };
+                  return (
+                    <div class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1">
+                      <div class="flex flex-wrap items-center justify-between gap-1.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="omnia-badge text-[10px] text-[var(--ink-primary)] font-bold">{id()}</span>
+                          <span class="omnia-badge text-[10px] text-[var(--ink-secondary)]">
+                            {String(hit.tier ?? 'L1_CAPTURE')}
+                          </span>
+                          <span
+                            class="omnia-badge text-[9.5px] uppercase font-bold"
+                            classList={{
+                              'text-[var(--status-emerald)] border-[var(--status-emerald)]': mk() === 'exact_needle',
+                              'text-[var(--accent-amber)] border-[var(--accent-amber)]': mk() === 'anchor',
+                              'text-[var(--accent-cyan)]': mk() !== 'exact_needle' && mk() !== 'anchor',
+                            }}
+                          >
+                            {mk()}
+                          </span>
+                        </div>
+                        <Show when={typeof hit.score === 'number'}>
+                          <span class="text-[10px] text-[var(--accent-cyan)]">
+                            score {Number(hit.score).toFixed(3)}
+                          </span>
+                        </Show>
+                      </div>
+                      <Show when={hit.summary}>
+                        <div class="text-[var(--ink-secondary)] leading-snug">
+                          {maskText(String(hit.summary), privacyMask())}
+                        </div>
+                      </Show>
+                      <Show when={anchors().length > 0}>
+                        <div class="flex flex-wrap gap-1">
+                          <For each={anchors().slice(0, 8)}>
+                            {(anc) => (
+                              <span class="omnia-badge text-[9.5px] text-[var(--accent-amber)]">
+                                {maskText(anc, privacyMask())}
+                              </span>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
           </Show>
         </div>
       </section>
