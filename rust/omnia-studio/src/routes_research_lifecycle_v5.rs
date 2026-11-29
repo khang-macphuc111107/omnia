@@ -76,7 +76,7 @@ pub fn is_known_route(path: &str) -> bool {
     )
 }
 
-/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect,search,calc,memory,os,design}/*` endpoints.
+/// Dispatches all `/api/v5/{research,rag,think,lifecycle,learn,skills,super,computer,inspect,search,calc,memory,os,design,bridge,verify}/*` endpoints.
 pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<HttpResponse> {
     if let Some(resp) = crate::routes_super_v5::dispatch(state, req).await {
         return Some(resp);
@@ -2544,11 +2544,24 @@ mod tests {
             "/api/v5/calc/capabilities",
             "/api/v5/memory/health",
             "/api/v5/os/snapshot",
+            "/api/v5/bridge/tri-target",
         ] {
             assert!(is_known_route(path), "expected known route for {path}");
             let req = make_req("GET", path, "", Value::Null);
             let resp = dispatch(&state, &req).await.expect("delegated route matched");
             assert_eq!(resp.status, 200, "GET {path} must return 200");
         }
+
+        assert!(is_known_route("/api/v5/verify"));
+        let verify_req = make_req(
+            "POST",
+            "/api/v5/verify",
+            "",
+            json!({ "path": "~/.gemini/accounts.json" }),
+        );
+        let verify_resp = dispatch(&state, &verify_req)
+            .await
+            .expect("delegated verify route matched");
+        assert_eq!(verify_resp.status, 403);
     }
 }

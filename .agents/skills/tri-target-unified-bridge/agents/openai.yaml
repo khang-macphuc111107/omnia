@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tri-Target Unified Bridge"
+  short_description: "3x3 bridge across Omnia, agy & agy-fast (25 MCP tools)."
+  default_prompt: "Use $tri-target-unified-bridge to coordinate 3x3 capability parity, 25 MCP tools, ToS boundaries, and mirror sync across Omnia, Antigravity (agy), and agy-fast."

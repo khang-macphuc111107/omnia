@@ -332,6 +332,86 @@ export interface DesignAuditResponse {
 }
 
 // ============================================================================
+// Steer #31 — Tri-Target Unified Bridge & 7-Gate Deterministic Verifiers
+// ============================================================================
+
+export interface TriTargetParityRow {
+  capability: string;
+  omnia: boolean;
+  agyFast?: boolean;
+  agy_fast?: boolean;
+  antigravity: boolean;
+  notes?: string;
+  [key: string]: unknown;
+}
+
+export interface TriTargetBridgeReport {
+  parityScore?: number;
+  parity_score?: number;
+  omnia?: Record<string, unknown>;
+  agyFast?: Record<string, unknown>;
+  agy_fast?: Record<string, unknown>;
+  antigravity?: Record<string, unknown>;
+  parityMatrix?: TriTargetParityRow[];
+  parity_matrix?: TriTargetParityRow[];
+  gaps?: string[];
+  recommendations?: string[];
+  [key: string]: unknown;
+}
+
+export interface TriTargetBridgeResponse {
+  ok?: boolean;
+  report?: TriTargetBridgeReport;
+  [key: string]: unknown;
+}
+
+export interface DeterministicVerifyRequest {
+  path?: string;
+  checks?: string[];
+}
+
+export interface DeterministicVerifyCheckResult {
+  check: string;
+  passed: boolean;
+  count?: number;
+  summary?: string;
+  [key: string]: unknown;
+}
+
+export interface DeterministicVerifyFinding {
+  check: string;
+  severity: string;
+  file: string;
+  line?: number | null;
+  message: string;
+  [key: string]: unknown;
+}
+
+export interface DeterministicVerifyReport {
+  status?: string;
+  targetLabel?: string;
+  target_label?: string;
+  filesScanned?: number;
+  files_scanned?: number;
+  passed?: boolean;
+  totalChecks?: number;
+  total_checks?: number;
+  passedChecks?: number;
+  passed_checks?: number;
+  failedChecks?: number;
+  failed_checks?: number;
+  results?: DeterministicVerifyCheckResult[];
+  findings?: DeterministicVerifyFinding[];
+  [key: string]: unknown;
+}
+
+export interface DeterministicVerifyResponse {
+  ok?: boolean;
+  report?: DeterministicVerifyReport;
+  [key: string]: unknown;
+}
+
+// ============================================================================
 // Steer #27B — Native Computer Use Types (`/api/v5/computer/*`)
 // ============================================================================
 
@@ -654,6 +734,20 @@ export class StudioV5Client {
 
   auditDesignTokens(payload: DesignAuditRequest): Promise<StudioApiResult<DesignAuditResponse>> {
     return api.safeJson<DesignAuditResponse>('/api/v5/design/audit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // --- Steer #31: Tri-Target Unified Bridge & 7-Gate Deterministic Verifiers ---
+  getTriTargetBridge(): Promise<StudioApiResult<TriTargetBridgeResponse>> {
+    return api.safeJson<TriTargetBridgeResponse>('/api/v5/bridge/tri-target');
+  }
+
+  runDeterministicVerify(
+    payload: DeterministicVerifyRequest,
+  ): Promise<StudioApiResult<DeterministicVerifyResponse>> {
+    return api.safeJson<DeterministicVerifyResponse>('/api/v5/verify', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

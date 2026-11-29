@@ -292,6 +292,21 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "bridge" => match run_bridge_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("omnia bridge error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
+        "verify" => match run_verify_cmd(&args[1..]) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("omnia verify error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
         "arena" => match run_arena_cmd(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -357,6 +372,8 @@ USAGE:
   omnia search <query...> [--scope all|code|memory|graph|skills] [--limit N] [--cwd <dir>] [--json]
   omnia os-probe [--cwd <dir>] [--json]
   omnia design-audit <path> [--json]
+  omnia bridge [--cwd <dir>] [--json]
+  omnia verify [path] [--checks all|preservation,contrast,tokens,secrets,skill-doctor,slop,hygiene] [--cwd <dir>] [--json]
   omnia rewind --workspace <dir> --turn <n> [--session <id>] [--preview]
   omnia net [--dns] [--proxy] [--all] [--full|--exhaustive] [--single-stream] [--radar] [--trace <host>] [--custom-dns <ip>] [--custom-host <host>] [--monitor] [--offline] [--json] [--privacy-mask]
   omnia speedtest [--quick | --standard | --exhaustive | --full] [--single-stream] [--url <override>] [--json] [--privacy-mask]
@@ -475,6 +492,7 @@ fn extract_positional_prompt(args: &[String]) -> Option<String> {
         "--patch",
         "--profile-file",
         "--precision",
+        "--checks",
     ];
     let mut i = 0;
     let mut positionals = Vec::new();
@@ -1981,7 +1999,7 @@ fn run_skills_cmd(args: &[String]) -> Result<()> {
 fn run_mcp_cmd(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 10 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc"
+            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 14 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc\n  - omnia_omni_search\n  - omnia_os_probe\n  - omnia_design_audit\n  - omnia_tri_bridge"
         );
         return Ok(());
     }
@@ -3432,6 +3450,161 @@ fn run_design_audit_cmd(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn parse_verify_checks(raw: Option<&str>) -> Vec<String> {
+    match raw {
+        Some(s) => s
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+fn run_bridge_cmd(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Usage: omnia bridge [--cwd <dir>] [--json]");
+        return Ok(());
+    }
+    let cwd = resolve_workspace_arg(args);
+    let json_out = args.iter().any(|a| a == "--json");
+    let report = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(&cwd);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "Omnia Tri-Target Bridge [{}] | Parity Score: {}/100",
+        report.status, report.parity_score
+    );
+    println!(
+        "  Omnia       : {} skills | {} MCP tools | profile={} (alwaysOn={} swarm={}) | lessons={}",
+        report.omnia.workspace_skills_count,
+        report.omnia.mcp_tools_count,
+        report.omnia.user_profile_present,
+        report.omnia.user_profile_always_on,
+        report.omnia.max_concurrent_swarm,
+        report.omnia.global_lessons_count
+    );
+    println!(
+        "  agy-fast    : installed={} ver={} | hooks={} | lazyMcp={} ({} tools) | vault={} ({} skills) | shield={}",
+        report.agy_fast.installed,
+        report.agy_fast.version.as_deref().unwrap_or("-"),
+        report.agy_fast.hooks_count,
+        report.agy_fast.mcp_lazy_mode,
+        report.agy_fast.mcp_tools_parity_count,
+        report.agy_fast.omni_vault_present,
+        report.agy_fast.omni_vault_skills_count,
+        report.agy_fast.shield.stop_hook_shield_enabled
+    );
+    println!(
+        "  Antigravity : cli={} | mcpServers={} | plugins={}/{} enabled | globalSkills={} | slash={}",
+        report.antigravity.agy_cli_on_path,
+        report.antigravity.global_mcp_servers.len(),
+        report.antigravity.plugins_enabled,
+        report.antigravity.plugins_total,
+        report.antigravity.global_skills_count,
+        report.antigravity.slash_skills_present.len()
+    );
+    println!("  Capability Matrix ({} rows):", report.parity_matrix.len());
+    for row in &report.parity_matrix {
+        println!(
+            "    {:<34} | Omnia:{} | agy-fast:{} | agy:{} | {}",
+            row.capability,
+            if row.omnia { "Y" } else { "-" },
+            if row.agy_fast { "Y" } else { "-" },
+            if row.antigravity { "Y" } else { "-" },
+            row.notes
+        );
+    }
+    for gap in report.gaps.iter().take(6) {
+        println!("  gap         : {gap}");
+    }
+    for rec in report.recommendations.iter().take(6) {
+        println!("  rec         : {rec}");
+    }
+    Ok(())
+}
+
+fn run_verify_cmd(args: &[String]) -> Result<bool> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Usage: omnia verify [path] [--checks all|preservation,contrast,tokens,secrets,skill-doctor,slop,hygiene] [--cwd <dir>] [--json]"
+        );
+        return Ok(true);
+    }
+    let cwd = resolve_workspace_arg(args);
+    let json_out = args.iter().any(|a| a == "--json");
+    let checks = parse_verify_checks(arg_value(args, "--checks").as_deref());
+    let target = match extract_positional_prompt(args)
+        .or_else(|| arg_value(args, "--file"))
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(raw) => {
+            let p = PathBuf::from(&raw);
+            if p.is_absolute() {
+                p
+            } else {
+                cwd.join(p)
+            }
+        }
+        None => cwd,
+    };
+    let report = match omnia_workspace_ops::tri_target_bridge::run_deterministic_verifiers(
+        &target, &checks,
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            let safe_err = redact_secrets(&e);
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": false,
+                        "passed": false,
+                        "error": safe_err
+                    }))?
+                );
+                return Ok(false);
+            }
+            bail!("{safe_err}");
+        }
+    };
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(report.passed);
+    }
+    println!(
+        "Omnia Deterministic Verify [{}] | target={} | files={} | checks={}/{} passed (failed={})",
+        if report.passed { "PASS" } else { "FAIL" },
+        report.target_label,
+        report.files_scanned,
+        report.passed_checks,
+        report.total_checks,
+        report.failed_checks
+    );
+    for r in &report.results {
+        println!(
+            "  [{}] {:<14} findings={:<3} — {}",
+            if r.passed { "PASS" } else { "FAIL" },
+            r.check,
+            r.count,
+            r.summary
+        );
+    }
+    for f in report.findings.iter().take(12) {
+        println!(
+            "  ! [{}] {}:{} — {}",
+            f.check,
+            f.file,
+            f.line.map_or_else(|| "-".into(), |l| l.to_string()),
+            redact_secrets(&f.message)
+        );
+    }
+    Ok(report.passed)
+}
+
 fn parse_cli_arena_models(raw: Option<&str>) -> Result<Vec<String>> {
     let default_pair = "claude-sonnet-5-5,gpt-6.2-sol";
     let src = raw.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_pair);
@@ -4169,6 +4342,52 @@ mod tests {
             omnia_workspace_ops::os_desktop_probe::audit_design_tokens_path(&css_path).unwrap();
         assert!(audit.design_score >= 80);
         assert!(audit.aaa_count >= 1);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn cli_v550_bridge_and_verify_work_hermetically() {
+        let ws = env::temp_dir().join(format!(
+            "omnia_cli_v550_test_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        let home = ws.join("fake_home");
+        let demo_skill_dir = ws.join(".agents").join("skills").join("demo-skill");
+        fs::create_dir_all(&demo_skill_dir).unwrap();
+        fs::write(
+            demo_skill_dir.join("SKILL.md"),
+            "---\nname: demo-skill\ndescription: Hermetic CLI bridge test skill.\n---\n# Demo\n",
+        )
+        .unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let clean_file = ws.join("clean.rs");
+        fs::write(&clean_file, "pub fn ok() -> u32 { 7 }\n").unwrap();
+
+        let bridge = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge_with_home(
+            &ws,
+            Some(&home),
+        );
+        assert!(bridge.parity_score <= 100);
+        assert_eq!(bridge.parity_matrix.len(), 12);
+        assert_eq!(bridge.omnia.workspace_skills_count, 1);
+
+        let checks = parse_verify_checks(Some("preservation,secrets,hygiene"));
+        assert_eq!(checks, vec!["preservation", "secrets", "hygiene"]);
+        let ok_rep = omnia_workspace_ops::tri_target_bridge::run_deterministic_verifiers(
+            &clean_file,
+            &checks,
+        )
+        .unwrap();
+        assert!(ok_rep.passed);
+        assert_eq!(ok_rep.failed_checks, 0);
+
+        let forbidden = omnia_workspace_ops::tri_target_bridge::run_deterministic_verifiers(
+            std::path::Path::new("NUL"),
+            &[],
+        );
+        assert!(forbidden.is_err());
 
         let _ = fs::remove_dir_all(&ws);
     }

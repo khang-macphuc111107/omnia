@@ -10,6 +10,7 @@ import {
   Database,
   FileSearch,
   HardDrive,
+  Layers,
   Monitor,
   Network,
   Palette,
@@ -24,8 +25,11 @@ import {
   type ArtifactSectionEntropy,
   type CalcEvalResponse,
   type ComputerStatusResponse,
+  type DeterministicVerifyCheckResult,
+  type DeterministicVerifyFinding,
   type InspectFormatCapability,
   type SuperStatusResponse,
+  type TriTargetParityRow,
   studioV5,
 } from '@/lib/studio';
 import { privacyMask } from '@/state/studio';
@@ -223,6 +227,19 @@ const CALC_PRESETS = [
   '100 C in F',
 ] as const;
 
+const VERIFY_CHECK_FILTERS = [
+  'all',
+  'preservation',
+  'contrast',
+  'tokens',
+  'secrets',
+  'skill-doctor',
+  'slop',
+  'hygiene',
+] as const;
+
+type VerifyCheckFilter = (typeof VERIFY_CHECK_FILTERS)[number];
+
 interface CalcTapeEntry {
   expr: string;
   formatted: string;
@@ -264,6 +281,14 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
   const [designBusy, setDesignBusy] = createSignal(false);
   const [designError, setDesignError] = createSignal('');
   const [designReport, setDesignReport] = createSignal<Record<string, unknown> | null>(null);
+
+  // Steer #31 Tri-Target Unified Bridge & 7-Gate Deterministic Verifiers state
+  const [triBridge, setTriBridge] = createSignal<Record<string, unknown> | null>(null);
+  const [verifyPath, setVerifyPath] = createSignal('docs/workspace/GOAL.md');
+  const [verifyCheckFilter, setVerifyCheckFilter] = createSignal<VerifyCheckFilter>('all');
+  const [verifyBusy, setVerifyBusy] = createSignal(false);
+  const [verifyError, setVerifyError] = createSignal('');
+  const [verifyReport, setVerifyReport] = createSignal<Record<string, unknown> | null>(null);
 
   // AUD-25 Studio Capability Matrix state (Transport Reachability vs Service Health vs Capabilities)
   const [capRows, setCapRows] = createSignal<CapabilityMatrixRow[]>([]);
@@ -358,13 +383,14 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
 
   const loadSystem = async () => {
     setLoading(true);
-    const [sysRes, nvRes, compRes, supRes, fmtRes, osRes] = await Promise.all([
+    const [sysRes, nvRes, compRes, supRes, fmtRes, osRes, bridgeRes] = await Promise.all([
       api.getSystemSnapshot(privacyMask()),
       api.getNvidiaHardware(),
       studioV5.getComputerStatus(),
       studioV5.getSuperStatus(),
       studioV5.inspectFormats(),
       studioV5.getOsSnapshot(),
+      studioV5.getTriTargetBridge(),
       probeCapabilitiesAndHealth(),
     ]);
     if (sysRes.ok) {
@@ -386,8 +412,136 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
           : (osRes.data as Record<string, unknown>);
       setOsSnapshot(unwrapped);
     }
+    if (bridgeRes.ok) {
+      const unwrapped =
+        bridgeRes.data.report && typeof bridgeRes.data.report === 'object'
+          ? (bridgeRes.data.report as Record<string, unknown>)
+          : (bridgeRes.data as Record<string, unknown>);
+      setTriBridge(unwrapped);
+    }
     setLoading(false);
   };
+
+  const runSevenGateVerify = async (overridePath?: string, overrideCheck?: VerifyCheckFilter) => {
+    if (verifyBusy()) return;
+    const target = (overridePath ?? verifyPath()).trim();
+    const activeFilter = overrideCheck ?? verifyCheckFilter();
+    if (!target) {
+      setVerifyError('Enter a workspace file or folder path to verify.');
+      return;
+    }
+    setVerifyBusy(true);
+    setVerifyError('');
+    const res = await studioV5.runDeterministicVerify({
+      path: target,
+      checks: activeFilter === 'all' ? ['all'] : [activeFilter],
+    });
+    setVerifyBusy(false);
+    if (res.ok) {
+      const rep =
+        res.data.report && typeof res.data.report === 'object'
+          ? (res.data.report as Record<string, unknown>)
+          : (res.data as Record<string, unknown>);
+      setVerifyReport(rep);
+    } else {
+      setVerifyError(`7-Gate Verify failed (${res.error.code}): ${res.error.message}`);
+    }
+  };
+
+  const normalizedTriBridge = createMemo(() => {
+    const b = triBridge();
+    if (!b) return null;
+    const parityScore = Math.max(0, Math.min(100, Number(b.parityScore ?? b.parity_score ?? 0) || 0));
+    const omnia = (b.omnia && typeof b.omnia === 'object' ? b.omnia : {}) as Record<string, unknown>;
+    const agyFast = (
+      b.agyFast && typeof b.agyFast === 'object'
+        ? b.agyFast
+        : b.agy_fast && typeof b.agy_fast === 'object'
+          ? b.agy_fast
+          : {}
+    ) as Record<string, unknown>;
+    const antigravity = (
+      b.antigravity && typeof b.antigravity === 'object' ? b.antigravity : {}
+    ) as Record<string, unknown>;
+    const rawMatrix = b.parityMatrix ?? b.parity_matrix;
+    const matrix: Array<{
+      capability: string;
+      omnia: boolean;
+      agyFast: boolean;
+      antigravity: boolean;
+      notes: string;
+    }> = Array.isArray(rawMatrix)
+      ? (rawMatrix as TriTargetParityRow[]).map((row) => ({
+          capability: String(row.capability ?? 'capability'),
+          omnia: Boolean(row.omnia),
+          agyFast: Boolean(row.agyFast ?? row.agy_fast),
+          antigravity: Boolean(row.antigravity),
+          notes: String(row.notes ?? ''),
+        }))
+      : [];
+    const gaps = Array.isArray(b.gaps) ? b.gaps.map(String) : [];
+    const recommendations = Array.isArray(b.recommendations) ? b.recommendations.map(String) : [];
+    const rawOmMcp = omnia.mcpTools ?? omnia.mcp_tools;
+    const omniaMcp = Array.isArray(rawOmMcp)
+      ? rawOmMcp.length
+      : Number(omnia.mcpToolCount ?? omnia.mcp_tool_count ?? 14) || 14;
+    const agyFastVer = String(agyFast.version ?? '0.28');
+    const agyFastHooks = Number(agyFast.hookCount ?? agyFast.hook_count ?? 6) || 6;
+    const agyFastMcp = Number(agyFast.mcpToolCount ?? agyFast.mcp_tool_count ?? 11) || 11;
+    const agyEnabled = Number(antigravity.enabledPlugins ?? antigravity.enabled_plugins ?? 0) || 0;
+    const agyDisabled = Number(antigravity.disabledPlugins ?? antigravity.disabled_plugins ?? 0) || 0;
+    const agyPlugins =
+      Number(antigravity.pluginsTotal ?? antigravity.plugins_total ?? antigravity.pluginCount ?? 0) ||
+      (agyEnabled + agyDisabled > 0 ? agyEnabled + agyDisabled : 25);
+    const agyGlobalSkills =
+      Number(antigravity.globalSkillsCount ?? antigravity.global_skills_count ?? 25) || 25;
+    return {
+      parityScore,
+      matrix,
+      gaps,
+      recommendations,
+      omniaBadge: `Omnia v5.5 · ${omniaMcp} MCP`,
+      agyFastBadge: `agy-fast v${agyFastVer.replace(/^v/i, '')} · ${agyFastMcp} MCP · ${agyFastHooks} Hooks`,
+      agyBadge: `Antigravity · ${agyPlugins} Plugins · ${agyGlobalSkills} Global Skills`,
+    };
+  });
+
+  const normalizedVerify = createMemo(() => {
+    const r = verifyReport();
+    if (!r) return null;
+    const resultsRaw = r.results;
+    const results: DeterministicVerifyCheckResult[] = Array.isArray(resultsRaw)
+      ? (resultsRaw as DeterministicVerifyCheckResult[]).map((x) => ({
+          check: String(x.check ?? 'check'),
+          passed: Boolean(x.passed),
+          count: Number(x.count ?? 0) || 0,
+          summary: String(x.summary ?? ''),
+        }))
+      : [];
+    const findingsRaw = r.findings;
+    const findings: DeterministicVerifyFinding[] = Array.isArray(findingsRaw)
+      ? (findingsRaw as DeterministicVerifyFinding[]).map((f) => ({
+          check: String(f.check ?? 'check'),
+          severity: String(f.severity ?? 'warn'),
+          file: String(f.file ?? ''),
+          line: typeof f.line === 'number' ? f.line : null,
+          message: String(f.message ?? ''),
+        }))
+      : [];
+    return {
+      status: String(r.status ?? (r.passed ? 'pass' : 'fail')),
+      targetLabel: String(r.targetLabel ?? r.target_label ?? verifyPath()),
+      filesScanned: Number(r.filesScanned ?? r.files_scanned ?? 0) || 0,
+      passed: Boolean(r.passed),
+      totalChecks: Number(r.totalChecks ?? r.total_checks ?? results.length) || results.length,
+      passedChecks:
+        Number(r.passedChecks ?? r.passed_checks ?? results.filter((x) => x.passed).length) || 0,
+      failedChecks:
+        Number(r.failedChecks ?? r.failed_checks ?? results.filter((x) => !x.passed).length) || 0,
+      results,
+      findings,
+    };
+  });
 
   const runCalcEvaluation = async (overrideExpr?: string) => {
     if (calcBusy()) return;
@@ -2256,6 +2410,410 @@ export function SystemHardwarePanel(props: { refreshSeq: number }) {
               }}
             </Show>
           </div>
+        </div>
+      </section>
+
+      {/* Steer #31: Tri-Target Unified Bridge & 7-Gate Deterministic Verifier Card */}
+      <section
+        data-testid="omnia-tri-bridge-card"
+        class="omnia-surface-panel rounded-lg p-4 space-y-4 border-[var(--border-accent)] min-w-0"
+      >
+        {/* Header with Live Parity Score Ring Gauge (0..100) + 3 Pillar Badges */}
+        <div class="flex flex-wrap items-center justify-between gap-3 min-w-0">
+          <div class="flex items-center gap-3 min-w-0">
+            {(() => {
+              const score = () => normalizedTriBridge()?.parityScore ?? 0;
+              const radius = 24;
+              const circumference = 2 * Math.PI * radius;
+              const dashOffset = () => circumference * (1 - score() / 100);
+              const strokeColor = () =>
+                score() >= 85
+                  ? 'var(--status-emerald)'
+                  : score() >= 60
+                    ? 'var(--accent-amber)'
+                    : 'var(--status-coral)';
+              return (
+                <svg
+                  data-testid="omnia-tri-parity-svg"
+                  role="img"
+                  aria-label={`Tri-Target Parity Score ${score()} out of 100`}
+                  viewBox="0 0 64 64"
+                  class="w-14 h-14 shrink-0"
+                >
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r={radius}
+                    fill="none"
+                    stroke="var(--border-subtle)"
+                    stroke-width="6"
+                  />
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r={radius}
+                    fill="none"
+                    stroke={strokeColor()}
+                    stroke-width="6"
+                    stroke-linecap="round"
+                    stroke-dasharray={String(circumference)}
+                    stroke-dashoffset={String(dashOffset())}
+                    transform="rotate(-90 32 32)"
+                  />
+                  <text
+                    x="32"
+                    y="35"
+                    text-anchor="middle"
+                    fill="var(--ink-primary)"
+                    font-size="13"
+                    font-weight="700"
+                  >
+                    {score()}
+                  </text>
+                  <text
+                    x="32"
+                    y="46"
+                    text-anchor="middle"
+                    fill="var(--ink-muted)"
+                    font-size="7.5"
+                  >
+                    PARITY
+                  </text>
+                </svg>
+              );
+            })()}
+
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <Layers class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+                <span class="font-bold text-[13px] text-[var(--ink-primary)]">
+                  Tri-Target Unified Bridge &amp; 7-Gate Deterministic Verifiers
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono-num">
+                <span class="omnia-badge text-[var(--accent-cyan)]">
+                  {normalizedTriBridge()?.omniaBadge ?? 'Omnia v5.5 · 14 MCP'}
+                </span>
+                <span class="omnia-badge text-[var(--status-emerald)]">
+                  {normalizedTriBridge()?.agyFastBadge ?? 'agy-fast v0.28 · 11 MCP · 6 Hooks'}
+                </span>
+                <span class="omnia-badge text-[var(--accent-amber)]">
+                  {normalizedTriBridge()?.agyBadge ?? 'Antigravity · 25 Plugins · 25 Global Skills'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading()}
+            class="omnia-btn text-[11px] shrink-0"
+            onClick={() => void loadSystem()}
+          >
+            <RefreshCw class="w-3.5 h-3.5" classList={{ 'animate-spin': loading() }} />
+            <span>Probe Bridge</span>
+          </button>
+        </div>
+
+        {/* 12-Row 3x3 Capability Cross-Parity Matrix */}
+        <div class="space-y-2 min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num text-[var(--ink-muted)]">
+            <span class="uppercase font-semibold">
+              12-Row 3x3 Capability Cross-Parity Matrix (GET /api/v5/bridge/tri-target)
+            </span>
+            <span>{normalizedTriBridge()?.matrix.length ?? 0} capabilities</span>
+          </div>
+
+          <Show
+            when={(normalizedTriBridge()?.matrix.length ?? 0) > 0}
+            fallback={
+              <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11.5px] font-mono-num text-[var(--ink-muted)]">
+                Tri-Target parity matrix loads automatically from GET /api/v5/bridge/tri-target when omnia-studio.exe is online.
+              </div>
+            }
+          >
+            <div
+              data-testid="omnia-tri-parity-matrix"
+              class="overflow-x-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+            >
+              <table class="w-full text-left border-collapse text-[11px] font-mono-num">
+                <thead>
+                  <tr class="border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] text-[var(--ink-muted)]">
+                    <th class="py-1.5 px-2.5">Capability</th>
+                    <th class="py-1.5 px-2 text-center">Omnia</th>
+                    <th class="py-1.5 px-2 text-center">agy-fast</th>
+                    <th class="py-1.5 px-2 text-center">agy</th>
+                    <th class="py-1.5 px-2.5">Notes</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-subtle)]">
+                  <For each={normalizedTriBridge()!.matrix}>
+                    {(row) => (
+                      <tr class="hover:bg-[var(--bg-elevated)]">
+                        <td class="py-1 px-2.5 font-semibold text-[var(--ink-primary)] whitespace-nowrap">
+                          {row.capability}
+                        </td>
+                        <td class="py-1 px-2 text-center">
+                          <span
+                            class="omnia-badge text-[10px]"
+                            classList={{
+                              'text-[var(--status-emerald)]': row.omnia,
+                              'text-[var(--ink-muted)]': !row.omnia,
+                            }}
+                          >
+                            {row.omnia ? '✓' : '—'}
+                          </span>
+                        </td>
+                        <td class="py-1 px-2 text-center">
+                          <span
+                            class="omnia-badge text-[10px]"
+                            classList={{
+                              'text-[var(--status-emerald)]': row.agyFast,
+                              'text-[var(--ink-muted)]': !row.agyFast,
+                            }}
+                          >
+                            {row.agyFast ? '✓' : '—'}
+                          </span>
+                        </td>
+                        <td class="py-1 px-2 text-center">
+                          <span
+                            class="omnia-badge text-[10px]"
+                            classList={{
+                              'text-[var(--status-emerald)]': row.antigravity,
+                              'text-[var(--ink-muted)]': !row.antigravity,
+                            }}
+                          >
+                            {row.antigravity ? '✓' : '—'}
+                          </span>
+                        </td>
+                        <td class="py-1 px-2.5 text-[var(--ink-secondary)] min-w-[180px]">
+                          {maskText(row.notes, privacyMask())}
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          </Show>
+
+          <Show
+            when={
+              (normalizedTriBridge()?.gaps.length ?? 0) > 0 ||
+              (normalizedTriBridge()?.recommendations.length ?? 0) > 0
+            }
+          >
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10.5px] font-mono-num">
+              <Show when={(normalizedTriBridge()?.gaps.length ?? 0) > 0}>
+                <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1">
+                  <div class="uppercase font-semibold text-[var(--accent-amber)]">
+                    Detected Gaps ({normalizedTriBridge()!.gaps.length})
+                  </div>
+                  <ul class="list-disc pl-4 space-y-0.5 text-[var(--ink-secondary)]">
+                    <For each={normalizedTriBridge()!.gaps.slice(0, 5)}>
+                      {(gap) => <li>{maskText(gap, privacyMask())}</li>}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+              <Show when={(normalizedTriBridge()?.recommendations.length ?? 0) > 0}>
+                <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1">
+                  <div class="uppercase font-semibold text-[var(--accent-cyan)]">
+                    Bridge Recommendations ({normalizedTriBridge()!.recommendations.length})
+                  </div>
+                  <ul class="list-disc pl-4 space-y-0.5 text-[var(--ink-secondary)]">
+                    <For each={normalizedTriBridge()!.recommendations.slice(0, 5)}>
+                      {(rec) => <li>{maskText(rec, privacyMask())}</li>}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+            </div>
+          </Show>
+        </div>
+
+        {/* Interactive 7-Gate Deterministic Verifier Strip (POST /api/v5/verify) */}
+        <div
+          data-testid="omnia-7gate-verifier"
+          class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2.5 text-[11.5px] font-mono-num min-w-0"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold text-[12px] text-[var(--ink-primary)] flex items-center gap-1.5">
+              <ShieldCheck class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
+              <span>7-Gate Deterministic Verifier (POST /api/v5/verify)</span>
+            </span>
+            <div class="flex flex-wrap gap-1 text-[10px]">
+              <button
+                type="button"
+                class="omnia-btn px-1.5 py-0.5 text-[10px]"
+                onClick={() => {
+                  setVerifyPath('docs/workspace/GOAL.md');
+                  void runSevenGateVerify('docs/workspace/GOAL.md');
+                }}
+              >
+                docs/workspace/GOAL.md
+              </button>
+              <button
+                type="button"
+                class="omnia-btn px-1.5 py-0.5 text-[10px]"
+                onClick={() => {
+                  setVerifyPath('.agents/skills/user-standing-profile');
+                  void runSevenGateVerify('.agents/skills/user-standing-profile');
+                }}
+              >
+                .agents/skills/user-standing-profile
+              </button>
+            </div>
+          </div>
+
+          {/* Check-Filter Pills */}
+          <div class="flex flex-wrap items-center gap-1 text-[10.5px]">
+            <For each={VERIFY_CHECK_FILTERS}>
+              {(chk) => {
+                const active = () => verifyCheckFilter() === chk;
+                return (
+                  <button
+                    type="button"
+                    data-verify-check={chk}
+                    aria-pressed={active()}
+                    onClick={() => setVerifyCheckFilter(chk)}
+                    class="px-2 py-0.5 rounded border cursor-pointer"
+                    classList={{
+                      'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-semibold':
+                        active(),
+                      'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]':
+                        !active(),
+                    }}
+                  >
+                    {chk}
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <input
+              type="text"
+              data-testid="omnia-7gate-path-input"
+              aria-label="Deterministic verifier target path"
+              value={verifyPath()}
+              onInput={(e) => setVerifyPath(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void runSevenGateVerify();
+                }
+              }}
+              placeholder="docs/workspace/GOAL.md or .agents/skills/user-standing-profile"
+              class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+            />
+            <button
+              type="button"
+              data-testid="omnia-7gate-run-btn"
+              disabled={verifyBusy()}
+              class="omnia-btn omnia-btn-primary text-[11.5px] shrink-0"
+              onClick={() => void runSevenGateVerify()}
+            >
+              <ShieldCheck class="w-3.5 h-3.5" />
+              <span>{verifyBusy() ? 'Verifying...' : 'Run 7-Gate Verify'}</span>
+            </button>
+          </div>
+
+          <Show when={verifyError()}>
+            <div class="px-2.5 py-1 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[10.5px] text-[var(--status-coral)]">
+              {maskText(verifyError(), privacyMask())}
+            </div>
+          </Show>
+
+          <Show when={normalizedVerify()}>
+            {(rep) => (
+              <div data-testid="omnia-7gate-report" class="space-y-2 pt-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                  <span
+                    data-testid="omnia-7gate-pass-badge"
+                    class="omnia-badge font-bold uppercase"
+                    classList={{
+                      'text-[var(--status-emerald)] border-[var(--status-emerald)]': rep().passed,
+                      'text-[var(--status-coral)] border-[var(--status-coral)]': !rep().passed,
+                    }}
+                  >
+                    {rep().passed ? 'PASS' : 'FAIL'}
+                  </span>
+                  <span class="omnia-badge text-[var(--accent-cyan)]">
+                    Gates: {rep().passedChecks}/{rep().totalChecks}
+                  </span>
+                  <span class="omnia-badge text-[var(--ink-secondary)]">
+                    Files: {rep().filesScanned}
+                  </span>
+                  <span class="omnia-badge text-[var(--ink-secondary)]">
+                    Findings: {rep().findings.length}
+                  </span>
+                  <span class="text-[var(--ink-muted)] truncate">
+                    {maskText(rep().targetLabel, privacyMask())}
+                  </span>
+                </div>
+
+                <Show when={rep().results.length > 0}>
+                  <div class="flex flex-wrap gap-1 text-[10px]">
+                    <For each={rep().results}>
+                      {(gate) => (
+                        <span
+                          class="omnia-badge"
+                          classList={{
+                            'text-[var(--status-emerald)]': gate.passed,
+                            'text-[var(--status-coral)] border-[var(--status-coral)]': !gate.passed,
+                          }}
+                          title={gate.summary || undefined}
+                        >
+                          {gate.check}: {gate.passed ? 'PASS' : `FAIL (${gate.count ?? 1})`}
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+
+                <Show
+                  when={rep().findings.length > 0}
+                  fallback={
+                    <div class="text-[10.5px] text-[var(--status-emerald)]">
+                      0 findings across {rep().filesScanned} scanned file(s).
+                    </div>
+                  }
+                >
+                  <div class="space-y-1 max-h-40 overflow-y-auto text-[10.5px]">
+                    <For each={rep().findings.slice(0, 30)}>
+                      {(f) => (
+                        <div class="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2">
+                          <div class="min-w-0 flex items-center gap-1.5">
+                            <span
+                              class="omnia-badge text-[9.5px] uppercase shrink-0"
+                              classList={{
+                                'text-[var(--status-coral)] border-[var(--status-coral)]':
+                                  f.severity.toLowerCase() === 'error' || f.severity.toLowerCase() === 'high',
+                                'text-[var(--accent-amber)]':
+                                  f.severity.toLowerCase() !== 'error' && f.severity.toLowerCase() !== 'high',
+                              }}
+                            >
+                              {f.check} · {f.severity}
+                            </span>
+                            <span class="text-[var(--ink-primary)] truncate">
+                              {maskText(f.message, privacyMask())}
+                            </span>
+                          </div>
+                          <span class="text-[10px] text-[var(--ink-muted)] shrink-0">
+                            {maskText(f.file, privacyMask())}
+                            {f.line ? `:${f.line}` : ''}
+                          </span>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Show>
         </div>
       </section>
     </div>

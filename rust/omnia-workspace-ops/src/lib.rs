@@ -33,6 +33,7 @@ pub mod process_ops;
 pub mod range_downloader;
 pub mod sandbox;
 pub mod shell_compactor;
+pub mod tri_target_bridge;
 pub mod win32_window;
 
 use std::io;

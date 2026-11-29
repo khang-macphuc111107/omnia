@@ -4,7 +4,7 @@
 //! - Negotiates MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
 //! - Handles `roots/list` cleanly
 //! - Accepts optional per-call `cwd` on EVERY tool (falling back to startup workspace)
-//! - Exposes 10 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
+//! - Exposes 14 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
 //!   1. `omni_search_skills`
 //!   2. `omni_load_skill`
 //!   3. `graphify_query`
@@ -15,6 +15,10 @@
 //!   8. `omnia_studio_bridge` (loopback HTTP bridge to `omnia-studio`, zero binary bloat)
 //!   9. `omnia_artifact_inspect` (static binary/package/model/entropy/anomaly inspector)
 //!  10. `omnia_calc` (deterministic scientific/unit/bitwise/VRAM/KV calculator)
+//!  11. `omnia_omni_search` (4-way RRF search with Ebbinghaus freshness)
+//!  12. `omnia_os_probe` (read-only OS/desktop/browser/UIA readiness snapshot)
+//!  13. `omnia_design_audit` (WCAG 2.2 AA/AAA design token & hygiene auditor)
+//!  14. `omnia_tri_bridge` (Tri-Target bridge parity probe & 7-gate deterministic verifiers)
 
 use crate::super_cmds::{
     activate_super_plan, activate_super_run, apply_standing_profile_patch,
@@ -173,7 +177,7 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     (out, true)
 }
 
-/// Returns the 10 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
+/// Returns the 14 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
 #[must_use]
 pub fn mcp_tool_definitions() -> Value {
     json!([
@@ -320,6 +324,56 @@ pub fn mcp_tool_definitions() -> Value {
                     "cwd": { "type": "string" }
                 },
                 "required": ["expr"]
+            }
+        },
+        {
+            "name": "omnia_omni_search",
+            "description": "Run bounded 4-way RRF search across code, memory, graph, and skills.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "scope": { "type": "string" },
+                    "limit": { "type": "integer" },
+                    "cwd": { "type": "string" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "omnia_os_probe",
+            "description": "Probe read-only OS, desktop, browser, and UIA readiness.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "cwd": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "omnia_design_audit",
+            "description": "Audit CSS/JSON design tokens for WCAG AA/AAA contrast and hygiene.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "name": { "type": "string" },
+                    "content": { "type": "string" },
+                    "cwd": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "omnia_tri_bridge",
+            "description": "Probe tri-target bridge parity or run 7-gate deterministic verifiers.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["status", "verify"] },
+                    "path": { "type": "string" },
+                    "checks": { "type": "array", "items": { "type": "string" } },
+                    "cwd": { "type": "string" }
+                }
             }
         }
     ])
@@ -1431,6 +1485,213 @@ fn exec_omnia_calc(args: &Value) -> Value {
     }
 }
 
+fn is_forbidden_mcp_path(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let norm = trimmed.replace('\\', "/");
+    let lower = norm.to_ascii_lowercase();
+    if norm.starts_with("//") || lower.starts_with("//./") || lower.starts_with("//?/") {
+        return Some("UNC or Windows device path forbidden");
+    }
+    if lower.split('/').any(|seg| seg == "..") {
+        return Some("parent traversal '..' forbidden");
+    }
+    let base = lower
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .split('.')
+        .next()
+        .unwrap_or("");
+    if matches!(
+        base,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    ) {
+        return Some("Windows reserved device name forbidden");
+    }
+    if lower.contains("/.gemini/")
+        || lower.starts_with(".gemini/")
+        || lower.starts_with("~/.gemini")
+        || lower.ends_with("/accounts.json")
+        || lower.ends_with("/credentials.json")
+        || lower.ends_with(".pb")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with("/.env")
+        || lower == ".env"
+    {
+        return Some("sensitive credential or Antigravity auth path forbidden");
+    }
+    None
+}
+
+fn exec_omnia_omni_search(ctx: &McpServerContext, args: &Value) -> Value {
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if query.is_empty() {
+        return tool_err_text("omnia_omni_search requires a non-empty `query` string.");
+    }
+    let scope = args
+        .get("scope")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("all");
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1, 50))
+        .unwrap_or(10);
+    let call_ws = resolve_call_workspace(ctx, args);
+    let rep = crate::run_omni_rrf_search(&call_ws, query, scope, limit);
+    tool_ok_json(&rep)
+}
+
+fn exec_omnia_os_probe(ctx: &McpServerContext, args: &Value) -> Value {
+    let call_ws = resolve_call_workspace(ctx, args);
+    let snap = omnia_workspace_ops::os_desktop_probe::probe_os_desktop_snapshot(&call_ws);
+    match serde_json::to_value(&snap) {
+        Ok(val) => tool_ok_json(&json!({
+            "ok": true,
+            "workspace": call_ws.display().to_string(),
+            "snapshot": val,
+        })),
+        Err(e) => tool_err_text(&format!("omnia_os_probe serialize failed: {e}")),
+    }
+}
+
+fn exec_omnia_design_audit(ctx: &McpServerContext, args: &Value) -> Value {
+    let call_ws = resolve_call_workspace(ctx, args);
+    if let Some(content) = args.get("content").and_then(Value::as_str) {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("inline.css");
+        let rep = omnia_workspace_ops::os_desktop_probe::audit_design_tokens_str(name, content);
+        return match serde_json::to_value(&rep) {
+            Ok(val) => tool_ok_json(&json!({ "ok": true, "report": val })),
+            Err(e) => tool_err_text(&format!("omnia_design_audit serialize failed: {e}")),
+        };
+    }
+    let raw_path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if raw_path.is_empty() {
+        return tool_err_text("omnia_design_audit requires `path` or `content`.");
+    }
+    if let Some(reason) = is_forbidden_mcp_path(raw_path) {
+        return tool_err_text(&format!("forbidden_path: {reason}"));
+    }
+    let candidate = PathBuf::from(raw_path);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        call_ws.join(candidate)
+    };
+    match omnia_workspace_ops::os_desktop_probe::audit_design_tokens_path(&resolved) {
+        Ok(rep) => match serde_json::to_value(&rep) {
+            Ok(val) => tool_ok_json(&json!({ "ok": true, "report": val })),
+            Err(e) => tool_err_text(&format!("omnia_design_audit serialize failed: {e}")),
+        },
+        Err(e) => tool_err_text(&format!("omnia_design_audit failed: {e}")),
+    }
+}
+
+fn exec_omnia_tri_bridge(ctx: &McpServerContext, args: &Value) -> Value {
+    let call_ws = resolve_call_workspace(ctx, args);
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("status")
+        .to_ascii_lowercase();
+    match action.as_str() {
+        "status" => {
+            let rep = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(&call_ws);
+            match serde_json::to_value(&rep) {
+                Ok(val) => tool_ok_json(&json!({ "ok": true, "report": val })),
+                Err(e) => tool_err_text(&format!("omnia_tri_bridge serialize failed: {e}")),
+            }
+        }
+        "verify" => {
+            let checks: Vec<String> = args
+                .get("checks")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let target = match args
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => {
+                    if let Some(reason) = is_forbidden_mcp_path(raw) {
+                        return tool_err_text(&format!("forbidden_path: {reason}"));
+                    }
+                    let p = PathBuf::from(raw);
+                    if p.is_absolute() {
+                        p
+                    } else {
+                        call_ws.join(p)
+                    }
+                }
+                None => call_ws.clone(),
+            };
+            match omnia_workspace_ops::tri_target_bridge::run_deterministic_verifiers(
+                &target, &checks,
+            ) {
+                Ok(rep) => match serde_json::to_value(&rep) {
+                    Ok(val) => tool_ok_json(&json!({ "ok": rep.passed, "report": val })),
+                    Err(e) => tool_err_text(&format!("omnia_tri_bridge verify serialize failed: {e}")),
+                },
+                Err(e) => tool_err_text(&format!("omnia_tri_bridge verify failed: {e}")),
+            }
+        }
+        other => tool_err_text(&format!(
+            "Unknown omnia_tri_bridge action `{other}` (expected: status|verify)."
+        )),
+    }
+}
+
 fn jsonrpc_ok(id: Value, result: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -1526,6 +1787,10 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                 "omnia_studio_bridge" => exec_omnia_studio_bridge(ctx, &tool_args),
                 "omnia_artifact_inspect" => exec_omnia_artifact_inspect(ctx, &tool_args),
                 "omnia_calc" => exec_omnia_calc(&tool_args),
+                "omnia_omni_search" => exec_omnia_omni_search(ctx, &tool_args),
+                "omnia_os_probe" => exec_omnia_os_probe(ctx, &tool_args),
+                "omnia_design_audit" => exec_omnia_design_audit(ctx, &tool_args),
+                "omnia_tri_bridge" => exec_omnia_tri_bridge(ctx, &tool_args),
                 other => {
                     return Some(jsonrpc_err(
                         req_id,
@@ -1677,14 +1942,14 @@ mod tests {
         let root_uri = roots["result"]["roots"][0]["uri"].as_str().unwrap();
         assert!(root_uri.starts_with("file:///"));
 
-        // 2. tools/list: exactly 10 tools, EVERY schema <= 800 B and accepting `cwd`!
+        // 2. tools/list: exactly 14 tools, EVERY schema <= 800 B and accepting `cwd`!
         let list = handle_jsonrpc_message(
             &mut ctx,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 14);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -1698,7 +1963,11 @@ mod tests {
                 "omnia_net_lab",
                 "omnia_studio_bridge",
                 "omnia_artifact_inspect",
-                "omnia_calc"
+                "omnia_calc",
+                "omnia_omni_search",
+                "omnia_os_probe",
+                "omnia_design_audit",
+                "omnia_tri_bridge"
             ]
         );
         for tool in tools {
@@ -2009,6 +2278,135 @@ mod tests {
         .unwrap();
         assert_eq!(calc2_json["ok"], json!(true));
         assert!(calc2_json["value"].as_f64().unwrap() > 0.0);
+
+        // 11th: omnia_omni_search
+        let search_req = json!({
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_omni_search",
+                "arguments": {
+                    "query": "beta_isolated_symbol",
+                    "scope": "all",
+                    "limit": 5,
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let search_resp = handle_jsonrpc_message(&mut ctx, &search_req.to_string()).unwrap();
+        assert_eq!(search_resp["result"]["isError"], json!(false));
+        assert!(search_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("beta.rs"));
+
+        // 12th: omnia_os_probe
+        let os_req = json!({
+            "jsonrpc": "2.0",
+            "id": 32,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_os_probe",
+                "arguments": { "cwd": ws_b.display().to_string() }
+            }
+        });
+        let os_resp = handle_jsonrpc_message(&mut ctx, &os_req.to_string()).unwrap();
+        assert_eq!(os_resp["result"]["isError"], json!(false));
+        assert!(os_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("cpuLogicalCores"));
+
+        // 13th: omnia_design_audit (inline pass + forbidden paths rejected cleanly)
+        let design_ok_req = json!({
+            "jsonrpc": "2.0",
+            "id": 33,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_design_audit",
+                "arguments": {
+                    "name": "tokens.css",
+                    "content": ":root { --bg: #0b0d12; --text: #f4f6fb; }\n@media (prefers-reduced-motion: reduce) {}\n:focus-visible { outline: 2px solid #fff; }\n"
+                }
+            }
+        });
+        let design_ok_resp = handle_jsonrpc_message(&mut ctx, &design_ok_req.to_string()).unwrap();
+        assert_eq!(design_ok_resp["result"]["isError"], json!(false));
+        assert!(design_ok_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("designScore"));
+
+        for bad_path in ["NUL", "~/.gemini/accounts.json"] {
+            let design_bad = json!({
+                "jsonrpc": "2.0",
+                "id": 34,
+                "method": "tools/call",
+                "params": {
+                    "name": "omnia_design_audit",
+                    "arguments": { "path": bad_path, "cwd": ws_b.display().to_string() }
+                }
+            });
+            let resp = handle_jsonrpc_message(&mut ctx, &design_bad.to_string()).unwrap();
+            assert_eq!(resp["result"]["isError"], json!(true));
+        }
+
+        // 14th: omnia_tri_bridge (status + verify pass + forbidden paths rejected cleanly)
+        let bridge_st_req = json!({
+            "jsonrpc": "2.0",
+            "id": 35,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_tri_bridge",
+                "arguments": { "action": "status", "cwd": ws_b.display().to_string() }
+            }
+        });
+        let bridge_st_resp = handle_jsonrpc_message(&mut ctx, &bridge_st_req.to_string()).unwrap();
+        assert_eq!(bridge_st_resp["result"]["isError"], json!(false));
+        assert!(bridge_st_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("parityScore"));
+
+        let bridge_ver_req = json!({
+            "jsonrpc": "2.0",
+            "id": 36,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_tri_bridge",
+                "arguments": {
+                    "action": "verify",
+                    "path": "beta.rs",
+                    "checks": ["preservation", "secrets", "hygiene"],
+                    "cwd": ws_b.display().to_string()
+                }
+            }
+        });
+        let bridge_ver_resp = handle_jsonrpc_message(&mut ctx, &bridge_ver_req.to_string()).unwrap();
+        assert_eq!(bridge_ver_resp["result"]["isError"], json!(false));
+        assert!(bridge_ver_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"passed\": true"));
+
+        for bad_path in ["NUL", "~/.gemini/accounts.json"] {
+            let ver_bad = json!({
+                "jsonrpc": "2.0",
+                "id": 37,
+                "method": "tools/call",
+                "params": {
+                    "name": "omnia_tri_bridge",
+                    "arguments": {
+                        "action": "verify",
+                        "path": bad_path,
+                        "cwd": ws_b.display().to_string()
+                    }
+                }
+            });
+            let resp = handle_jsonrpc_message(&mut ctx, &ver_bad.to_string()).unwrap();
+            assert_eq!(resp["result"]["isError"], json!(true));
+        }
 
         let _ = fs::remove_dir_all(&ws_a);
         let _ = fs::remove_dir_all(&ws_b);

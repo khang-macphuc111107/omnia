@@ -637,6 +637,16 @@ const SLASH_DEFS: &[SlashDef] = &[
         desc: "Audit WCAG AA/AAA design tokens & hygiene (default: ui/styles/tokens.css)",
     },
     SlashDef {
+        cmd: "/bridge",
+        usage: "/bridge",
+        desc: "Probe Tri-Target (Omnia <-> agy-fast <-> Antigravity) parity score & 12-row matrix",
+    },
+    SlashDef {
+        cmd: "/verify",
+        usage: "/verify [path] [--checks all|preservation,contrast,tokens,secrets,skill-doctor,slop,hygiene]",
+        desc: "Run 7-gate zero-dependency deterministic verifiers on workspace or file",
+    },
+    SlashDef {
         cmd: "/todo",
         usage: "/todo [add <title>|done <id> [proof]]",
         desc: "Inspect, add, or receipt-verify Todo lifecycle tasks",
@@ -3359,6 +3369,22 @@ fn handle_slash_command(
                 state.push_line(TranscriptEntryKind::System, l);
             }
         }
+        "/bridge" => {
+            state.drawer_tab = DrawerTab::Status;
+            let lines = execute_bridge_command(&state.workspace);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(24) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/verify" => {
+            state.drawer_tab = DrawerTab::Status;
+            let lines = execute_verify_command(&state.workspace, arg);
+            state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(24) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
         "/learn" => {
             state.drawer_tab = DrawerTab::Lifecycle;
             match open_artifact_os(&state.workspace) {
@@ -5436,6 +5462,129 @@ fn execute_design_audit_command(workspace: &Path, arg: &str) -> Vec<String> {
             out
         }
         Err(e) => vec![format!("Design audit failed: {}", redact_secrets(&e))],
+    }
+}
+
+fn execute_bridge_command(workspace: &Path) -> Vec<String> {
+    let rep = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(workspace);
+    let mut out = vec![
+        format!(
+            "=== Tri-Target Bridge [{}] | Parity: {}/100 ===",
+            rep.status, rep.parity_score
+        ),
+        format!(
+            "  Omnia       : {} skills | {} MCP | profile={} (swarm={}) | lessons={}",
+            rep.omnia.workspace_skills_count,
+            rep.omnia.mcp_tools_count,
+            rep.omnia.user_profile_present,
+            rep.omnia.max_concurrent_swarm,
+            rep.omnia.global_lessons_count
+        ),
+        format!(
+            "  agy-fast    : installed={} v{} | hooks={} | lazy={} ({} MCP) | vault={}",
+            rep.agy_fast.installed,
+            rep.agy_fast.version.as_deref().unwrap_or("-"),
+            rep.agy_fast.hooks_count,
+            rep.agy_fast.mcp_lazy_mode,
+            rep.agy_fast.mcp_tools_parity_count,
+            rep.agy_fast.omni_vault_skills_count
+        ),
+        format!(
+            "  Antigravity : cli={} | mcp={} | plugins={}/{} | globalSkills={}",
+            rep.antigravity.agy_cli_on_path,
+            rep.antigravity.global_mcp_servers.len(),
+            rep.antigravity.plugins_enabled,
+            rep.antigravity.plugins_total,
+            rep.antigravity.global_skills_count
+        ),
+    ];
+    for row in &rep.parity_matrix {
+        out.push(format!(
+            "  {:<28} O:{} F:{} A:{}",
+            truncate_chars(&row.capability, 28),
+            if row.omnia { "Y" } else { "-" },
+            if row.agy_fast { "Y" } else { "-" },
+            if row.antigravity { "Y" } else { "-" }
+        ));
+    }
+    for gap in rep.gaps.iter().take(4) {
+        out.push(format!("  Gap : {}", truncate_chars(gap, 84)));
+    }
+    out
+}
+
+fn execute_verify_command(workspace: &Path, arg: &str) -> Vec<String> {
+    let mut checks: Vec<String> = Vec::new();
+    let mut path_parts: Vec<&str> = Vec::new();
+    let tokens: Vec<&str> = arg.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i] == "--checks" {
+            if let Some(v) = tokens.get(i + 1) {
+                checks.extend(
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string),
+                );
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(v) = tokens[i].strip_prefix("--checks=") {
+            checks.extend(
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string),
+            );
+            i += 1;
+            continue;
+        }
+        path_parts.push(tokens[i]);
+        i += 1;
+    }
+    let rel = path_parts.join(" ");
+    let target = if rel.is_empty() {
+        workspace.to_path_buf()
+    } else {
+        let p = PathBuf::from(&rel);
+        if p.is_absolute() {
+            p
+        } else {
+            workspace.join(p)
+        }
+    };
+    match omnia_workspace_ops::tri_target_bridge::run_deterministic_verifiers(&target, &checks) {
+        Ok(rep) => {
+            let mut out = vec![format!(
+                "=== Deterministic Verify [{}] ({}/{} gates | {} files) ===",
+                if rep.passed { "PASS" } else { "FAIL" },
+                rep.passed_checks,
+                rep.total_checks,
+                rep.files_scanned
+            )];
+            for r in &rep.results {
+                out.push(format!(
+                    "  [{}] {:<13} n={:<2} — {}",
+                    if r.passed { "PASS" } else { "FAIL" },
+                    r.check,
+                    r.count,
+                    truncate_chars(&r.summary, 60)
+                ));
+            }
+            for f in rep.findings.iter().take(6) {
+                out.push(format!(
+                    "  ! [{}] {}:{} {}",
+                    f.check,
+                    truncate_chars(&f.file, 32),
+                    f.line.map_or_else(|| "-".into(), |l| l.to_string()),
+                    truncate_chars(&redact_secrets(&f.message), 54)
+                ));
+            }
+            out
+        }
+        Err(e) => vec![format!("Verify failed: {}", redact_secrets(&e))],
     }
 }
 
@@ -7612,6 +7761,37 @@ mod tests {
 
         let design_lines = execute_design_audit_command(&ws, "");
         assert!(design_lines.iter().any(|l| l.contains("Design Token Audit")));
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn v550_tui_bridge_and_verify_commands_work_hermetically() {
+        let cmds: Vec<&str> = SLASH_DEFS.iter().map(|d| d.cmd).collect();
+        for req in ["/bridge", "/verify"] {
+            assert!(cmds.contains(&req), "missing v5.5.0 slash command {req}");
+        }
+
+        let ws = env::temp_dir().join(format!(
+            "omnia_tui_v550_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("clean.rs"), "pub fn v550_ok() -> bool { true }\n").unwrap();
+
+        let bridge_lines = execute_bridge_command(&ws);
+        assert!(bridge_lines.iter().any(|l| l.contains("Tri-Target Bridge")));
+        assert!(bridge_lines.iter().any(|l| l.contains("Parity:")));
+
+        let verify_lines =
+            execute_verify_command(&ws, "clean.rs --checks preservation,secrets,hygiene");
+        assert!(verify_lines
+            .iter()
+            .any(|l| l.contains("Deterministic Verify [PASS]")));
+
+        let bad_lines = execute_verify_command(&ws, "NUL");
+        assert!(bad_lines.iter().any(|l| l.contains("Verify failed:")));
 
         let _ = fs::remove_dir_all(&ws);
     }

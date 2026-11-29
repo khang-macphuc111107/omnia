@@ -1,6 +1,7 @@
-//! Steer #30 Omnia v5.4.0 Studio HTTP routes for Deterministic Scientific/Systems Calc,
+//! Steer #30/#31 Omnia v5.5.0 Studio HTTP routes for Deterministic Scientific/Systems Calc,
 //! 4-Way RRF Omni-Search with Ebbinghaus Memory Decay, Read-Only OS/Desktop Readiness Probe,
-//! and WCAG 2.2 AA/AAA Design Token Auditing (`/api/v5/{calc,search,memory,os,design}/*`).
+//! WCAG 2.2 AA/AAA Design Token Auditing, Tri-Target Unified Bridge, and 7-Gate Deterministic
+//! Phase-3 Verifiers (`/api/v5/{calc,search,memory,os,design,bridge,verify}/*`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -17,6 +18,9 @@ use omnia_workspace_ops::os_desktop_probe::{
     audit_design_tokens_path, audit_design_tokens_str, probe_os_desktop_snapshot,
     MAX_DESIGN_FILE_BYTES,
 };
+use omnia_workspace_ops::tri_target_bridge::{
+    probe_tri_target_bridge, run_deterministic_verifiers,
+};
 use serde_json::{json, Map, Value};
 
 use crate::http::{HttpRequest, HttpResponse};
@@ -32,7 +36,7 @@ const MAX_CODE_WALK_DEPTH: usize = 6;
 const MAX_CODE_FILE_BYTES: u64 = 128 * 1024;
 const MAX_CHANNEL_HITS: usize = 40;
 
-/// Returns `true` when `path` belongs to the Steer #30 `/api/v5/{calc,search,memory,os,design}/*` surface.
+/// Returns `true` when `path` belongs to the Steer #30/#31 `/api/v5/{calc,search,memory,os,design,bridge,verify}/*` surface.
 #[must_use]
 pub fn is_known_route(path: &str) -> bool {
     matches!(
@@ -43,10 +47,12 @@ pub fn is_known_route(path: &str) -> bool {
             | "/api/v5/memory/health"
             | "/api/v5/os/snapshot"
             | "/api/v5/design/audit"
+            | "/api/v5/bridge/tri-target"
+            | "/api/v5/verify"
     )
 }
 
-/// Dispatches all Steer #30 `/api/v5/{calc,search,memory,os,design}/*` routes cleanly.
+/// Dispatches all Steer #30/#31 `/api/v5/{calc,search,memory,os,design,bridge,verify}/*` routes cleanly.
 pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<HttpResponse> {
     if !is_known_route(req.path.as_str()) {
         return None;
@@ -59,10 +65,12 @@ pub async fn dispatch(state: &Arc<StudioState>, req: &HttpRequest) -> Option<Htt
         ("GET", "/api/v5/memory/health") => Some(handle_memory_health(state)),
         ("GET", "/api/v5/os/snapshot") => Some(handle_os_snapshot(state)),
         ("POST", "/api/v5/design/audit") => Some(handle_design_audit(state, req)),
+        ("GET", "/api/v5/bridge/tri-target") => Some(handle_tri_target_bridge(state)),
+        ("POST", "/api/v5/verify") => Some(handle_deterministic_verify(state, req)),
         _ => Some(HttpResponse::error(
             405,
             "method_not_allowed",
-            "HTTP method not allowed for v5 search/calc/os/design route.",
+            "HTTP method not allowed for v5 search/calc/os/design/bridge/verify route.",
         )),
     }
 }
@@ -804,14 +812,19 @@ fn is_windows_device_name(name: &str) -> bool {
     )
 }
 
-fn is_forbidden_design_path(raw: &str, candidate: &Path) -> bool {
+fn is_forbidden_workspace_path(raw: &str, candidate: &Path) -> bool {
     let norm = raw.replace('\\', "/").to_ascii_lowercase();
     let cand_norm = candidate
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
     for s in [norm.as_str(), cand_norm.as_str()] {
-        if s.contains("/.gemini/") || s.starts_with(".gemini/") || s.ends_with("/.gemini") {
+        if s == "~"
+            || s.starts_with("~/")
+            || s.contains("/.gemini/")
+            || s.starts_with(".gemini/")
+            || s.ends_with("/.gemini")
+        {
             return true;
         }
         let base = s.rsplit('/').next().unwrap_or(s);
@@ -837,7 +850,7 @@ fn is_forbidden_design_path(raw: &str, candidate: &Path) -> bool {
     false
 }
 
-fn validate_and_resolve_design_path(
+fn validate_and_resolve_workspace_path(
     workspace_root: &Path,
     raw: &str,
 ) -> Result<PathBuf, (u16, &'static str, String)> {
@@ -845,15 +858,15 @@ fn validate_and_resolve_design_path(
     if trimmed.is_empty() {
         return Err((
             400,
-            "missing_design_path",
+            "missing_workspace_path",
             "Field 'path' cannot be empty.".to_string(),
         ));
     }
     if trimmed.contains('\0') {
         return Err((
             403,
-            "blocked_design_path",
-            "NUL bytes are forbidden in design audit paths.".to_string(),
+            "blocked_workspace_path",
+            "NUL bytes are forbidden in workspace paths.".to_string(),
         ));
     }
     if trimmed.starts_with(r"\\")
@@ -913,11 +926,11 @@ fn validate_and_resolve_design_path(
         workspace_root.join(p)
     };
 
-    if is_forbidden_design_path(trimmed, &resolved) {
+    if is_forbidden_workspace_path(trimmed, &resolved) {
         return Err((
             403,
             "blocked_sensitive_path",
-            "Refusing design audit on credential, OAuth, or ~/.gemini sensitive paths.".to_string(),
+            "Refusing operation on credential, OAuth, or ~/.gemini sensitive paths.".to_string(),
         ));
     }
 
@@ -926,7 +939,7 @@ fn validate_and_resolve_design_path(
             return Err((
                 403,
                 "blocked_symlink_or_reparse",
-                "Symlink and NTFS reparse targets are blocked from design auditing.".to_string(),
+                "Symlink and NTFS reparse targets are blocked.".to_string(),
             ));
         }
         if let (Ok(canon_ws), Ok(canon_target)) = (
@@ -937,17 +950,15 @@ fn validate_and_resolve_design_path(
                 return Err((
                     403,
                     "blocked_outside_workspace",
-                    "Design audit path must remain contained within the active workspace."
-                        .to_string(),
+                    "Path must remain contained within the active workspace.".to_string(),
                 ));
             }
         }
-    } else if p.is_absolute() {
+    } else if p.is_absolute() && !resolved.starts_with(workspace_root) {
         return Err((
             403,
             "blocked_outside_workspace",
-            "Absolute non-existent design paths outside workspace containment are blocked."
-                .to_string(),
+            "Absolute non-existent paths outside workspace containment are blocked.".to_string(),
         ));
     }
 
@@ -1017,7 +1028,8 @@ fn handle_design_audit(state: &Arc<StudioState>, req: &HttpRequest) -> HttpRespo
         );
     };
 
-    let resolved = match validate_and_resolve_design_path(&state.config.workspace_root, raw_path) {
+    let resolved = match validate_and_resolve_workspace_path(&state.config.workspace_root, raw_path)
+    {
         Ok(p) => p,
         Err((status, code, msg)) => return HttpResponse::error(status, code, &msg),
     };
@@ -1041,6 +1053,107 @@ fn handle_design_audit(state: &Arc<StudioState>, req: &HttpRequest) -> HttpRespo
                 400
             };
             HttpResponse::error(status, "design_audit_failed", &clean_err)
+        }
+    }
+}
+
+fn handle_tri_target_bridge(state: &Arc<StudioState>) -> HttpResponse {
+    let report = probe_tri_target_bridge(&state.config.workspace_root);
+    let report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+    HttpResponse::ok(json!({
+        "ok": true,
+        "state": "online",
+        "report": SecretRedactor::redact_json(&report_val),
+    }))
+}
+
+fn parse_verify_checks(obj: &Map<String, Value>) -> Result<Vec<String>, HttpResponse> {
+    let Some(val) = obj.get("checks") else {
+        return Ok(Vec::new());
+    };
+    match val {
+        Value::Null => Ok(Vec::new()),
+        Value::String(s) => Ok(s
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()),
+        Value::Array(arr) => {
+            let mut checks = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(raw) = item.as_str() else {
+                    return Err(HttpResponse::error(
+                        400,
+                        "invalid_verify_checks",
+                        "Field 'checks' array items must all be strings.",
+                    ));
+                };
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    checks.push(trimmed.to_string());
+                }
+            }
+            Ok(checks)
+        }
+        _ => Err(HttpResponse::error(
+            400,
+            "invalid_verify_checks",
+            "Field 'checks' must be an array of check names or a comma-separated string.",
+        )),
+    }
+}
+
+fn handle_deterministic_verify(state: &Arc<StudioState>, req: &HttpRequest) -> HttpResponse {
+    let obj = match parse_obj(req) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let checks = match parse_verify_checks(&obj) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    for key in ["path", "filePath", "file_path"] {
+        if obj.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) {
+            return HttpResponse::error(
+                400,
+                "invalid_verify_path",
+                "Field 'path' must be a string.",
+            );
+        }
+    }
+
+    let resolved = match str_field(&obj, &["path", "filePath", "file_path"]) {
+        Some(raw_path) => {
+            match validate_and_resolve_workspace_path(&state.config.workspace_root, raw_path) {
+                Ok(p) => p,
+                Err((status, code, msg)) => return HttpResponse::error(status, code, &msg),
+            }
+        }
+        None => state.config.workspace_root.clone(),
+    };
+
+    match run_deterministic_verifiers(&resolved, &checks) {
+        Ok(report) => {
+            let report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+            HttpResponse::ok(json!({
+                "ok": true,
+                "state": "online",
+                "report": SecretRedactor::redact_json(&report_val),
+            }))
+        }
+        Err(err) => {
+            let clean_err = SecretRedactor::redact(&err);
+            let low = clean_err.to_ascii_lowercase();
+            let status = if low.starts_with("forbidden")
+                || low.contains("refused")
+                || low.contains("blocked")
+            {
+                403
+            } else {
+                400
+            };
+            HttpResponse::error(status, "verify_failed", &clean_err)
         }
     }
 }
@@ -1320,6 +1433,10 @@ mod tests {
             ("POST", "/api/v5/memory/health"),
             ("POST", "/api/v5/os/snapshot"),
             ("GET", "/api/v5/design/audit"),
+            ("POST", "/api/v5/bridge/tri-target"),
+            ("DELETE", "/api/v5/bridge/tri-target"),
+            ("GET", "/api/v5/verify"),
+            ("PUT", "/api/v5/verify"),
         ] {
             let resp = dispatch(&state, &make_req(method, path, json!({})))
                 .await
@@ -1402,6 +1519,171 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn tri_target_bridge_returns_200_with_camel_case_parity_report() {
+        let (state, tmp) = make_test_state();
+        let resp = dispatch(
+            &state,
+            &make_req("GET", "/api/v5/bridge/tri-target", Value::Null),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        let body: Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["report"]["status"], "ok");
+        assert!(body["report"]["parityScore"].as_u64().unwrap() <= 100);
+        assert_eq!(body["report"]["parityMatrix"].as_array().unwrap().len(), 12);
+        assert_eq!(body["report"]["omnia"]["mcpToolsCount"], 14);
+        assert!(body["report"]["agyFast"].is_object());
+        assert!(body["report"]["antigravity"].is_object());
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn verify_route_passes_clean_file_and_workspace_root_and_flags_dirty_file() {
+        let (state, tmp) = make_test_state();
+        let ws = state.config.workspace_root.clone();
+
+        fs::write(ws.join("clean.md"), "# Clean Doc\n\nAll LF and clean.\n").unwrap();
+        let clean_resp = dispatch(
+            &state,
+            &make_req("POST", "/api/v5/verify", json!({ "path": "clean.md" })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(clean_resp.status, 200);
+        let cj: Value = serde_json::from_slice(&clean_resp.body).unwrap();
+        assert_eq!(cj["ok"], true);
+        assert_eq!(cj["report"]["passed"], true);
+        assert_eq!(cj["report"]["filesScanned"], 1);
+        assert_eq!(cj["report"]["totalChecks"], 7);
+        assert_eq!(cj["report"]["passedChecks"], 7);
+
+        let default_resp = dispatch(&state, &make_req("POST", "/api/v5/verify", json!({})))
+            .await
+            .unwrap();
+        assert_eq!(default_resp.status, 200);
+        let dj: Value = serde_json::from_slice(&default_resp.body).unwrap();
+        assert_eq!(dj["ok"], true);
+        assert_eq!(dj["report"]["passed"], true);
+
+        fs::write(ws.join("dirty.txt"), "trailing space   \r\n").unwrap();
+        let dirty_resp = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/verify",
+                json!({ "path": "dirty.txt", "checks": ["preservation", "hygiene"] }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dirty_resp.status, 200);
+        let bj: Value = serde_json::from_slice(&dirty_resp.body).unwrap();
+        assert_eq!(bj["ok"], true);
+        assert_eq!(bj["report"]["passed"], false);
+        assert!(bj["report"]["failedChecks"].as_u64().unwrap() >= 1);
+        assert!(!bj["report"]["findings"].as_array().unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn verify_route_blocks_sensitive_unc_device_and_traversal_paths_with_403() {
+        let (state, tmp) = make_test_state();
+        let outside = tmp.join("outside.txt");
+        fs::write(&outside, "outside workspace\n").unwrap();
+        let outside_str = outside.to_string_lossy().into_owned();
+
+        for blocked in [
+            "~/.gemini/accounts.json",
+            ".gemini/oauth.pb",
+            "NUL",
+            "CON.txt",
+            r"\\server\share\x.txt",
+            r"\\.\PhysicalDrive0",
+            "../outside.txt",
+            ".env",
+            "secrets.pem",
+            "notes.md:stream",
+            "~/id_rsa",
+            outside_str.as_str(),
+        ] {
+            let r = dispatch(
+                &state,
+                &make_req("POST", "/api/v5/verify", json!({ "path": blocked })),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                r.status, 403,
+                "expected HTTP 403 for blocked path {blocked}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn verify_route_rejects_bad_checks_non_string_path_and_proto_pollution() {
+        let (state, tmp) = make_test_state();
+
+        let bad_check = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/verify",
+                json!({ "checks": ["unknown_gate"] }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bad_check.status, 400);
+
+        let non_str_check = dispatch(
+            &state,
+            &make_req("POST", "/api/v5/verify", json!({ "checks": [123] })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(non_str_check.status, 400);
+
+        let non_str_path = dispatch(
+            &state,
+            &make_req("POST", "/api/v5/verify", json!({ "path": 42 })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(non_str_path.status, 400);
+
+        let proto = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/verify",
+                json!({ "__proto__": { "admin": true } }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(proto.status, 400);
+
+        let missing = dispatch(
+            &state,
+            &make_req(
+                "POST",
+                "/api/v5/verify",
+                json!({ "path": "missing_file.md" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing.status, 400);
+
         let _ = fs::remove_dir_all(tmp);
     }
 }
