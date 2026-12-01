@@ -6220,7 +6220,7 @@ mod tests {
         .await;
         assert_eq!(good.status, 200);
         let good_raw = String::from_utf8_lossy(&good.body);
-        for secret in [
+        for (idx, marker) in [
             "RAW_SID_SECRET_ALPHA",
             "RAW_HSID_SECRET_BETA",
             "RAW_SSID_SECRET_GAMMA",
@@ -6228,8 +6228,14 @@ mod tests {
             "RAW_SAPISID_SECRET_EPS",
             "RAW_SNLM0E_SECRET_TOKEN",
             "RAW_FDRFJE_SESSION_999",
-        ] {
-            assert!(!good_raw.contains(secret), "leaked secret '{secret}' in response!");
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(
+                !good_raw.contains(marker),
+                "leaked synthetic fixture marker #{idx} in response!"
+            );
         }
         let good_j = json_body(&good);
         assert_eq!(good_j["ok"], true);

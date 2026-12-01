@@ -1365,6 +1365,7 @@ def _scan_repo_leaks(
     return {
         "scope": scope,
         "files_scanned": files_scanned,
+        "clean": len(findings) == 0,
         "zero_secrets_clean": len(findings) == 0,
         "finding_count": len(findings),
         "synthetic_test_fixture_count": len(synthetic_test_fixtures),
@@ -1513,28 +1514,44 @@ def run_consolidated_audit(
     full_hyg = hygiene["full_repo"]["summary"]
     own_sum = branch_ownership["ownership_summary"]
     branch_info = branch_ownership["branch"]
-    zero_leaks_clean = bool(leak_scan["zero_secrets_clean"])
+    branch_ok = bool(branch_info["branch_ok"])
+    overlap_clean = bool(own_sum["overlap_clean"])
+    no_unassigned_ok = bool(own_sum["no_unassigned_dirty_files"])
+    disjoint_ok = bool(own_sum["disjoint_clean"])
+    agy_hyg_strict_ok = bool(agy_hyg["hygiene_clean_strict"])
+    full_hyg_hard_ok = bool(full_hyg["hygiene_clean_hard_gates"])
+    full_hyg_strict_ok = bool(full_hyg["hygiene_clean_strict"])
+    zero_leaks_clean = bool(leak_scan["clean"])
     leak_finding_count = int(leak_scan["finding_count"])
     synthetic_fixture_count = int(leak_scan["synthetic_test_fixture_count"])
 
     overall_gates = {
-        "branch_ok": branch_info["branch_ok"],
-        "overlap_clean": own_sum["overlap_clean"],
-        "no_unassigned_dirty_files_ok": own_sum["no_unassigned_dirty_files"],
-        "disjoint_ownership_ok": own_sum["disjoint_clean"],
-        "antigravity_hygiene_strict_ok": agy_hyg["hygiene_clean_strict"],
-        "full_repo_hygiene_hard_gates_ok": full_hyg["hygiene_clean_hard_gates"],
-        "full_repo_hygiene_strict_ok": full_hyg["hygiene_clean_strict"],
+        "branch_ok": branch_ok,
+        "overlap_clean": overlap_clean,
+        "no_unassigned_dirty_files_ok": no_unassigned_ok,
+        "disjoint_ownership_ok": disjoint_ok,
+        "antigravity_hygiene_strict_ok": agy_hyg_strict_ok,
+        "full_repo_hygiene_hard_gates_ok": full_hyg_hard_ok,
+        "full_repo_hygiene_strict_ok": full_hyg_strict_ok,
         "zero_secrets_ok": zero_leaks_clean,
     }
     antigravity_ready = (
-        overall_gates["branch_ok"]
-        and overall_gates["overlap_clean"]
-        and overall_gates["antigravity_hygiene_strict_ok"]
-        and overall_gates["full_repo_hygiene_hard_gates_ok"]
-        and overall_gates["zero_secrets_ok"]
+        branch_ok
+        and overlap_clean
+        and agy_hyg_strict_ok
+        and full_hyg_hard_ok
+        and zero_leaks_clean
     )
-    strict_ready = all(overall_gates.values())
+    strict_ready = (
+        branch_ok
+        and overlap_clean
+        and no_unassigned_ok
+        and disjoint_ok
+        and agy_hyg_strict_ok
+        and full_hyg_hard_ok
+        and full_hyg_strict_ok
+        and zero_leaks_clean
+    )
 
     core_payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,

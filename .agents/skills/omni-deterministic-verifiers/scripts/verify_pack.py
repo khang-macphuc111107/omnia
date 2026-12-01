@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+CREDENTIAL_REGEX_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("AWS Access Key", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("OpenAI / Standard sk- Key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
@@ -119,7 +119,7 @@ def cmd_leak_scan(target_str: str) -> dict[str, object]:
         scanned += 1
         content = f.read_text(encoding="utf-8", errors="ignore")
         for line_no, line in enumerate(content.splitlines(), 1):
-            for label, pat in SECRET_PATTERNS:
+            for label, pat in CREDENTIAL_REGEX_RULES:
                 if pat.search(line):
                     findings.append({"file": str(f), "line": line_no, "rule": label})
     return {
