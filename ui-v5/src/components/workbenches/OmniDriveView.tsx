@@ -157,25 +157,31 @@ function classifyExtCategory(filename: string): string {
   return 'General';
 }
 
+function matchesHost(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
 function inferProviderName(rawUrl: string): string {
   const low = rawUrl.toLowerCase();
   if (low.includes('.m3u8')) return 'hls_m3u8';
   if (low.includes('.mpd')) return 'dash_mpd';
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
-    if (host.includes('drive.google.com') || host.includes('googleapis.com')) return 'google_drive';
-    if (host.includes('docs.google.com')) return 'google_docs';
-    if (host.includes('github.com') || host.includes('githubusercontent.com')) return 'github_releases';
-    if (host.includes('huggingface.co') || host.includes('hf.co')) return 'huggingface_hub';
-    if (host.includes('arxiv.org')) return 'arxiv';
-    if (host.includes('moodle')) return 'moodle_lms';
-    if (host.includes('dropbox')) return 'dropbox';
-    if (host.includes('s3.amazonaws.com')) return 'aws_s3';
-    if (host.includes('storage.googleapis.com')) return 'gcs';
-    if (host.includes('cloudfront.net')) return 'cloudfront';
-    if (host.includes('r2.dev') || host.includes('r2.cloudflarestorage.com')) return 'cloudflare_r2';
-    if (host.includes('pypi.org') || host.includes('pythonhosted.org')) return 'pypi';
-    if (host.includes('registry.npmjs.org')) return 'npm_registry';
+    if (matchesHost(host, 'drive.google.com') || matchesHost(host, 'storage.googleapis.com')) {
+      return matchesHost(host, 'storage.googleapis.com') ? 'gcs' : 'google_drive';
+    }
+    if (matchesHost(host, 'googleapis.com')) return 'google_drive';
+    if (matchesHost(host, 'docs.google.com')) return 'google_docs';
+    if (matchesHost(host, 'github.com') || matchesHost(host, 'githubusercontent.com')) return 'github_releases';
+    if (matchesHost(host, 'huggingface.co') || matchesHost(host, 'hf.co')) return 'huggingface_hub';
+    if (matchesHost(host, 'arxiv.org')) return 'arxiv';
+    if (host.split('.').includes('moodle')) return 'moodle_lms';
+    if (matchesHost(host, 'dropbox.com') || matchesHost(host, 'dropboxusercontent.com')) return 'dropbox';
+    if (matchesHost(host, 's3.amazonaws.com')) return 'aws_s3';
+    if (matchesHost(host, 'cloudfront.net')) return 'cloudfront';
+    if (matchesHost(host, 'r2.dev') || matchesHost(host, 'r2.cloudflarestorage.com')) return 'cloudflare_r2';
+    if (matchesHost(host, 'pypi.org') || matchesHost(host, 'pythonhosted.org')) return 'pypi';
+    if (matchesHost(host, 'registry.npmjs.org')) return 'npm_registry';
   } catch {
     // ignore malformed URL
   }

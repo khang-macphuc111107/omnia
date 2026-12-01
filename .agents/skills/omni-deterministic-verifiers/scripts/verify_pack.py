@@ -108,7 +108,7 @@ def cmd_contrast(fg: str, bg: str) -> dict[str, object]:
     }
 
 
-def cmd_secrets(target_str: str) -> dict[str, object]:
+def cmd_leak_scan(target_str: str) -> dict[str, object]:
     target = Path(target_str)
     files = [target] if target.is_file() else [f for f in sorted(target.rglob("*")) if f.is_file() and ".git" not in f.parts]
     findings: list[dict[str, object]] = []
@@ -249,7 +249,7 @@ def main() -> int:
     elif args.cmd == "contrast":
         res = cmd_contrast(args.fg, args.bg)
     elif args.cmd == "secrets":
-        res = cmd_secrets(args.target)
+        res = cmd_leak_scan(args.target)
     elif args.cmd == "tokens":
         res = cmd_tokens(args.path, args.limit)
     else:

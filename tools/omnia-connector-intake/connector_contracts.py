@@ -975,16 +975,16 @@ def normalize_proxy_route_config(
                 )
             )
 
-    # Check static server API keys
-    raw_api_keys = server_cfg.get("api_keys") if server_cfg else raw.get("api_keys")
-    normalized_api_keys: list[dict[str, Any]] = []
-    if isinstance(raw_api_keys, list):
-        for idx, item in enumerate(raw_api_keys):
+    # Check static server key references (raw literals are always refused and redacted)
+    raw_key_entries = server_cfg.get("api_keys") if server_cfg else raw.get("api_keys")
+    normalized_key_refs: list[dict[str, Any]] = []
+    if isinstance(raw_key_entries, list):
+        for idx, item in enumerate(raw_key_entries):
             item_path = f"server.api_keys[{idx}]"
             if isinstance(item, str):
                 trimmed = item.strip()
                 if _ENV_REF_RE.match(trimmed) or _is_safe_placeholder(trimmed):
-                    normalized_api_keys.append({"source": "env_ref" if _ENV_REF_RE.match(trimmed) else "redacted", "ref": trimmed})
+                    normalized_key_refs.append({"source": "env_ref" if _ENV_REF_RE.match(trimmed) else "redacted", "ref": trimmed})
                 else:
                     findings.append(
                         Finding(
@@ -994,10 +994,10 @@ def normalize_proxy_route_config(
                             "Literal server API key refused and redacted.",
                         )
                     )
-                    normalized_api_keys.append({"source": "literal_refused", "ref": REDACTED_SECRET})
+                    normalized_key_refs.append({"source": "literal_refused", "ref": REDACTED_SECRET})
             elif isinstance(item, dict):
                 san_map, _, src = _sanitize_credential_map(item, item_path, findings)
-                normalized_api_keys.append({"source": src, "metadata": san_map})
+                normalized_key_refs.append({"source": src, "metadata": san_map})
 
     # Normalize routing policy
     routing_raw = raw.get("routing") if isinstance(raw.get("routing"), dict) else {}
@@ -1376,7 +1376,7 @@ def normalize_proxy_route_config(
             "account_quota_cooldown_ms": 30 * 60_000,
             "client_fault_exempt_statuses": list(CLIENT_FAULT_EXEMPT_STATUSES),
         },
-        "server_api_keys": normalized_api_keys,
+        "server_api_keys": normalized_key_refs,
         "proxy_pools": normalized_pools,
         "candidates": candidates,
         "resource_states": resource_states,

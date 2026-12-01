@@ -211,8 +211,10 @@ function command(ctx, name) {
       result.html = name === 'displaystyle' || name === 'textstyle' ? '' : `<span>${parseArg(ctx)}</span>`;
       return result;
     case 'mathbb': {
-      const letter = parseArg(ctx).replace(/<[^>]*>/g, '');
-      result.html = DOUBLE_STRUCK[letter] || letter;
+      skipSpaces(ctx);
+      const raw = ctx.s[ctx.i] === '{' ? readRawGroup(ctx) : ctx.s[ctx.i++] || '';
+      const letter = raw.trim();
+      result.html = DOUBLE_STRUCK[letter] || escapeHtml(letter);
       return result;
     }
     case 'text':

@@ -947,12 +947,21 @@ def _make_handler(state: ProxyState):
         def _handle_gemini_bridge(self, path: str, body_bytes: bytes, seq: int, t0_ns: int) -> None:
             """Translate AGY CLI Gemini /v1beta requests -> htmustc /v1/chat/completions."""
             parsed = urllib.parse.urlparse(path)
-            m = re.search(r"/models/(.+?):(streamGenerateContent|generateContent)$", parsed.path)
-            if not m:
+            req_model_path: Optional[str] = None
+            is_stream = False
+            if "/models/" in parsed.path:
+                tail = parsed.path.rsplit("/models/", 1)[1]
+                for suffix, stream_flag in ((":streamGenerateContent", True), (":generateContent", False)):
+                    if tail.endswith(suffix):
+                        candidate = tail[: -len(suffix)]
+                        if candidate and "/" not in candidate and ":" not in candidate:
+                            req_model_path = candidate
+                            is_stream = stream_flag
+                        break
+            if not req_model_path:
                 self._send_json(404, {"error": {"code": 404, "message": f"Unsupported Gemini path: {parsed.path}"}})
                 return
-            req_model = state.model_override or m.group(1)
-            is_stream = m.group(2) == "streamGenerateContent"
+            req_model = state.model_override or req_model_path
 
             fault = self._maybe_inject_fault(seq, parsed.path, "gemini_v1beta", t0_ns)
             if fault in ("429", "502"):

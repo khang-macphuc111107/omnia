@@ -719,7 +719,10 @@ fn walk_zip_with_budget(
         let file = archive.by_index(idx).map_err(|e| {
             NotebookError::InvalidInput(format!("failed reading ZIP entry {idx} in '{context}': {e}"))
         })?;
-        let _ = validate_archive_entry_path(file.name())?;
+        let entry_name = file.name().map_err(|e| {
+            NotebookError::InvalidInput(format!("invalid ZIP entry name {idx} in '{context}': {e}"))
+        })?;
+        let _ = validate_archive_entry_path(entry_name.as_ref())?;
         declared_sum = declared_sum.saturating_add(file.size());
         validate_archive_limits(
             budget.total_entries,
@@ -736,7 +739,10 @@ fn walk_zip_with_budget(
         let mut file = archive.by_index(idx).map_err(|e| {
             NotebookError::InvalidInput(format!("failed opening ZIP entry {idx} in '{context}': {e}"))
         })?;
-        let safe_path = validate_archive_entry_path(file.name())?;
+        let entry_name = file.name().map_err(|e| {
+            NotebookError::InvalidInput(format!("invalid ZIP entry name {idx} in '{context}': {e}"))
+        })?;
+        let safe_path = validate_archive_entry_path(entry_name.as_ref())?;
         let is_dir = file.is_dir();
         let compressed = file.compressed_size();
 

@@ -6,8 +6,9 @@ publish.workspace = true
 description = "Bidirectional PeerMeshGraph and GraphifyIndex code/doc provenance graph"
 
 [features]
-default = ["cpp-c-ast"]
+default = ["cpp-c-ast", "go-ast"]
 cpp-c-ast = ["dep:tree-sitter-c", "dep:tree-sitter-cpp"]
+go-ast = ["dep:tree-sitter-go"]
 
 [dependencies]
 omnia-core = { path = "../omnia-core" }
@@ -18,7 +19,7 @@ thiserror.workspace = true
 tree-sitter.workspace = true
 tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
-tree-sitter-go.workspace = true
+tree-sitter-go = { workspace = true, optional = true }
 tree-sitter-javascript.workspace = true
 tree-sitter-python.workspace = true
 tree-sitter-rust.workspace = true

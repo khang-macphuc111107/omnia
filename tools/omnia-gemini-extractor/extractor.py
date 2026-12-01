@@ -609,6 +609,20 @@ def _find_unsafe_prototype_key(obj: Any, path: str = "$") -> str | None:
     return None
 
 
+_HTML_URL_RE = re.compile(r"https?://[^\s\"'<>()]+")
+
+
+def _has_html_host(low_html: str, target_host: str) -> bool:
+    for candidate in _HTML_URL_RE.findall(low_html):
+        try:
+            host = (urllib.parse.urlparse(candidate).hostname or "").lower()
+        except ValueError:
+            continue
+        if host == target_host or host.endswith(f".{target_host}"):
+            return True
+    return False
+
+
 def _detect_html_gate(raw_text: str) -> str | None:
     low = raw_text[:8192].lower()
     if "<html" not in low and "<!doctype html" not in low:
@@ -624,7 +638,7 @@ def _detect_html_gate(raw_text: str) -> str | None:
         "accounts.google.com/servicelogin" in low
         or "accounts.google.com/v3/signin" in low
         or "sign in - google accounts" in low
-        or "consent.google.com" in low
+        or _has_html_host(low, "consent.google.com")
     ):
         return "auth_required"
     return None

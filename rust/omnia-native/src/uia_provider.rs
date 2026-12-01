@@ -1051,13 +1051,23 @@ pub unsafe fn com_query_interface(
     provider: *mut c_void,
     iid: &GUID,
 ) -> Result<*mut c_void, HRESULT> {
+    if provider.is_null() {
+        return Err(E_POINTER);
+    }
     let mut out: *mut c_void = null_mut();
-    // SAFETY: First vtable slot is always `QueryInterface`.
+    // SAFETY: Caller guarantees `provider` is a live COM object; null already rejected above.
     let vtbl = unsafe { *provider.cast::<*const IRawElementProviderSimpleVtbl>() };
-    // SAFETY: Calling `QueryInterface` through validated vtable entry.
+    if vtbl.is_null() {
+        return Err(E_POINTER);
+    }
+    // SAFETY: Calling `QueryInterface` through validated non-null vtable entry.
     let hr = unsafe { ((*vtbl).query_interface)(provider, iid, &raw mut out) };
     if hr >= 0 {
-        Ok(out)
+        if out.is_null() {
+            Err(E_POINTER)
+        } else {
+            Ok(out)
+        }
     } else {
         Err(hr)
     }
@@ -1068,9 +1078,15 @@ pub unsafe fn com_query_interface(
 /// # Safety
 /// `iface` must point to a live COM interface pointer (`IRawElementProviderSimple*`, `IInvokeProvider*`, or `IValueProvider*`).
 pub unsafe fn com_add_ref(iface: *mut c_void) -> u32 {
-    // SAFETY: Slot 1 in every COM vtable is `AddRef`.
+    if iface.is_null() {
+        return 0;
+    }
+    // SAFETY: Slot 1 in every COM vtable is `AddRef`; null already rejected above.
     let vtbl = unsafe { *iface.cast::<*const IRawElementProviderSimpleVtbl>() };
-    // SAFETY: Calling `AddRef` on live COM interface pointer.
+    if vtbl.is_null() {
+        return 0;
+    }
+    // SAFETY: Calling `AddRef` on validated non-null COM interface pointer.
     unsafe { ((*vtbl).add_ref)(iface) }
 }
 
@@ -1079,9 +1095,15 @@ pub unsafe fn com_add_ref(iface: *mut c_void) -> u32 {
 /// # Safety
 /// `iface` must point to a live COM interface pointer with refcount >= 1.
 pub unsafe fn com_release(iface: *mut c_void) -> u32 {
-    // SAFETY: Slot 2 in every COM vtable is `Release`.
+    if iface.is_null() {
+        return 0;
+    }
+    // SAFETY: Slot 2 in every COM vtable is `Release`; null already rejected above.
     let vtbl = unsafe { *iface.cast::<*const IRawElementProviderSimpleVtbl>() };
-    // SAFETY: Calling `Release` on live COM interface pointer.
+    if vtbl.is_null() {
+        return 0;
+    }
+    // SAFETY: Calling `Release` on validated non-null COM interface pointer.
     unsafe { ((*vtbl).release)(iface) }
 }
 

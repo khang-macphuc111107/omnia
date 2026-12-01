@@ -403,8 +403,7 @@ impl CredentialVault {
         let dek = match self.key_provider.load_dek(&target)? {
             Some(existing) => existing,
             None => {
-                let mut fresh = [0u8; 32];
-                fill_random_bytes(&mut fresh)?;
+                let fresh = generate_random_dek()?;
                 self.key_provider.store_dek(&target, &fresh)?;
                 fresh
             }
@@ -549,8 +548,7 @@ pub fn encrypt_envelope(
     plaintext: &[u8],
 ) -> Result<EncryptedEnvelope, NotebookError> {
     let (enc_key, mac_key) = derive_subkeys(dek);
-    let mut iv = [0u8; 16];
-    fill_random_bytes(&mut iv)?;
+    let iv = generate_random_iv()?;
 
     let mut buffer = pkcs7_pad(plaintext, 16);
     let mut encryptor = cbc::Encryptor::<Aes256>::new_from_slices(&enc_key, &iv).map_err(|e| {
@@ -733,6 +731,36 @@ fn pkcs7_unpad(data: &[u8], block_size: usize) -> Result<Vec<u8>, NotebookError>
         });
     }
     Ok(data[..data.len() - pad_len].to_vec())
+}
+
+fn csprng_u64() -> Result<[u8; 8], NotebookError> {
+    getrandom::u64()
+        .map(u64::to_ne_bytes)
+        .map_err(|e| NotebookError::SecurityRejected {
+            code: "CSPRNG_FAILED",
+            reason: format!("OS CSPRNG failed: {e}"),
+        })
+}
+
+fn generate_random_iv() -> Result<[u8; 16], NotebookError> {
+    let a = csprng_u64()?;
+    let b = csprng_u64()?;
+    Ok([
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], b[0], b[1], b[2], b[3], b[4], b[5], b[6],
+        b[7],
+    ])
+}
+
+fn generate_random_dek() -> Result<[u8; 32], NotebookError> {
+    let a = csprng_u64()?;
+    let b = csprng_u64()?;
+    let c = csprng_u64()?;
+    let d = csprng_u64()?;
+    Ok([
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], b[0], b[1], b[2], b[3], b[4], b[5], b[6],
+        b[7], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], d[0], d[1], d[2], d[3], d[4], d[5],
+        d[6], d[7],
+    ])
 }
 
 /// Fill `dest` with cryptographically secure random bytes from OS CSPRNG (`getrandom`).

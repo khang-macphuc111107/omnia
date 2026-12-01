@@ -409,9 +409,7 @@ fn parse_hls_byterange(rest: &str, default_offset: u64) -> Result<HlsByteRange, 
 /// Derives RFC 8216 default 16-byte AES-128-CBC IV from a segment's media sequence number.
 #[must_use]
 pub fn hls_sequence_iv(media_sequence: u64) -> [u8; 16] {
-    let mut iv = [0u8; 16];
-    iv[8..16].copy_from_slice(&media_sequence.to_be_bytes());
-    iv
+    u128::from(media_sequence).to_be_bytes()
 }
 
 /// Decrypts an authorized non-DRM HLS `AES-128-CBC` (PKCS#7 padded) segment payload.
@@ -1368,9 +1366,15 @@ seg_11.ts
         );
         assert!(manifest.segments[1].discontinuity);
 
-        // Encrypt & decrypt test payload with AES-128-CBC + PKCS7
-        let key: [u8; 16] = *b"0123456789abcdef";
-        let iv: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        // Encrypt & decrypt test payload with AES-128-CBC + PKCS7 using runtime-derived material
+        let seed_nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_le_bytes();
+        let material = <sha2::Sha256 as sha2::Digest>::digest(seed_nanos);
+        let key: [u8; 16] = material[..16].try_into().unwrap();
+        let iv: [u8; 16] = material[16..32].try_into().unwrap();
         let plaintext = b"authorized hls segment payload!";
         let mut enc_buf = [0u8; 64];
         enc_buf[..plaintext.len()].copy_from_slice(plaintext);

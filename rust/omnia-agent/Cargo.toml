@@ -6,8 +6,9 @@ publish.workspace = true
 description = "Full Native Rust SOTA v4 Autonomous Coding Agent Engine for Omnia"
 
 [features]
-default = ["cpp-c-ast"]
+default = ["cpp-c-ast", "go-ast"]
 cpp-c-ast = ["omnia-graph/cpp-c-ast", "dep:tree-sitter-c", "dep:tree-sitter-cpp"]
+go-ast = ["omnia-graph/go-ast", "dep:tree-sitter-go"]
 computer-use = ["dep:omnia-computer"]
 
 [dependencies]
@@ -50,7 +51,7 @@ tracing.workspace = true
 tree-sitter.workspace = true
 tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
-tree-sitter-go.workspace = true
+tree-sitter-go = { workspace = true, optional = true }
 tree-sitter-javascript.workspace = true
 tree-sitter-json.workspace = true
 tree-sitter-python.workspace = true

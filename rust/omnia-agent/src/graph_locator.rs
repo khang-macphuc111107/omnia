@@ -1509,6 +1509,7 @@ fn ts_language_for(lang: &str) -> Option<Language> {
         "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
         "rust" => Some(tree_sitter_rust::LANGUAGE.into()),
+        #[cfg(feature = "go-ast")]
         "go" => Some(tree_sitter_go::LANGUAGE.into()),
         _ => None,
     }

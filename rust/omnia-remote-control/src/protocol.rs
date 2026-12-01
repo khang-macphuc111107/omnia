@@ -286,6 +286,16 @@ pub struct TouchPoint {
 }
 
 impl TouchPoint {
+    fn from_json_map(map: &Map<String, Value>) -> Result<Self, String> {
+        reject_unknown_keys(map, &["pointer_id", "x", "y", "pressure"])?;
+        Ok(Self {
+            pointer_id: take_u32(map, "pointer_id")?,
+            x: take_f64(map, "x")?,
+            y: take_f64(map, "y")?,
+            pressure: take_f64(map, "pressure")?,
+        })
+    }
+
     fn validate(&self) -> Result<(), ProtocolError> {
         validate_unit_coord("touch.x", self.x)?;
         validate_unit_coord("touch.y", self.y)?;
@@ -317,14 +327,7 @@ impl Serialize for TouchPoint {
 impl<'de> Deserialize<'de> for TouchPoint {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let map = Map::<String, Value>::deserialize(deserializer)?;
-        reject_unknown_keys(&map, &["pointer_id", "x", "y", "pressure"])
-            .map_err(de::Error::custom)?;
-        Ok(Self {
-            pointer_id: take_u32(&map, "pointer_id").map_err(de::Error::custom)?,
-            x: take_f64(&map, "x").map_err(de::Error::custom)?,
-            y: take_f64(&map, "y").map_err(de::Error::custom)?,
-            pressure: take_f64(&map, "pressure").map_err(de::Error::custom)?,
-        })
+        Self::from_json_map(&map).map_err(de::Error::custom)
     }
 }
 
@@ -659,14 +662,13 @@ impl Serialize for FramePayload {
     }
 }
 
-impl<'de> Deserialize<'de> for FramePayload {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let map = Map::<String, Value>::deserialize(deserializer)?;
-        let kind = take_string(&map, "kind").map_err(de::Error::custom)?;
+impl FramePayload {
+    fn from_json_map(map: &Map<String, Value>) -> Result<Self, String> {
+        let kind = take_string(map, "kind")?;
         match kind.as_str() {
             "screen_frame_header" => {
                 reject_unknown_keys(
-                    &map,
+                    map,
                     &[
                         "kind",
                         "frame_id",
@@ -678,112 +680,113 @@ impl<'de> Deserialize<'de> for FramePayload {
                         "keyframe",
                         "preview_base64",
                     ],
-                )
-                .map_err(de::Error::custom)?;
+                )?;
                 let preview_base64 = match map.get("preview_base64") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(s)) => Some(s.clone()),
                     Some(_) => {
-                        return Err(de::Error::custom(
-                            "field 'preview_base64' must be string or null",
-                        ))
+                        return Err("field 'preview_base64' must be string or null".to_string());
                     }
                 };
                 Ok(Self::ScreenFrameHeader {
-                    frame_id: take_u64(&map, "frame_id").map_err(de::Error::custom)?,
-                    width: take_u32(&map, "width").map_err(de::Error::custom)?,
-                    height: take_u32(&map, "height").map_err(de::Error::custom)?,
-                    format: take_string(&map, "format").map_err(de::Error::custom)?,
-                    byte_len: take_u32(&map, "byte_len").map_err(de::Error::custom)?,
-                    sha256_hex: take_string(&map, "sha256_hex").map_err(de::Error::custom)?,
-                    keyframe: take_bool(&map, "keyframe").map_err(de::Error::custom)?,
+                    frame_id: take_u64(map, "frame_id")?,
+                    width: take_u32(map, "width")?,
+                    height: take_u32(map, "height")?,
+                    format: take_string(map, "format")?,
+                    byte_len: take_u32(map, "byte_len")?,
+                    sha256_hex: take_string(map, "sha256_hex")?,
+                    keyframe: take_bool(map, "keyframe")?,
                     preview_base64,
                 })
             }
             "mouse_move" => {
-                reject_unknown_keys(&map, &["kind", "x", "y", "display_id"])
-                    .map_err(de::Error::custom)?;
+                reject_unknown_keys(map, &["kind", "x", "y", "display_id"])?;
                 Ok(Self::MouseMove {
-                    x: take_f64(&map, "x").map_err(de::Error::custom)?,
-                    y: take_f64(&map, "y").map_err(de::Error::custom)?,
-                    display_id: take_u32(&map, "display_id").map_err(de::Error::custom)?,
+                    x: take_f64(map, "x")?,
+                    y: take_f64(map, "y")?,
+                    display_id: take_u32(map, "display_id")?,
                 })
             }
             "mouse_click" => {
-                reject_unknown_keys(&map, &["kind", "x", "y", "button", "action", "display_id"])
-                    .map_err(de::Error::custom)?;
-                let button_str = take_string(&map, "button").map_err(de::Error::custom)?;
-                let action_str = take_string(&map, "action").map_err(de::Error::custom)?;
+                reject_unknown_keys(map, &["kind", "x", "y", "button", "action", "display_id"])?;
+                let button_str = take_string(map, "button")?;
+                let action_str = take_string(map, "action")?;
                 Ok(Self::MouseClick {
-                    x: take_f64(&map, "x").map_err(de::Error::custom)?,
-                    y: take_f64(&map, "y").map_err(de::Error::custom)?,
-                    button: MouseButton::from_str(&button_str).map_err(de::Error::custom)?,
-                    action: ButtonAction::from_str(&action_str).map_err(de::Error::custom)?,
-                    display_id: take_u32(&map, "display_id").map_err(de::Error::custom)?,
+                    x: take_f64(map, "x")?,
+                    y: take_f64(map, "y")?,
+                    button: MouseButton::from_str(&button_str).map_err(|e| e.to_string())?,
+                    action: ButtonAction::from_str(&action_str).map_err(|e| e.to_string())?,
+                    display_id: take_u32(map, "display_id")?,
                 })
             }
             "key_event" => {
                 reject_unknown_keys(
-                    &map,
+                    map,
                     &[
                         "kind", "key_code", "action", "shift", "ctrl", "alt", "meta", "repeat",
                     ],
-                )
-                .map_err(de::Error::custom)?;
-                let action_str = take_string(&map, "action").map_err(de::Error::custom)?;
+                )?;
+                let action_str = take_string(map, "action")?;
                 Ok(Self::KeyEvent {
-                    key_code: take_string(&map, "key_code").map_err(de::Error::custom)?,
-                    action: KeyAction::from_str(&action_str).map_err(de::Error::custom)?,
-                    shift: take_bool(&map, "shift").map_err(de::Error::custom)?,
-                    ctrl: take_bool(&map, "ctrl").map_err(de::Error::custom)?,
-                    alt: take_bool(&map, "alt").map_err(de::Error::custom)?,
-                    meta: take_bool(&map, "meta").map_err(de::Error::custom)?,
-                    repeat: take_bool(&map, "repeat").map_err(de::Error::custom)?,
+                    key_code: take_string(map, "key_code")?,
+                    action: KeyAction::from_str(&action_str).map_err(|e| e.to_string())?,
+                    shift: take_bool(map, "shift")?,
+                    ctrl: take_bool(map, "ctrl")?,
+                    alt: take_bool(map, "alt")?,
+                    meta: take_bool(map, "meta")?,
+                    repeat: take_bool(map, "repeat")?,
                 })
             }
             "touch_event" => {
-                reject_unknown_keys(&map, &["kind", "action", "display_id", "points"])
-                    .map_err(de::Error::custom)?;
-                let action_str = take_string(&map, "action").map_err(de::Error::custom)?;
-                let points_val = map
+                reject_unknown_keys(map, &["kind", "action", "display_id", "points"])?;
+                let action_str = take_string(map, "action")?;
+                let points_arr = map
                     .get("points")
-                    .ok_or_else(|| de::Error::custom("missing field 'points'"))?;
-                let points =
-                    Vec::<TouchPoint>::deserialize(points_val).map_err(de::Error::custom)?;
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "missing or non-array field 'points'".to_string())?;
+                let mut points = Vec::with_capacity(points_arr.len());
+                for pt in points_arr {
+                    let pt_map = pt
+                        .as_object()
+                        .ok_or_else(|| "touch point must be a JSON object".to_string())?;
+                    points.push(TouchPoint::from_json_map(pt_map)?);
+                }
                 Ok(Self::TouchEvent {
-                    action: TouchAction::from_str(&action_str).map_err(de::Error::custom)?,
-                    display_id: take_u32(&map, "display_id").map_err(de::Error::custom)?,
+                    action: TouchAction::from_str(&action_str).map_err(|e| e.to_string())?,
+                    display_id: take_u32(map, "display_id")?,
                     points,
                 })
             }
             "heartbeat" => {
-                reject_unknown_keys(&map, &["kind", "ping_nonce", "echo_nonce"])
-                    .map_err(de::Error::custom)?;
+                reject_unknown_keys(map, &["kind", "ping_nonce", "echo_nonce"])?;
                 let echo_nonce = match map.get("echo_nonce") {
                     None | Some(Value::Null) => None,
-                    Some(Value::Number(n)) => Some(
-                        n.as_u64()
-                            .ok_or_else(|| de::Error::custom("field 'echo_nonce' must be u64"))?,
-                    ),
-                    Some(_) => {
-                        return Err(de::Error::custom("field 'echo_nonce' must be u64 or null"))
+                    Some(Value::Number(n)) => {
+                        Some(n.as_u64().ok_or_else(|| "field 'echo_nonce' must be u64".to_string())?)
                     }
+                    Some(_) => return Err("field 'echo_nonce' must be u64 or null".to_string()),
                 };
                 Ok(Self::Heartbeat {
-                    ping_nonce: take_u64(&map, "ping_nonce").map_err(de::Error::custom)?,
+                    ping_nonce: take_u64(map, "ping_nonce")?,
                     echo_nonce,
                 })
             }
             "disconnect_notice" => {
-                reject_unknown_keys(&map, &["kind", "reason", "graceful"])
-                    .map_err(de::Error::custom)?;
+                reject_unknown_keys(map, &["kind", "reason", "graceful"])?;
                 Ok(Self::DisconnectNotice {
-                    reason: take_string(&map, "reason").map_err(de::Error::custom)?,
-                    graceful: take_bool(&map, "graceful").map_err(de::Error::custom)?,
+                    reason: take_string(map, "reason")?,
+                    graceful: take_bool(map, "graceful")?,
                 })
             }
-            other => Err(de::Error::custom(format!("unknown payload kind '{other}'"))),
+            other => Err(format!("unknown payload kind '{other}'")),
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for FramePayload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let map = Map::<String, Value>::deserialize(deserializer)?;
+        Self::from_json_map(&map).map_err(de::Error::custom)
     }
 }
 
@@ -849,7 +852,34 @@ impl FrameEnvelope {
         Ok(bytes)
     }
 
-    /// Deserializes a JSON frame envelope while enforcing [`MAX_FRAME_WIRE_BYTES`].
+    fn from_json_map(map: &Map<String, Value>) -> Result<Self, String> {
+        reject_unknown_keys(
+            map,
+            &[
+                "session_id",
+                "sender_id",
+                "seq",
+                "timestamp_ms",
+                "payload",
+                "mac_hex",
+            ],
+        )?;
+        let payload_map = map
+            .get("payload")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "missing or non-object field 'payload'".to_string())?;
+        let payload = FramePayload::from_json_map(payload_map)?;
+        Ok(Self {
+            session_id: take_string(map, "session_id")?,
+            sender_id: take_string(map, "sender_id")?,
+            seq: take_u64(map, "seq")?,
+            timestamp_ms: take_u64(map, "timestamp_ms")?,
+            payload,
+            mac_hex: take_string(map, "mac_hex")?,
+        })
+    }
+
+    /// Parses a strictly bounded RFC 8259 JSON frame envelope without invoking untrusted `serde` deserializers.
     pub fn from_bounded_json_bytes(bytes: &[u8]) -> Result<Self, ProtocolError> {
         if bytes.is_empty() || bytes.len() > MAX_FRAME_WIRE_BYTES {
             return Err(ProtocolError::Codec(format!(
@@ -857,7 +887,11 @@ impl FrameEnvelope {
                 bytes.len()
             )));
         }
-        serde_json::from_slice(bytes).map_err(|err| ProtocolError::Codec(err.to_string()))
+        let val = parse_bounded_wire_json(bytes)?;
+        let map = val
+            .as_object()
+            .ok_or_else(|| ProtocolError::Codec("frame envelope root must be a JSON object".into()))?;
+        Self::from_json_map(map).map_err(ProtocolError::Codec)
     }
 }
 
@@ -877,32 +911,7 @@ impl Serialize for FrameEnvelope {
 impl<'de> Deserialize<'de> for FrameEnvelope {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let map = Map::<String, Value>::deserialize(deserializer)?;
-        reject_unknown_keys(
-            &map,
-            &[
-                "session_id",
-                "sender_id",
-                "seq",
-                "timestamp_ms",
-                "payload",
-                "mac_hex",
-            ],
-        )
-        .map_err(de::Error::custom)?;
-
-        let payload_val = map
-            .get("payload")
-            .ok_or_else(|| de::Error::custom("missing field 'payload'"))?;
-        let payload = FramePayload::deserialize(payload_val).map_err(de::Error::custom)?;
-
-        Ok(Self {
-            session_id: take_string(&map, "session_id").map_err(de::Error::custom)?,
-            sender_id: take_string(&map, "sender_id").map_err(de::Error::custom)?,
-            seq: take_u64(&map, "seq").map_err(de::Error::custom)?,
-            timestamp_ms: take_u64(&map, "timestamp_ms").map_err(de::Error::custom)?,
-            payload,
-            mac_hex: take_string(&map, "mac_hex").map_err(de::Error::custom)?,
-        })
+        Self::from_json_map(&map).map_err(de::Error::custom)
     }
 }
 
@@ -1190,6 +1199,285 @@ fn take_f64(map: &Map<String, Value>, key: &str) -> Result<f64, String> {
     map.get(key)
         .and_then(Value::as_f64)
         .ok_or_else(|| format!("missing or non-numeric field '{key}'"))
+}
+
+const MAX_WIRE_JSON_DEPTH: usize = 16;
+const MAX_WIRE_JSON_KEYS: usize = 64;
+const MAX_WIRE_JSON_ARRAY_LEN: usize = 256;
+
+/// Strictly bounded, zero-unsafe RFC 8259 JSON parser for untrusted wire frames.
+fn parse_bounded_wire_json(bytes: &[u8]) -> Result<Value, ProtocolError> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|e| ProtocolError::Codec(format!("invalid UTF-8 wire frame: {e}")))?;
+    let mut parser = BoundedJsonParser {
+        src: text.as_bytes(),
+        pos: 0,
+    };
+    let val = parser.parse_value(0)?;
+    parser.skip_ws();
+    if parser.pos != parser.src.len() {
+        return Err(ProtocolError::Codec("trailing bytes after JSON value".into()));
+    }
+    Ok(val)
+}
+
+struct BoundedJsonParser<'a> {
+    src: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> BoundedJsonParser<'a> {
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.src.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.src.get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Result<Value, ProtocolError> {
+        if depth > MAX_WIRE_JSON_DEPTH {
+            return Err(ProtocolError::Codec("JSON nesting depth exceeded".into()));
+        }
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => self.parse_object(depth + 1),
+            Some(b'[') => self.parse_array(depth + 1),
+            Some(b'"') => self.parse_string().map(Value::String),
+            Some(b't') => self.expect_literal(b"true", Value::Bool(true)),
+            Some(b'f') => self.expect_literal(b"false", Value::Bool(false)),
+            Some(b'n') => self.expect_literal(b"null", Value::Null),
+            Some(b'-' | b'0'..=b'9') => self.parse_number(),
+            Some(other) => Err(ProtocolError::Codec(format!(
+                "unexpected JSON byte 0x{other:02x} at offset {}",
+                self.pos
+            ))),
+            None => Err(ProtocolError::Codec("unexpected EOF in JSON value".into())),
+        }
+    }
+
+    fn expect_literal(&mut self, lit: &[u8], val: Value) -> Result<Value, ProtocolError> {
+        if self.src.get(self.pos..self.pos + lit.len()) == Some(lit) {
+            self.pos += lit.len();
+            Ok(val)
+        } else {
+            Err(ProtocolError::Codec(format!(
+                "invalid JSON literal at offset {}",
+                self.pos
+            )))
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Result<Value, ProtocolError> {
+        self.pos += 1; // '{'
+        self.skip_ws();
+        let mut map = Map::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(Value::Object(map));
+        }
+        loop {
+            if map.len() >= MAX_WIRE_JSON_KEYS {
+                return Err(ProtocolError::Codec("JSON object key limit exceeded".into()));
+            }
+            self.skip_ws();
+            if self.peek() != Some(b'"') {
+                return Err(ProtocolError::Codec("expected JSON object key string".into()));
+            }
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(ProtocolError::Codec("expected ':' after JSON object key".into()));
+            }
+            self.pos += 1;
+            let val = self.parse_value(depth)?;
+            if map.insert(key, val).is_some() {
+                return Err(ProtocolError::Codec("duplicate key in JSON object".into()));
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(Value::Object(map));
+                }
+                _ => return Err(ProtocolError::Codec("expected ',' or '}' in JSON object".into())),
+            }
+        }
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Result<Value, ProtocolError> {
+        self.pos += 1; // '['
+        self.skip_ws();
+        let mut arr = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(Value::Array(arr));
+        }
+        loop {
+            if arr.len() >= MAX_WIRE_JSON_ARRAY_LEN {
+                return Err(ProtocolError::Codec("JSON array length limit exceeded".into()));
+            }
+            arr.push(self.parse_value(depth)?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(Value::Array(arr));
+                }
+                _ => return Err(ProtocolError::Codec("expected ',' or ']' in JSON array".into())),
+            }
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, ProtocolError> {
+        self.pos += 1; // opening '"'
+        let mut out = String::new();
+        let mut chunk_start = self.pos;
+        while let Some(&b) = self.src.get(self.pos) {
+            match b {
+                b'"' => {
+                    let tail = std::str::from_utf8(&self.src[chunk_start..self.pos])
+                        .map_err(|e| ProtocolError::Codec(format!("invalid UTF-8 string: {e}")))?;
+                    out.push_str(tail);
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                b'\\' => {
+                    let head = std::str::from_utf8(&self.src[chunk_start..self.pos])
+                        .map_err(|e| ProtocolError::Codec(format!("invalid UTF-8 string: {e}")))?;
+                    out.push_str(head);
+                    self.pos += 1;
+                    let esc = self
+                        .peek()
+                        .ok_or_else(|| ProtocolError::Codec("unterminated string escape".into()))?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let code = self.parse_hex4()?;
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                if self.src.get(self.pos..self.pos + 2) != Some(b"\\u") {
+                                    return Err(ProtocolError::Codec("unpaired high surrogate".into()));
+                                }
+                                self.pos += 2;
+                                let low = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err(ProtocolError::Codec("invalid low surrogate".into()));
+                                }
+                                let combined = 0x10000
+                                    + ((u32::from(code) - 0xD800) << 10)
+                                    + (u32::from(low) - 0xDC00);
+                                let ch = char::from_u32(combined).ok_or_else(|| {
+                                    ProtocolError::Codec("invalid unicode scalar".into())
+                                })?;
+                                out.push(ch);
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err(ProtocolError::Codec("unexpected low surrogate".into()));
+                            } else {
+                                let ch = char::from_u32(u32::from(code)).ok_or_else(|| {
+                                    ProtocolError::Codec("invalid unicode escape".into())
+                                })?;
+                                out.push(ch);
+                            }
+                        }
+                        _ => return Err(ProtocolError::Codec("invalid JSON escape sequence".into())),
+                    }
+                    chunk_start = self.pos;
+                }
+                0x00..=0x1F => {
+                    return Err(ProtocolError::Codec(
+                        "unescaped control character in JSON string".into(),
+                    ));
+                }
+                _ => self.pos += 1,
+            }
+        }
+        Err(ProtocolError::Codec("unterminated JSON string".into()))
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, ProtocolError> {
+        let slice = self
+            .src
+            .get(self.pos..self.pos + 4)
+            .ok_or_else(|| ProtocolError::Codec("truncated \\uXXXX escape".into()))?;
+        let s = std::str::from_utf8(slice)
+            .map_err(|_| ProtocolError::Codec("non-UTF8 \\uXXXX escape".into()))?;
+        self.pos += 4;
+        u16::from_str_radix(s, 16)
+            .map_err(|_| ProtocolError::Codec("invalid hex in \\uXXXX escape".into()))
+    }
+
+    fn parse_number(&mut self) -> Result<Value, ProtocolError> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        match self.peek() {
+            Some(b'0') => self.pos += 1,
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(ProtocolError::Codec("invalid JSON number".into())),
+        }
+        let mut is_float = false;
+        if self.peek() == Some(b'.') {
+            is_float = true;
+            self.pos += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(ProtocolError::Codec("missing fractional digits in JSON number".into()));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(ProtocolError::Codec("missing exponent digits in JSON number".into()));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        let num_str = std::str::from_utf8(&self.src[start..self.pos])
+            .map_err(|_| ProtocolError::Codec("invalid number UTF-8".into()))?;
+        if !is_float {
+            if let Ok(u) = num_str.parse::<u64>() {
+                return Ok(Value::Number(serde_json::Number::from(u)));
+            }
+            if let Ok(i) = num_str.parse::<i64>() {
+                return Ok(Value::Number(serde_json::Number::from(i)));
+            }
+        }
+        let f = num_str
+            .parse::<f64>()
+            .map_err(|_| ProtocolError::Codec("out-of-range JSON float".into()))?;
+        serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .ok_or_else(|| ProtocolError::Codec("non-finite JSON float".into()))
+    }
 }
 
 #[cfg(test)]

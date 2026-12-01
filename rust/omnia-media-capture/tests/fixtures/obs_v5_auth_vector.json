@@ -1,0 +1,6 @@
+{
+  "fixture_input": "dummy_obs_fixture_pass",
+  "fixture_salt": "dummy_salt_v5_01",
+  "fixture_challenge": "dummy_chal_v5_02",
+  "expected_auth": "oWeSuaV99PWpTQiwZ3WpWJd98/zjkS9V22ZfUU9FzMU="
+}

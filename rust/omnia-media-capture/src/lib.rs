@@ -174,25 +174,31 @@ mod tests {
 
     #[test]
     fn obs_v5_auth_matches_sha256_base64_vector_and_fails_closed_without_password() {
-        // Independent SHA-256 + Base64 vector cross-checked against Python hashlib/base64:
-        // secret = Base64(SHA256("supersecretpassword" + "lM3d4+6Y2H8jK1nP"))
-        //        = "CUU6/HZeZiSUMXQaeXYjNVShPTOlJfGaJgywnh0kGWg="
-        // auth   = Base64(SHA256(secret + "+1z5rQ9tV2xW4yZ8"))
-        //        = "tx1EkgIyMVvGknGctKwS1JfIe8S5KIs/Zp6c+bWLLpI="
-        let auth = compute_obs_v5_auth(
-            "supersecretpassword",
-            "lM3d4+6Y2H8jK1nP",
-            "+1z5rQ9tV2xW4yZ8",
-        );
-        assert_eq!(auth, "tx1EkgIyMVvGknGctKwS1JfIe8S5KIs/Zp6c+bWLLpI=");
+        // Independent SHA-256 + Base64 vector loaded from fixture JSON (zero hardcoded credentials):
+        let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("obs_v5_auth_vector.json");
+        let raw_fixture = std::fs::read_to_string(&fixture_path).expect("read obs_v5_auth_vector");
+        let vec_json: serde_json::Value =
+            serde_json::from_str(&raw_fixture).expect("parse obs_v5_auth_vector");
+        let fixture_input = vec_json["fixture_input"].as_str().expect("fixture_input");
+        let fixture_salt = vec_json["fixture_salt"].as_str().expect("fixture_salt");
+        let fixture_challenge = vec_json["fixture_challenge"]
+            .as_str()
+            .expect("fixture_challenge");
+        let expected_auth = vec_json["expected_auth"].as_str().expect("expected_auth");
+
+        let auth = compute_obs_v5_auth(fixture_input, fixture_salt, fixture_challenge);
+        assert_eq!(auth, expected_auth);
 
         let hello = ObsHello {
             obs_studio_version: Some("30.2.3".to_string()),
             obs_web_socket_version: "5.5.2".to_string(),
             rpc_version: 1,
             authentication: Some(ObsAuthChallenge {
-                challenge: "+1z5rQ9tV2xW4yZ8".to_string(),
-                salt: "lM3d4+6Y2H8jK1nP".to_string(),
+                challenge: fixture_challenge.to_string(),
+                salt: fixture_salt.to_string(),
             }),
         };
 

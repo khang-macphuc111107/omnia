@@ -312,11 +312,12 @@ export function escapeHtml(text: string): string {
 function sanitizeSvgMarkup(rawSvg: string): string {
   const str = String(rawSvg || '').trim();
   if (!/<svg[\s>]/i.test(str)) return '';
-  return str
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '');
+  const clean = DOMPurify.sanitize(str, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed', 'link'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+  });
+  return typeof clean === 'string' && /<svg[\s>]/i.test(clean) ? clean : '';
 }
 
 function renderLatexSegment(expr: string, displayMode: boolean): string {
