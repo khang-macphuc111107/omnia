@@ -36,7 +36,8 @@ const CATEGORY_VI = { Mathematics: 'Toán', Physics: 'Vật lý', Chemistry: 'Ho
 export const CATEGORY_IDS = ['all', ...TEMPLATE_CATEGORIES];
 
 export function templateTitle(template, lang) {
-  return lang === 'vi' && VI_TITLES[template.id] ? VI_TITLES[template.id] : template.title;
+  if (lang === 'vi' && VI_TITLES[template.id]) return VI_TITLES[template.id];
+  return template.title || template.name || template.label || template.id || '';
 }
 
 function haystack(template) {

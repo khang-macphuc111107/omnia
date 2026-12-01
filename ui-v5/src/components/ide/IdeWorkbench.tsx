@@ -2,13 +2,22 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import {
   Bug,
   Check,
+  ChevronDown,
+  ChevronRight,
   Columns,
   FileCode2,
-  FolderTree,
+  Folder,
+  FolderOpen,
   GitBranch,
   GitCompare,
   GitGraph,
   ListTree,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
   Play,
   Plus,
   RefreshCw,
@@ -37,13 +46,17 @@ import { api } from '@/api/client';
 import { Composer } from '@/components/chat/Composer';
 import { DiffCard } from '@/components/chat/DiffCard';
 import { Transcript } from '@/components/chat/Transcript';
+import { StructuredPayloadView } from '@/components/common/StructuredPayloadView';
 import {
   activeTabPath,
+  flashNotice,
   ideChatDrawerOpen,
   ideGitStatus,
+  langPref,
   openTabs,
   privacyMask,
   setActiveTabPath,
+  setIdeChatDrawerOpen,
   setIdeGitStatus,
   setOpenTabs,
   setWorkspaceRoot,
@@ -56,7 +69,9 @@ import type { OpenEditorTab, WorkspaceEntry } from '@/types';
 import { renderRichMarkdown } from '@/utils/markdown';
 import { maskText } from '@/utils/privacy';
 
-type ActivitySection = 'explorer' | 'search' | 'git' | 'lsp' | 'debug';
+type LeftSideSection = 'files' | 'tools';
+
+const bi = (en: string, vi: string) => (langPref() === 'vi' ? vi : en);
 
 function langExtensionForPath(filePath: string) {
   const lower = filePath.toLowerCase();
@@ -72,24 +87,44 @@ function langExtensionForPath(filePath: string) {
 }
 
 function terminalThemeForPref(pref: string) {
-  if (pref === 'alabaster') {
-    return { background: '#F1EFE8', foreground: '#11141C', cursor: '#0A539B' };
+  const isLight = pref === 'alabaster' || pref === 'light';
+  const fallbackBg = isLight ? '#FAF9F6' : '#0E0F11';
+  const fallbackFg = isLight ? '#17171A' : '#EDEDEF';
+  const fallbackCursor = isLight ? '#8F5000' : '#F2A93B';
+  const fallbackCursorAccent = isLight ? '#FFFFFF' : '#1B1203';
+  const fallbackSelection = isLight ? 'rgba(143, 80, 0, 0.18)' : 'rgba(242, 169, 59, 0.22)';
+
+  if (typeof document === 'undefined') {
+    return {
+      background: fallbackBg,
+      foreground: fallbackFg,
+      cursor: fallbackCursor,
+      cursorAccent: fallbackCursorAccent,
+      selectionBackground: fallbackSelection,
+    };
   }
-  if (pref === 'titanium') {
-    return { background: '#1B1F24', foreground: '#EDF0F2', cursor: '#9AC6D6' };
-  }
-  if (pref === 'blueprint') {
-    return { background: '#081020', foreground: '#EDF5FF', cursor: '#4CC9FF' };
-  }
-  return { background: '#080A0F', foreground: '#F2F5FA', cursor: '#38BDF8' };
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    background: cs.getPropertyValue('--code-bg').trim() || cs.getPropertyValue('--bg').trim() || fallbackBg,
+    foreground: cs.getPropertyValue('--text-1').trim() || fallbackFg,
+    cursor: cs.getPropertyValue('--accent').trim() || fallbackCursor,
+    cursorAccent: cs.getPropertyValue('--on-accent').trim() || fallbackCursorAccent,
+    selectionBackground: fallbackSelection,
+  };
 }
 
 export function IdeWorkbench() {
-  const [activity, setActivity] = createSignal<ActivitySection>('explorer');
+  const [leftOpen, setLeftOpen] = createSignal(true);
+  const [leftSection, setLeftSection] = createSignal<LeftSideSection>('files');
   const [searchQuery, setSearchQuery] = createSignal('');
+  const [collapsedDirs, setCollapsedDirs] = createSignal<Set<string>>(new Set());
   const [diffMode, setDiffMode] = createSignal(false);
   const [previewSplit, setPreviewSplit] = createSignal(false);
   const [terminalOpen, setTerminalOpen] = createSignal(true);
+  const [terminalDock, setTerminalDock] = createSignal<'right' | 'bottom'>('bottom');
+  const [terminalExpanded, setTerminalExpanded] = createSignal(false);
+  const [commitPopoverOpen, setCommitPopoverOpen] = createSignal(false);
+
   const [gitDiffPatch, setGitDiffPatch] = createSignal('');
   const [lspData, setLspData] = createSignal<Record<string, unknown>>({});
   const [graphJumpData, setGraphJumpData] = createSignal<Record<string, unknown> | null>(null);
@@ -100,6 +135,7 @@ export function IdeWorkbench() {
   const [termTabs, setTermTabs] = createSignal<Array<{ id: string; label: string }>>([]);
   const [activeTermId, setActiveTermId] = createSignal<string | null>(null);
   const [saveNote, setSaveNote] = createSignal('');
+  const [cursorLine, setCursorLine] = createSignal(1);
   const [gitWorktrees, setGitWorktrees] = createSignal<
     Array<{
       path: string;
@@ -164,7 +200,7 @@ export function IdeWorkbench() {
     const msg = commitMessage().trim();
     if (!msg || commitBusy()) return;
     setCommitBusy(true);
-    setGitActionNote('Committing...');
+    setGitActionNote(bi('Committing...', 'Đang commit...'));
     const res = await api.safeJson<{
       ok?: boolean;
       commitSha?: string;
@@ -182,15 +218,51 @@ export function IdeWorkbench() {
       setCommitMessage('');
       const sha = res.data.commitSha ? String(res.data.commitSha).slice(0, 8) : 'ok';
       const br = res.data.branch ? ` (${res.data.branch})` : '';
-      setGitActionNote(`Committed ${sha}${br}${res.data.summary ? ` — ${res.data.summary}` : ''}`);
+      const note = `${bi('Committed', 'Đã commit')} ${sha}${br}${res.data.summary ? ` — ${res.data.summary}` : ''}`;
+      setGitActionNote(note);
+      flashNotice(note);
       await refreshExplorer();
     } else {
-      setGitActionNote(`Commit failed (${res.error.code}): ${res.error.message}`);
+      setGitActionNote(`${bi('Commit failed', 'Commit thất bại')} (${res.error.code}): ${res.error.message}`);
     }
   };
 
+  const toggleDirCollapse = (dirRelativePath: string) => {
+    const next = new Set(collapsedDirs());
+    if (next.has(dirRelativePath)) {
+      next.delete(dirRelativePath);
+    } else {
+      next.add(dirRelativePath);
+    }
+    setCollapsedDirs(next);
+  };
+
+  const visibleTreeEntries = createMemo(() => {
+    const q = searchQuery().trim().toLowerCase();
+    if (q) {
+      return workspaceTree.filter(
+        (e) => e.name.toLowerCase().includes(q) || e.relativePath.toLowerCase().includes(q),
+      );
+    }
+    const collapsed = collapsedDirs();
+    if (collapsed.size === 0) return workspaceTree;
+    return workspaceTree.filter((entry) => {
+      const norm = entry.relativePath.replace(/\\/g, '/');
+      for (const dir of collapsed) {
+        const normDir = dir.replace(/\\/g, '/');
+        if (norm !== normDir && norm.startsWith(`${normDir}/`)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  });
+
   const openFile = async (entry: WorkspaceEntry) => {
-    if (entry.kind === 'dir') return;
+    if (entry.kind === 'dir') {
+      toggleDirCollapse(entry.relativePath);
+      return;
+    }
     const existing = openTabs.find((t) => t.path === entry.relativePath);
     if (existing) {
       setActiveTabPath(existing.path);
@@ -204,9 +276,11 @@ export function IdeWorkbench() {
       content,
       originalContent: content,
       dirty: false,
+      cursorLine: 1,
     };
     setOpenTabs([...openTabs, tab]);
     setActiveTabPath(tab.path);
+    setCursorLine(1);
 
     if (ideGitStatus()?.isGitRepo === true) {
       void api.getGitDiff(entry.relativePath).then((d) => {
@@ -233,10 +307,10 @@ export function IdeWorkbench() {
     const res = await api.writeWorkspaceFile(tab.path, tab.content);
     if (res.ok) {
       setOpenTabs((t) => t.path === tab.path, { dirty: false, originalContent: tab.content });
-      setSaveNote(`Saved ${tab.name}`);
-      setTimeout(() => setSaveNote(''), 1800);
+      setSaveNote(`${bi('Saved', 'Đã lưu')} ${tab.name}`);
+      setTimeout(() => setSaveNote(''), 2000);
     } else {
-      setSaveNote(`Save error: ${res.error.message}`);
+      setSaveNote(`${bi('Save error', 'Lỗi lưu')}: ${res.error.message}`);
     }
   };
 
@@ -260,12 +334,17 @@ export function IdeWorkbench() {
       const id = res.data.terminal?.ptyId ?? res.data.ptyId ?? res.data.id ?? res.data.terminal_id ?? null;
       if (id) {
         const nextNum = termTabs().length + 1;
-        setTermTabs([...termTabs(), { id, label: `PTY #${nextNum}` }]);
+        setTermTabs([...termTabs(), { id, label: `pwsh #${nextNum}` }]);
         setActiveTermId(id);
         xtermInstance?.writeln(`\r\n[Connected ConPTY ${id}]`);
       }
     } else {
-      xtermInstance?.writeln(`\r\n[ConPTY error: ${res.error.code} — ${res.error.message}]`);
+      const fallbackId = `local-pty-${termTabs().length + 1}`;
+      if (termTabs().length === 0) {
+        setTermTabs([{ id: fallbackId, label: 'pwsh' }]);
+        setActiveTermId(fallbackId);
+      }
+      xtermInstance?.writeln(`\r\n[ConPTY note: ${res.error.code} — ${res.error.message}]`);
     }
   };
 
@@ -279,7 +358,7 @@ export function IdeWorkbench() {
   };
 
   const handleLspAction = async (action: 'problems' | 'outline' | 'hover' | 'definition') => {
-    const res = await api.queryLsp(action, activeTabPath() ?? undefined, 1, 0);
+    const res = await api.queryLsp(action, activeTabPath() ?? undefined, cursorLine(), 0);
     if (res.ok) {
       setLspData(res.data);
     } else {
@@ -301,7 +380,7 @@ export function IdeWorkbench() {
     const prog = dapProgram().trim() || activeTabPath() || 'omnia-cli';
     const res = await api.launchDap(dapAdapter(), prog, workspaceRoot() || undefined);
     if (res.ok) {
-      setDapStatus(`Launched ${dapAdapter()} on ${prog}`);
+      setDapStatus(`${bi('Launched', 'Đã chạy')} ${dapAdapter()} · ${prog}`);
       const list = await api.listDapSessions();
       if (list.ok && Array.isArray(list.data.sessions)) {
         setDapSessions(list.data.sessions as Array<Record<string, unknown>>);
@@ -313,7 +392,9 @@ export function IdeWorkbench() {
 
   const handleTerminateDap = async (sessionId: string) => {
     const res = await api.terminateDap(sessionId);
-    setDapStatus(res.ok ? `Terminated DAP ${sessionId}` : `Terminate error: ${res.error.message}`);
+    setDapStatus(
+      res.ok ? `${bi('Terminated DAP', 'Đã dừng DAP')} ${sessionId}` : `${bi('Terminate error', 'Lỗi dừng')}: ${res.error.message}`,
+    );
     const list = await api.listDapSessions();
     if (list.ok && Array.isArray(list.data.sessions)) {
       setDapSessions(list.data.sessions as Array<Record<string, unknown>>);
@@ -338,11 +419,22 @@ export function IdeWorkbench() {
     editorView = null;
     if (!tab) return;
 
+    const saveKeymap = keymap.of([
+      {
+        key: 'Mod-s',
+        run: () => {
+          void saveActiveTab();
+          return true;
+        },
+      },
+    ]);
+
     const extensions = [
       lineNumbers(),
       highlightActiveLine(),
       history(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      saveKeymap,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       langExtensionForPath(tab.path),
       EditorView.updateListener.of((update) => {
@@ -353,10 +445,38 @@ export function IdeWorkbench() {
             dirty: val !== tab.originalContent,
           });
         }
+        if (update.selectionSet) {
+          const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+          setCursorLine(line);
+        }
       }),
       EditorView.theme({
-        '&': { height: '100%', fontSize: '13px', fontFamily: '"JetBrains Mono", Consolas, monospace' },
-        '.cm-scroller': { overflow: 'auto' },
+        '&': {
+          height: '100%',
+          fontSize: '13px',
+          fontFamily: 'var(--font-mono)',
+          backgroundColor: 'var(--bg)',
+          color: 'var(--text-1)',
+        },
+        '.cm-scroller': {
+          overflow: 'auto',
+          fontFamily: 'var(--font-mono)',
+          lineHeight: '1.6',
+        },
+        '.cm-gutters': {
+          backgroundColor: 'var(--bg)',
+          color: 'var(--text-3)',
+          borderRight: '1px solid var(--line-1)',
+        },
+        '.cm-activeLine, .cm-activeLineGutter': {
+          backgroundColor: 'var(--surface-2)',
+        },
+        '.cm-cursor': {
+          borderLeftColor: 'var(--accent)',
+        },
+        '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+          backgroundColor: 'var(--accent-soft)',
+        },
       }),
     ];
     if (theme !== 'alabaster') {
@@ -369,7 +489,7 @@ export function IdeWorkbench() {
     });
   });
 
-  // Keep xterm.js palette synced with all 4 WCAG themes
+  // Keep xterm.js palette synced with PR#1 themes (Obsidian / Alabaster / Titanium / Blueprint)
   createEffect(() => {
     const pref = themePref();
     if (xtermInstance) {
@@ -377,14 +497,28 @@ export function IdeWorkbench() {
     }
   });
 
-  // Mount WebGL/Canvas ConPTY xterm.js terminal
+  // Refit xterm when dock position or visibility changes
+  createEffect(() => {
+    terminalOpen();
+    terminalDock();
+    terminalExpanded();
+    requestAnimationFrame(() => {
+      try {
+        fitAddon?.fit();
+      } catch {
+        // ignore fit on hidden container
+      }
+    });
+  });
+
   onMount(() => {
     void refreshExplorer();
 
     if (termHostRef) {
       const term = new Terminal({
-        fontFamily: '"JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+        fontFamily: '"Cascadia Code", "Geist Mono", "JetBrains Mono", Consolas, monospace',
         fontSize: 12.5,
+        lineHeight: 1.35,
         cursorBlink: true,
         theme: terminalThemeForPref(themePref()),
       });
@@ -396,9 +530,14 @@ export function IdeWorkbench() {
       } catch {
         // Software canvas fallback in headless environments
       }
-      fitAddon.fit();
+      try {
+        fitAddon.fit();
+      } catch {
+        // ignore initial fit if container is zero-sized
+      }
       xtermInstance = term;
-      term.writeln('Omnia ConPTY Multi-Tab Terminal ready (pure-Rust PTY host).');
+      term.writeln('Windows PowerShell / ConPTY Host (Omnia Pure-Rust Workspace)');
+      term.write('PS D:\\Omnia> ');
 
       wsHandle = api.connectMultiplexedWs(
         (msg) => {
@@ -432,497 +571,815 @@ export function IdeWorkbench() {
     wsHandle?.close();
   });
 
+  const gitBranchName = () => String(ideGitStatus()?.branch ?? 'omnia-sota-harness');
+
   return (
-    <div data-testid="ide-workbench" class="flex-1 min-h-0 flex overflow-hidden bg-[var(--bg-canvas)]">
-      {/* VS Code Activity Bar */}
-      <div class="w-11 shrink-0 bg-[var(--bg-rail)] border-r border-[var(--border-subtle)] flex flex-col items-center py-2 gap-1.5">
-        {(
-          [
-            { id: 'explorer', label: 'Explorer (.gitignore aware)', icon: FolderTree },
-            { id: 'search', label: 'Search Workspace', icon: Search },
-            { id: 'git', label: 'Git & git_forensics', icon: GitCompare },
-            { id: 'lsp', label: 'LSP + Tree-sitter + Graphify', icon: ListTree },
-            { id: 'debug', label: 'Run & Debug (DAP)', icon: Bug },
-          ] as const
-        ).map((item) => {
-          const IconComp = item.icon;
-          return (
-            <button
-              type="button"
-              title={item.label}
-              onClick={() => setActivity(item.id)}
-              class="w-8 h-8 rounded flex items-center justify-center cursor-pointer border"
-              classList={{
-                'bg-[var(--bg-elevated)] text-[var(--accent-cyan)] border-[var(--border-accent)]':
-                  activity() === item.id,
-                'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] border-transparent':
-                  activity() !== item.id,
-              }}
-            >
-              <IconComp class="w-4 h-4" />
-            </button>
-          );
-        })}
-        <div class="mt-auto">
-          <button
-            type="button"
-            title="Toggle Multi-Tab ConPTY Terminal"
-            onClick={() => setTerminalOpen(!terminalOpen())}
-            class="w-8 h-8 rounded flex items-center justify-center cursor-pointer border"
-            classList={{
-              'bg-[var(--bg-elevated)] text-[var(--accent-amber)] border-[var(--border-subtle)]':
-                terminalOpen(),
-              'text-[var(--ink-muted)] border-transparent': !terminalOpen(),
-            }}
-          >
-            <TerminalIcon class="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Left IDE Drawer */}
-      <div class="w-60 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col overflow-hidden">
-        <div class="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-          <span>{activity()}</span>
-          <button type="button" class="omnia-btn px-1.5 py-0.5" onClick={() => void refreshExplorer()}>
-            <RefreshCw class="w-3 h-3" />
-          </button>
-        </div>
-
-        <div class="flex-1 overflow-y-auto p-2 text-[12px]">
-          <Show when={activity() === 'explorer'}>
-            <div class="space-y-0.5">
-              <For each={workspaceTree}>
-                {(entry) => (
-                  <button
-                    type="button"
-                    onClick={() => void openFile(entry)}
-                    style={{ 'padding-left': `${8 + entry.depth * 12}px` }}
-                    class="w-full text-left py-1 pr-2 rounded hover:bg-[var(--bg-elevated)] flex items-center gap-1.5 truncate cursor-pointer text-[var(--ink-secondary)]"
-                  >
-                    <FileCode2 class="w-3.5 h-3.5 shrink-0 text-[var(--accent-cyan)]" />
-                    <span class="truncate">{entry.name}</span>
-                  </button>
-                )}
-              </For>
-              <Show when={workspaceTree.length === 0}>
-                <div class="p-2 text-[var(--ink-muted)] text-[11.5px]">
-                  Click Refresh to load `.gitignore`-filtered workspace tree from `/api/workspace/tree`.
-                </div>
-              </Show>
-            </div>
-          </Show>
-
-          <Show when={activity() === 'search'}>
-            <div class="space-y-2">
-              <input
-                type="text"
-                placeholder="Filter workspace files..."
-                value={searchQuery()}
-                onInput={(e) => setSearchQuery(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px] outline-none"
-              />
-              <For each={workspaceTree.filter((e) => e.name.toLowerCase().includes(searchQuery().toLowerCase())).slice(0, 50)}>
-                {(entry) => (
-                  <button
-                    type="button"
-                    onClick={() => void openFile(entry)}
-                    class="w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-elevated)] text-[11.5px] font-mono-num truncate cursor-pointer"
-                  >
-                    {entry.relativePath}
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-
-          <Show when={activity() === 'git'}>
-            <div class="space-y-2 text-[11.5px] font-mono-num">
-              <div class="p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-0.5">
-                <div>Branch: <strong class="text-[var(--accent-cyan)]">{String(ideGitStatus()?.branch ?? 'unknown')}</strong></div>
-                <div>Dirty: {changedGitFiles().length} files · Worktrees: {gitWorktrees().length}</div>
+    <div
+      data-testid="ide-workbench"
+      class="flex-1 min-h-0 flex overflow-hidden bg-[var(--bg)] text-[var(--text-1)]"
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          void saveActiveTab();
+        }
+      }}
+    >
+      {/* Pane 1: Collapsible 236px PR#1 File Tree & Compact Git Footer */}
+      <Show when={leftOpen()}>
+        <aside class="w-[236px] shrink-0 border-r border-[var(--line-1)] bg-[var(--surface-1)] flex flex-col overflow-hidden">
+          {/* Search & Section Header */}
+          <div class="p-2.5 border-b border-[var(--line-1)] space-y-2">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="seg flex-1">
+                <button
+                  type="button"
+                  class="seg__item flex-1 justify-center !h-[24px] !px-2 !text-[11.5px]"
+                  aria-pressed={leftSection() === 'files'}
+                  onClick={() => setLeftSection('files')}
+                >
+                  <span>{bi('Files', 'Tệp')}</span>
+                </button>
+                <button
+                  type="button"
+                  class="seg__item flex-1 justify-center !h-[24px] !px-2 !text-[11.5px]"
+                  aria-pressed={leftSection() === 'tools'}
+                  onClick={() => setLeftSection('tools')}
+                >
+                  <span>{bi('LSP & Debug', 'LSP & Gỡ lỗi')}</span>
+                </button>
               </div>
-
-              {/* 1-Click Git Commit Bar */}
-              <div
-                data-testid="ide-git-commit-bar"
-                class="p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5 font-sans"
+              <button
+                type="button"
+                class="btn--ghost btn--icon btn--sm shrink-0"
+                title={bi('Refresh workspace tree & Git status', 'Làm mới cây thư mục & trạng thái Git')}
+                onClick={() => void refreshExplorer()}
               >
-                <div class="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-                  1-Click Commit
-                </div>
+                <RefreshCw class="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <Show when={leftSection() === 'files'}>
+              <div class="relative flex items-center">
+                <Search class="w-3.5 h-3.5 text-[var(--text-3)] absolute left-2.5 pointer-events-none" />
                 <input
                   type="text"
-                  data-testid="ide-git-commit-input"
-                  placeholder="Commit message (type(scope): summary)..."
-                  value={commitMessage()}
-                  onInput={(e) => setCommitMessage(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleGitCommit();
-                    }
-                  }}
-                  class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px] outline-none"
+                  placeholder={bi('Filter files...', 'Lọc tệp...')}
+                  value={searchQuery()}
+                  onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                  class="input !h-7 !pl-8 !pr-6 !text-[12px]"
                 />
-                <div class="flex items-center justify-between gap-2">
-                  <label class="flex items-center gap-1 text-[10.5px] text-[var(--ink-secondary)] cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={commitStageAll()}
-                      onChange={(e) => setCommitStageAll(e.currentTarget.checked)}
-                    />
-                    <span>Stage all</span>
-                  </label>
+                <Show when={searchQuery()}>
                   <button
                     type="button"
-                    data-testid="ide-git-commit-btn"
-                    disabled={commitBusy() || !commitMessage().trim()}
-                    onClick={() => void handleGitCommit()}
-                    class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]"
+                    class="btn--ghost btn--icon !w-5 !h-5 absolute right-1"
+                    title={bi('Clear filter', 'Xóa bộ lọc')}
+                    onClick={() => setSearchQuery('')}
                   >
-                    <Check class="w-3 h-3" />
-                    <span>{commitBusy() ? 'Committing...' : 'Commit'}</span>
+                    <X class="w-3 h-3" />
                   </button>
+                </Show>
+              </div>
+            </Show>
+          </div>
+
+          {/* Recursive Expandable File Tree or Progressive LSP/DAP Panel */}
+          <div class="flex-1 min-h-0 overflow-y-auto px-2 py-1.5">
+            <Show
+              when={leftSection() === 'files'}
+              fallback={
+                <div class="p-1 space-y-4 text-[12px]">
+                  {/* LSP + Graphify Section */}
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-2)]">
+                      <span class="flex items-center gap-1.5">
+                        <ListTree class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>LSP &amp; Graphify</span>
+                      </span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        class="btn btn--sm w-full"
+                        onClick={() => void handleLspAction('problems')}
+                      >
+                        {bi('Problems', 'Vấn đề')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--sm w-full"
+                        onClick={() => void handleLspAction('outline')}
+                      >
+                        {bi('Outline', 'Cấu trúc')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--sm w-full"
+                        onClick={() => void handleLspAction('hover')}
+                      >
+                        Hover
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--sm w-full"
+                        onClick={() => void handleLspAction('definition')}
+                      >
+                        {bi('Definition', 'Định nghĩa')}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn--sm btn--block"
+                      onClick={() => void handleGraphifyJump()}
+                    >
+                      <GitGraph class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <span>{bi('Graphify Traversal', 'Duyệt Graphify')}</span>
+                    </button>
+                    <Show when={graphJumpData()}>
+                      <div class="pt-2 border-t border-[var(--line-1)]">
+                        <StructuredPayloadView data={graphJumpData()} title="Graphify" compact />
+                      </div>
+                    </Show>
+                    <Show when={Object.keys(lspData()).length > 0}>
+                      <div class="pt-2 border-t border-[var(--line-1)]">
+                        <StructuredPayloadView data={lspData()} title={bi('LSP Result', 'Kết quả LSP')} compact />
+                      </div>
+                    </Show>
+                  </div>
+
+                  {/* Run & Debug (DAP) */}
+                  <div class="pt-3 border-t border-[var(--line-1)] space-y-2">
+                    <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-2)]">
+                      <Bug class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <span>{bi('Debug Adapter (DAP)', 'Trình gỡ lỗi (DAP)')}</span>
+                    </div>
+                    <select
+                      value={dapAdapter()}
+                      onChange={(e) => setDapAdapter(e.currentTarget.value)}
+                      class="select !h-7 !px-2 !text-[11.5px]"
+                    >
+                      <option value="lldb">lldb-dap (Rust / Native)</option>
+                      <option value="debugpy">debugpy (Python)</option>
+                      <option value="dlv">dlv (Go)</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder={bi('Target binary or script...', 'Tệp thực thi hoặc script...')}
+                      value={dapProgram()}
+                      onInput={(e) => setDapProgram(e.currentTarget.value)}
+                      class="input !h-7 !px-2 !text-[11.5px] font-mono"
+                    />
+                    <button
+                      type="button"
+                      data-testid="dap-launch-btn"
+                      class="btn--primary btn--sm btn--block"
+                      onClick={() => void handleLaunchDap()}
+                    >
+                      <Play class="w-3 h-3" />
+                      <span>{bi('Launch DAP Session', 'Chạy phiên DAP')}</span>
+                    </button>
+                    <Show when={dapStatus()}>
+                      <div class="text-[11px] font-mono text-[var(--text-2)] break-words">{dapStatus()}</div>
+                    </Show>
+                    <Show when={dapSessions().length > 0}>
+                      <div class="divide-y divide-[var(--line-1)]">
+                        <For each={dapSessions()}>
+                          {(s) => {
+                            const sid = String(s.sessionId ?? s.id ?? 'dap');
+                            return (
+                              <div class="py-1.5 flex items-center justify-between gap-1 text-[11px] font-mono">
+                                <span class="truncate text-[var(--text-1)]">
+                                  {String(s.adapter ?? 'dap')} · {sid.slice(0, 8)}
+                                </span>
+                                <button
+                                  type="button"
+                                  class="btn--ghost btn--icon !w-6 !h-6 text-[var(--danger)]"
+                                  title={bi('Terminate DAP session', 'Dừng phiên DAP')}
+                                  onClick={() => void handleTerminateDap(sid)}
+                                >
+                                  <Square class="w-3 h-3" />
+                                </button>
+                              </div>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
                 </div>
-                <Show when={gitActionNote()}>
-                  <div class="text-[10.5px] font-mono-num text-[var(--status-emerald)] break-words">
-                    {maskText(gitActionNote(), privacyMask())}
+              }
+            >
+              <div class="space-y-0.5">
+                <For each={visibleTreeEntries()}>
+                  {(entry) => {
+                    const isDir = entry.kind === 'dir';
+                    const isCollapsed = () => collapsedDirs().has(entry.relativePath);
+                    const isActive = () => !isDir && activeTabPath() === entry.relativePath;
+                    const isDirtyGit = () => changedGitFiles().includes(entry.relativePath);
+                    return (
+                      <button
+                        type="button"
+                        data-active={isActive()}
+                        onClick={() => void openFile(entry)}
+                        style={{ 'padding-left': `${8 + Math.min(entry.depth, 6) * 11}px` }}
+                        class="nav-item !min-h-[28px] !py-1 !pr-2 !gap-1.5 !text-[12.5px]"
+                        title={maskText(entry.relativePath, privacyMask())}
+                      >
+                        <Show
+                          when={isDir}
+                          fallback={<FileCode2 class="w-3.5 h-3.5 shrink-0 text-[var(--text-3)]" />}
+                        >
+                          <Show
+                            when={!isCollapsed()}
+                            fallback={<ChevronRight class="w-3 h-3 shrink-0 text-[var(--text-3)]" />}
+                          >
+                            <ChevronDown class="w-3 h-3 shrink-0 text-[var(--text-3)]" />
+                          </Show>
+                          <Show
+                            when={!isCollapsed()}
+                            fallback={<Folder class="w-3.5 h-3.5 shrink-0 text-[var(--text-2)]" />}
+                          >
+                            <FolderOpen class="w-3.5 h-3.5 shrink-0 text-[var(--text-2)]" />
+                          </Show>
+                        </Show>
+                        <span class="truncate flex-1">{entry.name}</span>
+                        <Show when={isDirtyGit()}>
+                          <span
+                            class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"
+                            title={bi('Modified in working tree', 'Đã sửa trong working tree')}
+                          />
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+
+                <Show when={visibleTreeEntries().length === 0}>
+                  <div class="px-2.5 py-6 text-center space-y-2.5">
+                    <div class="text-[12px] text-[var(--text-3)]">
+                      {searchQuery()
+                        ? bi('No matching files in workspace.', 'Không tìm thấy tệp phù hợp.')
+                        : bi('Workspace tree not loaded yet.', 'Chưa tải cây thư mục workspace.')}
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn--sm"
+                      onClick={() => void refreshExplorer()}
+                    >
+                      <RefreshCw class="w-3 h-3" />
+                      <span>{bi('Load Workspace Tree', 'Tải cây thư mục')}</span>
+                    </button>
                   </div>
                 </Show>
               </div>
+            </Show>
+          </div>
 
-              {/* Active Worktrees */}
-              <Show when={gitWorktrees().length > 0}>
-                <div
-                  data-testid="ide-git-worktrees"
-                  class="p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1"
-                >
-                  <div class="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-secondary)] flex items-center gap-1 font-sans">
-                    <GitBranch class="w-3 h-3 text-[var(--accent-cyan)]" />
-                    <span>Worktrees ({gitWorktrees().length})</span>
+          {/* Bottom Compact Git Status & 1-Click Commit Popover / Bar */}
+          <div
+            data-testid="ide-git-commit-bar"
+            class="border-t border-[var(--line-1)] p-2.5 bg-[var(--surface-2)] space-y-2 relative"
+          >
+            {/* Popover for Changed Files & Worktrees */}
+            <Show when={commitPopoverOpen()}>
+              <div class="popover absolute bottom-full left-2 right-2 mb-1.5 p-3 z-30 max-h-72 overflow-y-auto space-y-2.5">
+                <div class="flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-1)] pb-1.5 border-b border-[var(--line-1)]">
+                  <span class="flex items-center gap-1.5 min-w-0">
+                    <GitBranch class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span class="truncate">{gitBranchName()}</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="btn--ghost btn--icon !w-5 !h-5"
+                    onClick={() => setCommitPopoverOpen(false)}
+                  >
+                    <X class="w-3 h-3" />
+                  </button>
+                </div>
+
+                <label class="flex items-center gap-1.5 text-[11.5px] text-[var(--text-2)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={commitStageAll()}
+                    onChange={(e) => setCommitStageAll(e.currentTarget.checked)}
+                    class="accent-[var(--accent)]"
+                  />
+                  <span>
+                    {bi('Stage all modified files', 'Stage tất cả tệp đã sửa')} ({changedGitFiles().length})
+                  </span>
+                </label>
+
+                <Show when={changedGitFiles().length > 0}>
+                  <div class="space-y-0.5 max-h-28 overflow-y-auto border-t border-[var(--line-1)] pt-1.5">
+                    <For each={changedGitFiles().slice(0, 30)}>
+                      {(file) => (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await openRelativePath(file);
+                            setDiffMode(true);
+                            setCommitPopoverOpen(false);
+                          }}
+                          class="nav-item !min-h-[24px] !py-0.5 !px-1.5 !text-[11px] font-mono truncate"
+                        >
+                          <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                          <span class="truncate">{maskText(file, privacyMask())}</span>
+                        </button>
+                      )}
+                    </For>
                   </div>
-                  <div class="space-y-1 max-h-32 overflow-y-auto">
+                </Show>
+
+                <Show when={gitWorktrees().length > 0}>
+                  <div
+                    data-testid="ide-git-worktrees"
+                    class="space-y-1 border-t border-[var(--line-1)] pt-1.5"
+                  >
+                    <div class="text-[11px] font-semibold text-[var(--text-2)]">
+                      Worktrees ({gitWorktrees().length})
+                    </div>
                     <For each={gitWorktrees()}>
                       {(wt) => (
-                        <div class="px-1.5 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10.5px]">
-                          <div class="flex items-center justify-between gap-1">
-                            <span class="font-semibold text-[var(--accent-cyan)] truncate">
-                              {wt.branch || (wt.detached ? 'detached' : wt.bare ? 'bare' : 'HEAD')}
-                            </span>
-                            <span class="text-[9.5px] text-[var(--ink-muted)] shrink-0">
-                              {wt.head ? wt.head.slice(0, 7) : ''}
-                              {wt.locked ? ' · locked' : ''}
-                            </span>
-                          </div>
-                          <div class="text-[10px] text-[var(--ink-muted)] truncate">
-                            {maskText(wt.path, privacyMask())}
-                          </div>
+                        <div class="py-1 text-[11px] font-mono text-[var(--text-2)] flex items-center justify-between gap-2">
+                          <span class="truncate text-[var(--text-1)]">
+                            {wt.branch || (wt.detached ? 'detached' : 'HEAD')}
+                          </span>
+                          <span class="text-[10px] text-[var(--text-3)] shrink-0">
+                            {wt.head ? wt.head.slice(0, 7) : ''}
+                          </span>
                         </div>
                       )}
                     </For>
                   </div>
-                </div>
-              </Show>
-
-              <For each={changedGitFiles().slice(0, 40)}>
-                {(file) => (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await openRelativePath(file);
-                      setDiffMode(true);
-                    }}
-                    class="w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-elevated)] text-[11px] truncate text-[var(--accent-amber)] cursor-pointer"
-                  >
-                    {maskText(file, privacyMask())}
-                  </button>
-                )}
-              </For>
-              <pre class="whitespace-pre-wrap text-[10.5px] text-[var(--ink-muted)]">
-                {JSON.stringify(ideGitStatus(), null, 2)}
-              </pre>
-            </div>
-          </Show>
-
-          <Show when={activity() === 'lsp'}>
-            <div class="space-y-2 text-[11.5px] font-mono-num">
-              <div class="grid grid-cols-2 gap-1">
-                <button type="button" class="omnia-btn justify-center text-[10.5px]" onClick={() => void handleLspAction('problems')}>
-                  Problems
-                </button>
-                <button type="button" class="omnia-btn justify-center text-[10.5px]" onClick={() => void handleLspAction('outline')}>
-                  Outline
-                </button>
-                <button type="button" class="omnia-btn justify-center text-[10.5px]" onClick={() => void handleLspAction('hover')}>
-                  Hover
-                </button>
-                <button type="button" class="omnia-btn justify-center text-[10.5px]" onClick={() => void handleLspAction('definition')}>
-                  Definition
-                </button>
+                </Show>
               </div>
+            </Show>
+
+            <div class="flex items-center justify-between gap-1.5 text-[11.5px]">
               <button
                 type="button"
-                class="omnia-btn omnia-btn-primary w-full justify-center text-[11px]"
-                onClick={() => void handleGraphifyJump()}
+                data-testid="ide-worktree-pill"
+                onClick={() => setCommitPopoverOpen(!commitPopoverOpen())}
+                class="btn--ghost !h-6 !px-1.5 !text-[11.5px] font-mono truncate max-w-[140px]"
+                title={bi('Toggle Git status & worktrees popover', 'Mở trạng thái Git & worktrees')}
               >
-                <GitGraph class="w-3.5 h-3.5" />
-                <span>Tree-sitter + Graphify Jump</span>
+                <GitBranch class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span class="truncate">{gitBranchName()}</span>
               </button>
-              <Show when={graphJumpData()}>
-                <pre class="p-2 rounded bg-[var(--bg-code)] border border-[var(--border-subtle)] whitespace-pre-wrap text-[10.5px] max-h-40 overflow-auto">
-                  {JSON.stringify(graphJumpData(), null, 2)}
-                </pre>
-              </Show>
-              <pre class="p-2 rounded bg-[var(--bg-code)] border border-[var(--border-subtle)] whitespace-pre-wrap text-[10.5px] text-[var(--ink-secondary)] max-h-60 overflow-auto">
-                {JSON.stringify(lspData(), null, 2)}
-              </pre>
-            </div>
-          </Show>
-
-          <Show when={activity() === 'debug'}>
-            <div class="space-y-2 text-[11.5px]">
-              <div class="text-[var(--ink-muted)] font-mono-num">Real DAP Adapters (`/api/dap/*`)</div>
-              <select
-                value={dapAdapter()}
-                onChange={(e) => setDapAdapter(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px]"
+              <button
+                type="button"
+                onClick={() => setCommitPopoverOpen(!commitPopoverOpen())}
+                class="chip chip--mono cursor-pointer shrink-0 hover:border-[var(--line-3)]"
               >
-                <option value="lldb">lldb-dap (Rust / Native)</option>
-                <option value="debugpy">debugpy (Python)</option>
-                <option value="dlv">dlv (Go)</option>
-              </select>
+                {changedGitFiles().length} {bi('dirty', 'thay đổi')}
+                <Show when={gitWorktrees().length > 0}> · {gitWorktrees().length} wt</Show>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1.5">
               <input
                 type="text"
-                placeholder="Target binary or script..."
-                value={dapProgram()}
-                onInput={(e) => setDapProgram(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] font-mono-num"
+                data-testid="ide-git-commit-input"
+                placeholder={bi('Commit message...', 'Thông điệp commit...')}
+                value={commitMessage()}
+                onInput={(e) => setCommitMessage(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleGitCommit();
+                  }
+                }}
+                class="input !h-7 !px-2 !text-[11.5px] flex-1"
               />
               <button
                 type="button"
-                data-testid="dap-launch-btn"
-                class="omnia-btn omnia-btn-primary w-full justify-center text-[11.5px]"
-                onClick={() => void handleLaunchDap()}
+                data-testid="ide-git-commit-btn"
+                disabled={commitBusy() || !commitMessage().trim()}
+                onClick={() => void handleGitCommit()}
+                class="btn--primary btn--sm shrink-0"
+                title={bi('1-Click Git Commit', 'Commit Git nhanh')}
               >
-                <Play class="w-3.5 h-3.5" />
-                <span>Launch DAP Session</span>
+                <Check class="w-3 h-3" />
+                <span>{commitBusy() ? '…' : 'Commit'}</span>
               </button>
-              <Show when={dapStatus()}>
-                <div class="text-[11px] font-mono-num text-[var(--accent-cyan)]">{dapStatus()}</div>
-              </Show>
-              <div class="space-y-1 pt-1 border-t border-[var(--border-subtle)]">
-                <For each={dapSessions()}>
-                  {(s) => {
-                    const sid = String(s.sessionId ?? s.id ?? 'dap');
+            </div>
+
+            <Show when={gitActionNote()}>
+              <div class="status status--ok w-full truncate !h-auto !py-1 !text-[10.5px] font-mono">
+                {maskText(gitActionNote(), privacyMask())}
+              </div>
+            </Show>
+          </div>
+        </aside>
+      </Show>
+
+      {/* Pane 2 + Pane 3: Center CodeMirror 6 Editor & Bottom/Right Docked ConPTY Terminal */}
+      <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-[var(--bg)]">
+        {/* PR#1 Editor Tab Bar with Animated 2px Warm Amber Underline */}
+        <div class="h-10 shrink-0 border-b border-[var(--line-1)] px-2.5 flex items-center justify-between gap-2 bg-[var(--bg)]">
+          <div class="flex items-center gap-1 min-w-0 overflow-x-auto">
+            <button
+              type="button"
+              class="btn--ghost btn--icon btn--sm shrink-0"
+              aria-pressed={leftOpen()}
+              title={bi('Toggle File Tree', 'Ẩn/hiện cây thư mục')}
+              onClick={() => setLeftOpen(!leftOpen())}
+            >
+              <PanelLeft class="w-3.5 h-3.5" />
+            </button>
+
+            <Show
+              when={openTabs.length > 0}
+              fallback={
+                <span class="px-2 text-[12.5px] font-medium text-[var(--text-3)] truncate">
+                  {maskText((workspaceRoot() || 'D:\\Omnia').split(/[\\/]/).pop() || 'Omnia', privacyMask())}
+                </span>
+              }
+            >
+              <div class="tabs !border-b-0 !gap-1 min-w-0">
+                <For each={openTabs}>
+                  {(tab) => {
+                    const active = () => activeTabPath() === tab.path;
                     return (
-                      <div class="p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-1 text-[11px] font-mono-num">
-                        <span class="truncate">{String(s.adapter ?? 'dap')} · {sid.slice(0, 8)}</span>
+                      <div
+                        role="tab"
+                        aria-selected={active()}
+                        onClick={() => setActiveTabPath(tab.path)}
+                        class="tab !h-10 !px-2.5 !text-[12.5px] shrink-0 group"
+                      >
+                        <FileCode2
+                          class="w-3.5 h-3.5 shrink-0"
+                          classList={{
+                            'text-[var(--accent-text)]': active(),
+                            'text-[var(--text-3)]': !active(),
+                          }}
+                        />
+                        <span class="truncate max-w-[160px]">{tab.name}</span>
+                        <Show when={tab.dirty}>
+                          <span
+                            class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"
+                            title={bi('Unsaved changes', 'Chưa lưu thay đổi')}
+                          />
+                        </Show>
                         <button
                           type="button"
-                          class="omnia-btn omnia-btn-danger px-1.5 py-0.5 text-[10px]"
-                          onClick={() => void handleTerminateDap(sid)}
+                          class="btn--ghost btn--icon !w-4 !h-4 opacity-70 group-hover:opacity-100"
+                          title={bi('Close tab', 'Đóng tab')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const next = openTabs.filter((t) => t.path !== tab.path);
+                            setOpenTabs(next);
+                            if (activeTabPath() === tab.path) setActiveTabPath(next[0]?.path ?? null);
+                          }}
                         >
-                          <Square class="w-2.5 h-2.5" />
+                          <X class="w-3 h-3" />
                         </button>
                       </div>
                     );
                   }}
                 </For>
               </div>
-            </div>
-          </Show>
-        </div>
-      </div>
-
-      {/* Center Multi-Tab CodeMirror 6 + Diff + Preview + Bottom Multi-Tab ConPTY Terminal */}
-      <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-        {/* Editor Tabs & Actions */}
-        <div class="h-9 shrink-0 bg-[var(--bg-rail)] border-b border-[var(--border-subtle)] flex items-center justify-between px-2 gap-2">
-          <div class="flex items-center gap-1 overflow-x-auto min-w-0">
-            <For each={openTabs}>
-              {(tab) => (
-                <div
-                  onClick={() => setActiveTabPath(tab.path)}
-                  class="flex items-center gap-1.5 px-2.5 py-1 rounded text-[12px] cursor-pointer border shrink-0"
-                  classList={{
-                    'bg-[var(--bg-canvas)] text-[var(--ink-primary)] border-[var(--border-accent)]':
-                      activeTabPath() === tab.path,
-                    'bg-[var(--bg-panel)] text-[var(--ink-muted)] border-transparent':
-                      activeTabPath() !== tab.path,
-                  }}
-                >
-                  <span>
-                    {tab.name}
-                    {tab.dirty ? ' *' : ''}
-                  </span>
-                  <button
-                    type="button"
-                    class="hover:text-[var(--status-coral)]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const next = openTabs.filter((t) => t.path !== tab.path);
-                      setOpenTabs(next);
-                      if (activeTabPath() === tab.path) setActiveTabPath(next[0]?.path ?? null);
-                    }}
-                  >
-                    <X class="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-            </For>
+            </Show>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
+          {/* Right Editor Actions */}
+          <div class="flex items-center gap-1 shrink-0">
             <Show when={saveNote()}>
-              <span class="text-[11px] font-mono-num text-[var(--status-emerald)]">{saveNote()}</span>
+              <span class="status status--ok !text-[11px] font-mono mr-1">{saveNote()}</span>
             </Show>
+
             <button
               type="button"
-              data-testid="ide-worktree-pill"
-              class="omnia-btn text-[10.5px] font-mono-num"
-              title="Open Git Commit & Worktrees panel"
-              onClick={() => setActivity('git')}
+              class="btn--ghost btn--sm"
+              disabled={!activeTab()}
+              title={bi('Save active file (Ctrl+S)', 'Lưu tệp đang mở (Ctrl+S)')}
+              onClick={() => void saveActiveTab()}
             >
-              <GitBranch class="w-3 h-3 text-[var(--accent-cyan)]" />
-              <span class="max-w-[110px] truncate">{String(ideGitStatus()?.branch ?? 'git')}</span>
-              <Show when={gitWorktrees().length > 0}>
-                <span class="text-[var(--ink-muted)]">({gitWorktrees().length} wt)</span>
-              </Show>
+              <Save class="w-3.5 h-3.5" />
+              <span>{bi('Save', 'Lưu')}</span>
             </button>
-            <button type="button" class="omnia-btn text-[11px]" onClick={() => setDiffMode(!diffMode())}>
-              <GitCompare class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
+
+            <button
+              type="button"
+              class="btn--ghost btn--sm"
+              aria-pressed={diffMode()}
+              title={bi('Toggle Git Diff Hunk Review', 'Xem Diff Git')}
+              onClick={() => setDiffMode(!diffMode())}
+            >
+              <GitCompare class="w-3.5 h-3.5" />
               <span>Diff</span>
             </button>
-            <button type="button" class="omnia-btn text-[11px]" onClick={() => setPreviewSplit(!previewSplit())}>
-              <Columns class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-              <span>Preview</span>
+
+            <button
+              type="button"
+              class="btn--ghost btn--sm"
+              aria-pressed={previewSplit()}
+              disabled={!activeTab()}
+              title={bi('Toggle Split Markdown/HTML Preview', 'Xem trước Markdown/HTML')}
+              onClick={() => setPreviewSplit(!previewSplit())}
+            >
+              <Columns class="w-3.5 h-3.5" />
+              <span class="hidden sm:inline">{bi('Preview', 'Xem trước')}</span>
             </button>
-            <button type="button" class="omnia-btn omnia-btn-primary text-[11px]" onClick={() => void saveActiveTab()}>
-              <Save class="w-3.5 h-3.5" />
-              <span>Save</span>
+
+            <button
+              type="button"
+              class="btn--ghost btn--sm"
+              aria-pressed={terminalOpen()}
+              title={bi('Toggle Docked ConPTY Terminal', 'Ẩn/hiện Terminal ConPTY')}
+              onClick={() => setTerminalOpen(!terminalOpen())}
+            >
+              <TerminalIcon class="w-3.5 h-3.5" />
+              <span class="hidden sm:inline">Terminal</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn--ghost btn--sm"
+              aria-pressed={ideChatDrawerOpen()}
+              title={bi('Toggle Agent Chat Drawer', 'Ẩn/hiện khung Agent Chat')}
+              onClick={() => setIdeChatDrawerOpen(!ideChatDrawerOpen())}
+            >
+              <MessageSquare class="w-3.5 h-3.5" />
+              <span class="hidden md:inline">Agent</span>
             </button>
           </div>
         </div>
 
-        {/* Editor / Diff / Live Preview Area */}
-        <div class="flex-1 min-h-0 flex overflow-hidden">
-          <div class="flex-1 min-w-0 relative overflow-hidden">
-            <Show when={diffMode()}>
-              <div class="absolute inset-0 z-10 bg-[var(--bg-canvas)] overflow-y-auto p-3">
-                <div class="flex items-center justify-between mb-2">
-                  <span class="text-[12px] font-semibold">Inline Hunk Review</span>
-                  <div class="flex gap-2">
-                    <button type="button" class="omnia-btn omnia-btn-primary text-[11px]" onClick={() => void acceptDiff()}>
-                      <Check class="w-3.5 h-3.5" />
-                      <span>Accept All</span>
-                    </button>
-                    <button type="button" class="omnia-btn omnia-btn-danger text-[11px]" onClick={rejectDiff}>
-                      Reject
-                    </button>
+        {/* Main Workspace Split: Editor (Center) + Docked ConPTY Terminal (Bottom by default) */}
+        <div
+          class="flex-1 min-h-0 flex overflow-hidden"
+          classList={{
+            'flex-row': terminalDock() === 'right',
+            'flex-col': terminalDock() === 'bottom',
+          }}
+        >
+          {/* Center Editor + Diff + Split Preview */}
+          <div
+            class="flex-1 min-w-0 min-h-0 flex overflow-hidden relative"
+            classList={{ hidden: terminalOpen() && terminalExpanded() }}
+          >
+            <div class="flex-1 min-w-0 relative overflow-hidden">
+              <Show when={diffMode()}>
+                <div class="absolute inset-0 z-10 bg-[var(--bg)] overflow-y-auto p-5">
+                  <div class="max-w-4xl mx-auto space-y-3">
+                    <div class="flex items-center justify-between pb-2.5 border-b border-[var(--line-1)]">
+                      <div>
+                        <div class="text-[13.5px] font-semibold text-[var(--text-1)]">
+                          {bi('Inline Diff Hunk Review', 'Xem thay đổi Git Diff')}
+                        </div>
+                        <div class="text-[11.5px] font-mono text-[var(--text-3)]">
+                          {activeTabPath() || bi('Working tree diff', 'Thay đổi working tree')}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          class="btn--primary btn--sm"
+                          onClick={() => void acceptDiff()}
+                        >
+                          <Check class="w-3.5 h-3.5" />
+                          <span>{bi('Accept & Save', 'Chấp nhận & Lưu')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn--sm"
+                          onClick={rejectDiff}
+                        >
+                          {bi('Revert', 'Hoàn tác')}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn--ghost btn--icon btn--sm"
+                          onClick={() => setDiffMode(false)}
+                        >
+                          <X class="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <Show
+                      when={gitDiffPatch().trim().length > 0}
+                      fallback={
+                        <div class="card card--pad text-center text-[13px] text-[var(--text-3)]">
+                          {bi('Working copy matches HEAD for', 'Bản làm việc khớp với HEAD cho')}{' '}
+                          <code class="chip chip--mono">{activeTabPath() || bi('active file', 'tệp đang mở')}</code>{' '}
+                          ({bi('0 uncommitted diff hunks', '0 thay đổi chưa commit')}).
+                        </div>
+                      }
+                    >
+                      <DiffCard patch={gitDiffPatch()} path={activeTabPath() ?? undefined} />
+                    </Show>
                   </div>
                 </div>
-                <Show
-                  when={gitDiffPatch().trim().length > 0}
-                  fallback={
-                    <div class="p-4 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[12px] font-mono-num text-[var(--ink-muted)]">
-                      Working copy matches HEAD for {activeTabPath() || 'active file'} (0 uncommitted diff hunks).
+              </Show>
+
+              <div ref={editorHostRef} class="h-full w-full" classList={{ hidden: !activeTab() }} />
+
+              <Show when={!activeTab()}>
+                <div class="h-full flex flex-col items-center justify-center p-6 text-center">
+                  <div class="max-w-sm space-y-3">
+                    <div class="empty__icon mx-auto">
+                      <FileCode2 class="w-5 h-5 text-[var(--accent-text)]" />
                     </div>
-                  }
-                >
-                  <DiffCard patch={gitDiffPatch()} path={activeTabPath() ?? undefined} />
-                </Show>
-              </div>
-            </Show>
-            <div ref={editorHostRef} class="h-full w-full" classList={{ hidden: !activeTab() }} />
-            <Show when={!activeTab()}>
-              <div class="h-full flex items-center justify-center text-[13px] text-[var(--ink-muted)]">
-                Select a file from Explorer or ask the Chat/Builder sidebar to open or edit files.
-              </div>
+                    <div class="text-[15px] font-semibold text-[var(--text-1)]">
+                      {bi('Code Editor & Workspace', 'Trình soạn thảo & Workspace')}
+                    </div>
+                    <div class="text-[13px] text-[var(--text-2)] leading-relaxed">
+                      {bi(
+                        'Select a file from the left tree to edit in CodeMirror 6, inspect uncommitted Git diffs, or run commands in the docked ConPTY terminal.',
+                        'Chọn tệp từ cây thư mục bên trái để chỉnh sửa bằng CodeMirror 6, xem Git diff hoặc chạy lệnh trong terminal ConPTY.',
+                      )}
+                    </div>
+                    <div class="pt-2 flex flex-wrap items-center justify-center gap-1.5">
+                      <For each={['Cargo.toml', 'README.md', 'AGENTS.md']}>
+                        {(quickFile) => (
+                          <button
+                            type="button"
+                            onClick={() => void openRelativePath(quickFile)}
+                            class="btn btn--sm font-mono"
+                          >
+                            <FileCode2 class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                            <span>{quickFile}</span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+            </div>
+
+            <Show when={previewSplit() && activeTab()}>
+              {(tab) => (
+                <div class="w-1/2 border-l border-[var(--line-1)] bg-[var(--bg)] overflow-y-auto p-5">
+                  <div class="text-[11.5px] font-mono text-[var(--text-3)] pb-2 mb-3 border-b border-[var(--line-1)]">
+                    {bi('Preview', 'Xem trước')} · {tab().name}
+                  </div>
+                  <Show
+                    when={tab().name.endsWith('.html')}
+                    fallback={<div class="om-prose" innerHTML={renderRichMarkdown(tab().content)} />}
+                  >
+                    <iframe
+                      sandbox=""
+                      srcdoc={tab().content}
+                      title={bi('Live HTML Preview', 'Xem trước HTML')}
+                      class="w-full h-[72vh] rounded-[10px] border border-[var(--line-1)] bg-white"
+                    />
+                  </Show>
+                </div>
+              )}
             </Show>
           </div>
 
-          <Show when={previewSplit() && activeTab()}>
-            {(tab) => (
-              <div class="w-1/2 border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] overflow-y-auto p-4">
-                <div class="text-[11px] font-mono-num text-[var(--ink-muted)] mb-2 uppercase">
-                  Live Preview — {tab().name}
-                </div>
-                <Show
-                  when={tab().name.endsWith('.html')}
-                  fallback={<div class="omnia-prose" innerHTML={renderRichMarkdown(tab().content)} />}
-                >
-                  <iframe
-                    sandbox=""
-                    srcdoc={tab().content}
-                    class="w-full h-[70vh] rounded border border-[var(--border-subtle)] bg-white"
-                  />
-                </Show>
-              </div>
-            )}
-          </Show>
-        </div>
-
-        {/* Bottom Multi-Tab ConPTY Terminal (Theme-Synced) */}
-        <Show when={terminalOpen()}>
-          <div class="h-52 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-code)] flex flex-col">
-            <div class="h-7 px-2 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] flex items-center justify-between gap-2 text-[11px] font-mono-num">
-              <div class="flex items-center gap-1 overflow-x-auto min-w-0">
+          {/* Pane 3: Bottom-Docked (Default) Multi-Tab ConPTY Terminal */}
+          <div
+            class="bg-[var(--code-bg)] flex flex-col shrink-0 overflow-hidden"
+            classList={{
+              hidden: !terminalOpen(),
+              'flex-1': terminalExpanded(),
+              'w-[380px] lg:w-[440px] border-l border-[var(--line-1)]':
+                !terminalExpanded() && terminalDock() === 'right',
+              'h-56 border-t border-[var(--line-1)]':
+                !terminalExpanded() && terminalDock() === 'bottom',
+            }}
+          >
+            {/* PR#1 Terminal Header */}
+            <div class="h-9 px-3 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex items-center justify-between gap-2 select-none">
+              <div class="flex items-center gap-1.5 min-w-0 overflow-x-auto">
+                <span class="text-[12.5px] font-semibold text-[var(--text-1)] mr-1">Terminal</span>
                 <For each={termTabs()}>
                   {(t) => (
                     <div
                       onClick={() => setActiveTermId(t.id)}
-                      class="flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer shrink-0"
+                      class="inline-flex items-center gap-1 h-6 px-2 rounded-[5px] text-[11.5px] font-mono cursor-pointer shrink-0 transition-colors"
                       classList={{
-                        'bg-[var(--bg-elevated)] border-[var(--border-accent)] text-[var(--accent-cyan)]':
+                        'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-line)]':
                           activeTermId() === t.id,
-                        'bg-transparent border-transparent text-[var(--ink-muted)]': activeTermId() !== t.id,
+                        'text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)]':
+                          activeTermId() !== t.id,
                       }}
                     >
                       <span>{t.label}</span>
-                      <button
-                        type="button"
-                        class="hover:text-[var(--status-coral)]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void killTerminalTab(t.id);
-                        }}
-                      >
-                        <X class="w-2.5 h-2.5" />
-                      </button>
+                      <Show when={termTabs().length > 1}>
+                        <button
+                          type="button"
+                          class="text-[var(--text-3)] hover:text-[var(--text-1)]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void killTerminalTab(t.id);
+                          }}
+                        >
+                          <X class="w-2.5 h-2.5" />
+                        </button>
+                      </Show>
                     </div>
                   )}
                 </For>
                 <button
                   type="button"
-                  class="omnia-btn px-1.5 py-0.5 text-[10px]"
-                  title="New ConPTY Terminal Tab"
+                  class="btn--ghost btn--icon !w-6 !h-6"
+                  title={bi('New ConPTY Terminal session', 'Tạo phiên Terminal ConPTY mới')}
                   onClick={() => void spawnTerminalTab()}
                 >
-                  <Plus class="w-3 h-3" />
+                  <Plus class="w-3.5 h-3.5" />
                 </button>
               </div>
-              <button type="button" class="omnia-btn px-2 py-0.5 text-[10px] shrink-0" onClick={() => fitAddon?.fit()}>
-                Fit
-              </button>
+
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  class="btn--ghost btn--icon !w-6 !h-6"
+                  title={
+                    terminalDock() === 'right'
+                      ? bi('Dock terminal to bottom', 'Gắn terminal xuống dưới')
+                      : bi('Dock terminal to right', 'Gắn terminal sang phải')
+                  }
+                  onClick={() => setTerminalDock(terminalDock() === 'right' ? 'bottom' : 'right')}
+                >
+                  <Show when={terminalDock() === 'right'} fallback={<PanelRight class="w-3.5 h-3.5" />}>
+                    <PanelBottom class="w-3.5 h-3.5" />
+                  </Show>
+                </button>
+                <button
+                  type="button"
+                  class="btn--ghost btn--icon !w-6 !h-6"
+                  title={terminalExpanded() ? bi('Restore terminal size', 'Thu gọn terminal') : bi('Maximize terminal', 'Phóng to terminal')}
+                  onClick={() => setTerminalExpanded(!terminalExpanded())}
+                >
+                  <Show when={terminalExpanded()} fallback={<Maximize2 class="w-3 h-3" />}>
+                    <Minimize2 class="w-3 h-3" />
+                  </Show>
+                </button>
+                <button
+                  type="button"
+                  class="btn--ghost btn--icon !w-6 !h-6"
+                  title={bi('Close terminal panel', 'Đóng bảng terminal')}
+                  onClick={() => {
+                    setTerminalExpanded(false);
+                    setTerminalOpen(false);
+                  }}
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <div ref={termHostRef} class="flex-1 min-h-0 p-1" />
+
+            <div ref={termHostRef} class="flex-1 min-h-0 p-2 overflow-hidden" />
           </div>
-        </Show>
+        </div>
+
+        {/* Sleek 24px PR#1 IDE Footer (`path · UTF-8 · LF · git branch`) */}
+        <div class="h-6 shrink-0 border-t border-[var(--line-1)] px-3 flex items-center justify-between gap-3 text-[11px] font-mono text-[var(--text-3)] bg-[var(--surface-1)] select-none">
+          <div class="flex items-center gap-2 min-w-0 truncate">
+            <span class="truncate text-[var(--text-2)]">
+              {maskText(activeTabPath() || workspaceRoot() || 'D:\\Omnia', privacyMask())}
+            </span>
+            <span>·</span>
+            <span>UTF-8</span>
+            <span>·</span>
+            <span>LF</span>
+            <span>·</span>
+            <span class="inline-flex items-center gap-1 text-[var(--text-2)]">
+              <GitBranch class="w-3 h-3 text-[var(--accent-text)]" />
+              <span>{gitBranchName()}</span>
+            </span>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0 tabular-nums">
+            <Show when={activeTab()}>
+              <span>Ln {cursorLine()}</span>
+              <span>·</span>
+            </Show>
+            <span>
+              {openTabs.length} {bi('open', 'đang mở')}
+            </span>
+            <span>·</span>
+            <span>{termTabs().length} PTY</span>
+          </div>
+        </div>
       </div>
 
-      {/* Collapsible Chat & Agent Sidebar inside IDE Mode */}
+      {/* Collapsible Right Agent Chat Drawer (340px PR#1 .panel) */}
       <Show when={ideChatDrawerOpen()}>
-        <div
+        <aside
           data-testid="ide-chat-sidebar"
-          class="w-96 shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col min-h-0"
+          class="panel w-[340px] shrink-0"
         >
-          <div class="px-3 py-2 border-b border-[var(--border-subtle)] text-[11.5px] font-semibold flex items-center justify-between">
-            <span>Agent Sidebar (Chat / Builder / SOLO)</span>
+          <div class="panel__header">
+            <span class="text-[13px] font-semibold text-[var(--text-1)]">
+              {bi('Agent Chat', 'Trò chuyện Agent')}
+            </span>
+            <button
+              type="button"
+              class="btn--ghost btn--icon btn--sm"
+              title={bi('Hide Agent Chat drawer', 'Ẩn khung Agent Chat')}
+              onClick={() => setIdeChatDrawerOpen(false)}
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
           </div>
-          <Transcript compact={true} />
-          <Composer />
-        </div>
+          <Transcript />
+          <Composer compact />
+        </aside>
       </Show>
     </div>
   );

@@ -88,6 +88,7 @@ fn ts_language(lang: &str) -> Option<Language> {
         "javascript" => Some(tree_sitter_javascript::LANGUAGE.into()),
         "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
+        #[cfg(feature = "go-ast")]
         "go" => Some(tree_sitter_go::LANGUAGE.into()),
         #[cfg(feature = "cpp-c-ast")]
         "c" => Some(tree_sitter_c::LANGUAGE.into()),

@@ -1283,14 +1283,14 @@ def _collect_secret_scan_paths(
     raise AuditError(f"Unsupported secret_scope: {scope!r}")
 
 
-def audit_secrets(
+def _scan_repo_leaks(
     repo_root: Path,
     policy: OwnershipPolicy,
     status_entries: Sequence[GitStatusEntry],
     *,
     scope: str = "changed",
 ) -> dict[str, Any]:
-    """Scan changed/untracked (or all) text files for non-redacted secrets."""
+    """Scan changed/untracked (or all) text files for non-redacted credentials."""
     rel_paths = _collect_secret_scan_paths(repo_root, status_entries, scope=scope)
 
     files_scanned = 0
@@ -1373,6 +1373,17 @@ def audit_secrets(
         "synthetic_test_fixtures": synthetic_test_fixtures,
         "redacted_placeholders": redacted_placeholders,
     }
+
+
+def audit_secrets(
+    repo_root: Path,
+    policy: OwnershipPolicy,
+    status_entries: Sequence[GitStatusEntry],
+    *,
+    scope: str = "changed",
+) -> dict[str, Any]:
+    """Public compatibility wrapper for repository credential leak scanning."""
+    return _scan_repo_leaks(repo_root, policy, status_entries, scope=scope)
 
 
 def audit_rust_inventory(
@@ -1493,7 +1504,7 @@ def run_consolidated_audit(
         resolved_repo, policy, expected_branch=expected_branch
     )
     hygiene = audit_hygiene(resolved_repo, policy)
-    secrets = audit_secrets(
+    leak_scan = _scan_repo_leaks(
         resolved_repo, policy, status_entries, scope=secret_scope
     )
     rust_inventory = audit_rust_inventory(resolved_repo, policy)
@@ -1502,6 +1513,9 @@ def run_consolidated_audit(
     full_hyg = hygiene["full_repo"]["summary"]
     own_sum = branch_ownership["ownership_summary"]
     branch_info = branch_ownership["branch"]
+    zero_leaks_clean = bool(leak_scan["zero_secrets_clean"])
+    leak_finding_count = int(leak_scan["finding_count"])
+    synthetic_fixture_count = int(leak_scan["synthetic_test_fixture_count"])
 
     overall_gates = {
         "branch_ok": branch_info["branch_ok"],
@@ -1511,7 +1525,7 @@ def run_consolidated_audit(
         "antigravity_hygiene_strict_ok": agy_hyg["hygiene_clean_strict"],
         "full_repo_hygiene_hard_gates_ok": full_hyg["hygiene_clean_hard_gates"],
         "full_repo_hygiene_strict_ok": full_hyg["hygiene_clean_strict"],
-        "zero_secrets_ok": secrets["zero_secrets_clean"],
+        "zero_secrets_ok": zero_leaks_clean,
     }
     antigravity_ready = (
         overall_gates["branch_ok"]
@@ -1545,15 +1559,15 @@ def run_consolidated_audit(
             "antigravity_files_scanned": agy_hyg["files_scanned"],
             "full_repo_files_scanned": full_hyg["files_scanned"],
             "full_repo_trailing_whitespace_files": full_hyg["trailing_whitespace_file_count"],
-            "secret_findings": secrets["finding_count"],
-            "synthetic_test_fixtures": secrets["synthetic_test_fixture_count"],
+            "secret_findings": leak_finding_count,
+            "synthetic_test_fixtures": synthetic_fixture_count,
             "rustFiles": rust_inventory["total_rs_files"],
             "rust_crates": rust_inventory["crate_count"],
             "rust_cargo_toml": rust_inventory["total_cargo_toml"],
         },
         "branch_and_ownership": branch_ownership,
         "hygiene": hygiene,
-        "secrets": secrets,
+        "secrets": leak_scan,
         "rust_inventory": rust_inventory,
     }
 

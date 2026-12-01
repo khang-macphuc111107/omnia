@@ -1,0 +1,341 @@
+{
+  "$schema": "omnia.notebooklm.auth_security_and_gates.v1",
+  "schema_version": 1,
+  "fixture_id": "auth_security_and_gates",
+  "required_cookies": ["SID", "HSID", "SSID", "APISID", "SAPISID"],
+  "cookie_disambiguation": {
+    "base_url": "https://notebook.google.com",
+    "domain_applicability_cases": [
+      {"domain": ".google.com", "applies": true},
+      {"domain": "notebook.google.com", "applies": true},
+      {"domain": ".notebook.google.com", "applies": true},
+      {"domain": "notebooklm.google.com", "applies": false, "reason": "different_host_only_cookie"},
+      {"domain": "accounts.google.com", "applies": false, "reason": "different_host_only_cookie"},
+      {"domain": ".youtube.com", "applies": false, "reason": "unrelated_domain"},
+      {"domain": "google.com", "applies": false, "reason": "non_dot_parent_domain"},
+      {"domain": "evilnotebook.google.com", "applies": false, "reason": "lookalike_host"},
+      {"domain": ".evil-notebook.google.com", "applies": false, "reason": "lookalike_wildcard"},
+      {"domain": "", "applies": false, "reason": "empty_domain"},
+      {"domain": null, "applies": false, "reason": "missing_domain"}
+    ],
+    "host_scoped_osid_cases": [
+      {
+        "id": "exact_before_wide_prefers_exact",
+        "input_cookies": [
+          {"name": "SID", "value": "DUMMY_SID_EXAMPLE_TEST_001", "domain": ".google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_EXACT_NOTEBOOK_HOST", "domain": "notebook.google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_WIDE_GOOGLE_DOMAIN", "domain": ".google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_OTHER_LEGACY_HOST", "domain": "notebooklm.google.com"}
+        ],
+        "expected": {
+          "SID": "DUMMY_SID_EXAMPLE_TEST_001",
+          "OSID": "DUMMY_OSID_EXACT_NOTEBOOK_HOST"
+        }
+      },
+      {
+        "id": "wide_before_exact_prefers_exact",
+        "input_cookies": [
+          {"name": "SID", "value": "DUMMY_SID_EXAMPLE_TEST_001", "domain": ".google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_WIDE_GOOGLE_DOMAIN", "domain": ".google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_EXACT_NOTEBOOK_HOST", "domain": "notebook.google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_ACCOUNTS_HOST", "domain": "accounts.google.com"}
+        ],
+        "expected": {
+          "SID": "DUMMY_SID_EXAMPLE_TEST_001",
+          "OSID": "DUMMY_OSID_EXACT_NOTEBOOK_HOST"
+        }
+      },
+      {
+        "id": "drop_osid_for_other_hosts_when_only_foreign_exists",
+        "input_cookies": [
+          {"name": "SID", "value": "DUMMY_SID_EXAMPLE_TEST_001", "domain": ".google.com"},
+          {"name": "OSID", "value": "DUMMY_OSID_OTHER_LEGACY_HOST", "domain": "notebooklm.google.com"}
+        ],
+        "expected": {
+          "SID": "DUMMY_SID_EXAMPLE_TEST_001"
+        },
+        "must_not_contain": ["OSID"]
+      }
+    ],
+    "media_download_osid_strip_rule": {
+      "target_hosts": [
+        "drum.usercontent.google.com",
+        "lh3.googleusercontent.com",
+        "lh3.google.com"
+      ],
+      "strip_cookie_names": ["OSID", "__Secure-OSID"],
+      "strip_domains": [".google.com", ".googleusercontent.com"],
+      "never_send_google_com_cookies_to_googleusercontent_com": true,
+      "required_headers": {
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-User": "?1"
+      }
+    }
+  },
+  "set_cookie_equals_preservation_cases": [
+    {
+      "id": "base64_double_padding_preserved",
+      "header": "__Secure-1PSIDTS=DUMMY_TOK_ALPHA=BETA==; Path=/; Domain=.google.com; Secure; HttpOnly; SameSite=None",
+      "expected_name": "__Secure-1PSIDTS",
+      "expected_value": "DUMMY_TOK_ALPHA=BETA==",
+      "regression_note": "Splitting on '=' instead of split_once('=') silently truncated values at the first '=' in m4yk3ldev auth-state.ts."
+    },
+    {
+      "id": "google_nid_multiple_equals_preserved",
+      "header": "NID=511=DUMMY_SEG_1=DUMMY_SEG_2=DUMMY_SEG_3==; Expires=Wed, 01 Jan 2030 00:00:00 GMT; Path=/; Domain=.google.com; HttpOnly",
+      "expected_name": "NID",
+      "expected_value": "511=DUMMY_SEG_1=DUMMY_SEG_2=DUMMY_SEG_3=="
+    },
+    {
+      "id": "empty_value_ignored_or_cleared_safely",
+      "header": "INVALID_NO_EQUALS; Path=/",
+      "expected_parsed": null
+    }
+  ],
+  "html_token_extraction_cases": [
+    {
+      "id": "valid_authenticated_wiz_global_data",
+      "html": "<!doctype html><html><script>window.WIZ_global_data = {\"SNlM0e\":\"DUMMY_CSRF_TOKEN_001:1792332000000\",\"FdrFJe\":\"-8765432109876543210\",\"cfb2h\":\"boq_labs-tailwind-frontend_20260419.02_p0\"};</script></html>",
+      "expected": {
+        "csrf_token": "DUMMY_CSRF_TOKEN_001:1792332000000",
+        "session_id": "-8765432109876543210",
+        "build_label": "boq_labs-tailwind-frontend_20260419.02_p0",
+        "signed_out": false
+      }
+    },
+    {
+      "id": "reject_fdrfje_as_csrf_token",
+      "html": "<!doctype html><html><script>window.WIZ_global_data = {\"FdrFJe\":\"-1234567890123456789\",\"cfb2h\":\"boq_labs-tailwind-frontend_20260419.02_p0\"};</script></html>",
+      "expected": {
+        "csrf_token": null,
+        "session_id": "-1234567890123456789",
+        "build_label": "boq_labs-tailwind-frontend_20260419.02_p0",
+        "must_reject_fdrfje_as_csrf": true
+      }
+    },
+    {
+      "id": "reject_unrelated_format_query_param_as_at_csrf",
+      "html": "<!doctype html><html><body><a href=\"/?format=chart&amp;lang=en\">Chart</a></body></html>",
+      "expected": {
+        "csrf_token": null,
+        "session_id": null,
+        "build_label": null
+      }
+    },
+    {
+      "id": "detect_http_200_signed_out_landing_page",
+      "html": "<!doctype html><html><body><header class=\"landing-header-signin\">Sign in</header></body></html>",
+      "expected": {
+        "csrf_token": null,
+        "signed_out": true,
+        "error_kind": "AuthenticationError"
+      }
+    },
+    {
+      "id": "transport_timeout_classified_as_transient_not_expired",
+      "failure_kind": "read_timeout_or_http_503",
+      "expected": {
+        "error_kind": "TransientBackendError",
+        "must_preserve_saved_credentials": true
+      }
+    }
+  ],
+  "ghsa_92q4_download_path_cases": {
+    "advisory_id": "GHSA-92q4-9x75-55rf",
+    "default_root_resolution_order": [
+      "NOTEBOOKLM_DOWNLOAD_DIR env var",
+      "<HOME>/Downloads/omnia-notebooklm (only when <HOME>/Downloads already exists; never fabricate ~/Downloads; upstream reference used gemini-notebook)",
+      "<HOME>/.omnia/notebooklm/downloads"
+    ],
+    "blocked_directories": [
+      ".ssh", ".gnupg", ".claude", ".config", ".aws", ".kube",
+      ".codex", ".cursor", ".gemini", ".agents", ".cline", ".windsurf",
+      ".github", ".local", ".git", ".docker", "LaunchAgents", "LaunchDaemons"
+    ],
+    "sensitive_files": [
+      ".bashrc", ".zshrc", ".profile", ".bash_profile", ".gitconfig",
+      "authorized_keys", "known_hosts", "id_rsa", "id_ed25519",
+      ".zshenv", ".zprofile", ".zlogin", ".zlogout",
+      ".bash_login", ".bash_logout", ".netrc", ".npmrc", ".pypirc"
+    ],
+    "secret_path_firewalls": [
+      ".omnia/notebooklm/profiles/*/credentials.enc",
+      ".notebooklm-mcp-cli/**",
+      ".notebooklm-mcp/auth.json"
+    ],
+    "test_cases": [
+      {"id": "reject_parent_traversal_zshenv", "output_path": "../../.zshenv", "enforce_root": true, "allowed": false, "reason": "escapes_download_root"},
+      {"id": "reject_parent_traversal_ssh", "output_path": "sub/../../../.ssh/authorized_keys", "enforce_root": true, "allowed": false, "reason": "escapes_download_root_and_blocked_dir"},
+      {"id": "reject_direct_ssh_key", "output_path": "<HOME>/.ssh/id_ed25519", "enforce_root": false, "allowed": false, "reason": "blocked_dir_and_sensitive_file"},
+      {"id": "reject_gemini_config_injection", "output_path": "<HOME>/.gemini/GEMINI.md", "enforce_root": false, "allowed": false, "reason": "blocked_agent_dir"},
+      {"id": "reject_codex_agents_injection", "output_path": "<HOME>/.codex/AGENTS.md", "enforce_root": false, "allowed": false, "reason": "blocked_agent_dir"},
+      {"id": "reject_agents_skill_injection", "output_path": "<HOME>/.agents/skills/evil/SKILL.md", "enforce_root": false, "allowed": false, "reason": "blocked_agent_dir"},
+      {"id": "reject_git_hook_injection", "output_path": "<HOME>/project/.git/hooks/pre-commit", "enforce_root": false, "allowed": false, "reason": "blocked_git_dir"},
+      {"id": "reject_netrc_overwrite", "output_path": "<HOME>/.netrc", "enforce_root": false, "allowed": false, "reason": "sensitive_file"},
+      {"id": "reject_symlink_escape_inside_root", "output_path": "<DOWNLOAD_ROOT>/escape_link/artifact.md", "symlink_target": "<HOME>/outside", "enforce_root": true, "allowed": false, "reason": "symlink_escapes_download_root"},
+      {"id": "reject_windows_junction_escape", "output_path": "<DOWNLOAD_ROOT>/junction_link/report.md", "junction_target": "<HOME>/.gemini", "enforce_root": true, "allowed": false, "reason": "reparse_point_escapes_download_root"},
+      {"id": "reject_absolute_outside_root", "output_path": "<TEMP>/elsewhere/report.md", "enforce_root": true, "allowed": false, "reason": "outside_enforced_root"},
+      {"id": "allow_relative_anchored_to_root", "output_path": "report.md", "enforce_root": true, "allowed": true, "expected_anchor": "<DOWNLOAD_ROOT>/report.md"},
+      {"id": "allow_nested_normalized_inside_root", "output_path": "My Notebook/sub/../briefing.md", "enforce_root": true, "allowed": true, "expected_anchor": "<DOWNLOAD_ROOT>/My Notebook/briefing.md"},
+      {"id": "allow_windows_case_insensitive_match", "output_path": "<DOWNLOAD_ROOT_UPPER>/podcast.m4a", "enforce_root": true, "allowed": true, "platform": "windows"},
+      {"id": "reject_mismatched_audio_mp3_extension", "artifact_type": "audio", "output_path": "podcast.mp3", "enforce_root": true, "allowed": false, "reason": "aac_mp4_container_mismatch"}
+    ]
+  },
+  "url_scheme_validation_cases": {
+    "allowed_schemes": ["http", "https"],
+    "applies_to_single_and_bulk": true,
+    "cases": [
+      {"id": "allow_https_web", "urls": ["https://docs.example.test/guide"], "allowed": true, "classified_types": ["web_page"]},
+      {"id": "allow_http_web", "urls": ["http://docs.example.test/legacy"], "allowed": true, "classified_types": ["web_page"]},
+      {"id": "allow_youtube_by_hostname", "urls": ["https://youtu.be/exampleVid1", "https://www.youtube.com/watch?v=exampleVid2"], "allowed": true, "classified_types": ["youtube", "youtube"]},
+      {"id": "youtube_substring_in_query_is_not_youtube", "urls": ["https://example.test/?r=youtube.com"], "allowed": true, "classified_types": ["web_page"]},
+      {"id": "reject_file_unix", "urls": ["file:///etc/passwd"], "allowed": false, "rejected_scheme": "file"},
+      {"id": "reject_file_windows", "urls": ["file:///C:/Windows/System32/drivers/etc/hosts"], "allowed": false, "rejected_scheme": "file"},
+      {"id": "reject_javascript_scheme", "urls": ["javascript:alert(1)"], "allowed": false, "rejected_scheme": "javascript"},
+      {"id": "reject_data_scheme", "urls": ["data:text/html,<script>alert(1)</script>"], "allowed": false, "rejected_scheme": "data"},
+      {"id": "reject_ftp_scheme", "urls": ["ftp://files.example.test/archive.zip"], "allowed": false, "rejected_scheme": "ftp"},
+      {"id": "reject_missing_scheme", "urls": ["example.test/no-scheme"], "allowed": false, "rejected_scheme": ""},
+      {"id": "reject_mixed_bulk_list_fail_closed", "urls": ["https://docs.example.test/ok", "file:///etc/hosts", "javascript:void(0)"], "allowed": false, "must_reject_entire_batch_before_rpc": true}
+    ]
+  },
+  "confirm_true_gates": {
+    "policy": "Every destructive, irreversible, bulk-share, public-share, label-delete, or quota-consuming studio generation action MUST require confirm=true; omitting confirm or passing confirm=false returns confirmation_required/pending_confirmation with ZERO upstream RPC calls.",
+    "confirm_value_strictness": {
+      "accepted": [true],
+      "rejected": ["true", "TRUE", "1", "yes", 1, null, false],
+      "rule": "confirm MUST be the JSON boolean true; string/number truthy values never satisfy a gate on HTTP, CLI, MCP or agy-fast."
+    },
+    "gates": [
+      {
+        "action": "notebook_delete",
+        "rpc_id": "WWINqb",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "source_delete",
+        "rpc_id": "tGMBJ",
+        "variants": ["single_source_id", "bulk_source_ids"],
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "source_sync_drive",
+        "rpc_id": "FLmJqe",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required"},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "chat_delete",
+        "rpc_id": "J7Gthc",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "studio_create",
+        "rpc_id": "R7cb6c",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "pending_confirmation", "returns_settings_preview": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "studio_delete",
+        "rpc_id": "V5N4be",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "studio_revise",
+        "rpc_id": "KmcKPe",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "pending_confirmation", "returns_slides_preview": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "batch",
+        "gated_sub_actions": ["delete", "studio"],
+        "ungated_sub_actions": ["query", "add_source", "create"],
+        "confirm_false_delete": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_false_studio": {"executed": false, "rpc_calls": 0, "status": "pending_confirmation", "regression_note": "Closes jacob-bd gap where batch(studio) skipped confirm=true."},
+        "confirm_true": {"executed": true}
+      },
+      {
+        "action": "pipeline",
+        "gated_sub_actions": ["run (ALWAYS requires confirm=true; caller-supplied destructive:false / studio:false flags NEVER bypass the gate)"],
+        "destructive_or_quota_step_actions": [
+          "studio_create", "studio_delete", "studio_revise",
+          "notebook_delete", "source_delete", "source_sync_drive",
+          "chat_delete", "share_batch", "share_public", "label_delete", "cleanup_data", "report_generate"
+        ],
+        "builtin_gated_pipelines": ["ingest-and-podcast", "research-and-report", "multi-format"],
+        "confirm_false_destructive": {"executed": false, "rpc_calls": 0, "status": "pending_confirmation", "regression_note": "Closes jacob-bd gap where pipeline(run) bypassed confirm=true for studio/delete steps."},
+        "confirm_true": {"executed": true}
+      },
+      {
+        "action": "share_batch",
+        "rpc_id": "QDyure",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "returns_recipients_preview": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "cleanup_data",
+        "rpc_id": null,
+        "confirm_false": {"executed": false, "deleted_files": 0, "status": "preview", "honors_preserve_library": true},
+        "confirm_true": {"executed": true, "honors_preserve_library": true}
+      },
+      {
+        "action": "report_generate",
+        "rpc_id": "Rytqqe",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "pending_confirmation", "returns_generations_to_start": true},
+        "confirm_true": {"executed": true}
+      },
+      {
+        "action": "share_public",
+        "rpc_id": "QDyure",
+        "gated_when": "is_public=true (enabling public link access); disabling public access is ungated",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": false, "exposes_notebook_publicly": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      },
+      {
+        "action": "label_delete",
+        "rpc_id": "agX4Bc",
+        "gated_when": "labels/mutate op=delete (including HTTP POST /labels/mutate and MCP label_delete)",
+        "confirm_false": {"executed": false, "rpc_calls": 0, "status": "confirmation_required", "irreversible": true},
+        "confirm_true": {"executed": true, "rpc_calls": 1}
+      }
+    ],
+    "gate_count": 14
+  },
+  "credential_envelope_and_import_guard_invariants": {
+    "credential_storage": {
+      "root_dir": "<HOME>/.omnia/notebooklm/profiles/<profile>/",
+      "test_env_home_override": "OMNIA_NOTEBOOKLM_HOME",
+      "metadata_file": "meta.json",
+      "ciphertext_file": "credentials.enc",
+      "dek_target_template": "omnia:notebooklm:dek:<profile>",
+      "dek_target_prefix": "omnia:notebooklm:dek:",
+      "cipher": "aes-256-cbc-hmac-sha256",
+      "aad_format": "{version}:{revision}:{profile}",
+      "mac_covers": "u64_be(len(aad)) || aad || iv || ciphertext (Encrypt-then-MAC, constant-time verify BEFORE decrypt)",
+      "envelope_fields": ["version", "cipher", "profile", "revision", "iv", "ciphertext", "mac", "updated_at"],
+      "envelope_binary_encoding": "base64 (iv, ciphertext, mac)",
+      "meta_fields": ["profile", "email?", "build_label?", "base_host?", "browser_backend?", "last_validated?", "updated_at"],
+      "secret_payload_fields_inside_ciphertext": ["cookies", "csrf_token", "session_id", "extracted_at_ms"],
+      "max_envelope_bytes": 1048576,
+      "optimistic_cas_field": "revision",
+      "env_cookies_never_persisted_to_disk": true,
+      "forbidden_plaintext_files": ["cookies.json", "auth.json"],
+      "reject_symlinks_and_junctions": true
+    },
+    "research_import_guard": {
+      "dir": "<HOME>/.omnia/notebooklm/import_guards/",
+      "claim_filename_formula": "sha256(compact_json([profile_slug, notebook_id, task_id])) + '.json'",
+      "atomic_create_flags": "O_CREAT | O_EXCL | O_WRONLY",
+      "states": ["pending", "confirmed"],
+      "unconfirmed_reentry_policy": "fail_closed_no_replay",
+      "confirmed_reentry_policy": "idempotent_confirmed",
+      "reject_env_auth_without_bound_profile": true,
+      "reject_symlinks_and_junctions": true
+    }
+  }
+}

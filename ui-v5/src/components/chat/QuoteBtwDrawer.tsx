@@ -1,12 +1,14 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { ArrowUpRight, BookPlus, MessageSquareQuote, Plus, Send, Trash2, X } from 'lucide-solid';
+import { ArrowUp, ArrowUpRight, BookPlus, MessageSquareQuote, Plus, Trash2, X } from 'lucide-solid';
 import { api } from '@/api/client';
+import { langPref } from '@/i18n';
 import {
   activeBtwQuote,
   activeBtwThreadId,
   activeSessionId,
   btwDrawerOpen,
   btwThreads,
+  closeAuxPane,
   flashNotice,
   modelConfig,
   privacyMask,
@@ -16,18 +18,20 @@ import {
   setComposerDraft,
 } from '@/state/studio';
 import type { BtwThread } from '@/types';
-import { renderRichMarkdown } from '@/utils/markdown';
+import { handleRichMarkdownClick, renderRichMarkdown } from '@/utils/markdown';
 import { maskText } from '@/utils/privacy';
 
-export function QuoteBtwDrawer() {
+export function QuoteBtwDrawer(props: { embedded?: boolean } = {}) {
   const [question, setQuestion] = createSignal('');
+  const [isComposing, setIsComposing] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [statusNote, setStatusNote] = createSignal('');
 
+  const isVi = () => langPref() === 'vi';
   const activeThread = () => btwThreads.find((t) => t.id === activeBtwThreadId()) ?? null;
 
   createEffect(() => {
-    if (btwDrawerOpen()) {
+    if (props.embedded || btwDrawerOpen()) {
       const q = activeBtwQuote();
       if (q) {
         const scopeId = q.surface === 'notebook' ? q.notebookId || 'nb-default' : activeSessionId();
@@ -43,7 +47,7 @@ export function QuoteBtwDrawer() {
   const handleAsk = async () => {
     const qText = question().trim();
     const quote = activeBtwQuote();
-    if (!qText || !quote) return;
+    if (!qText || !quote || loading()) return;
     setLoading(true);
     setStatusNote('');
     setQuestion('');
@@ -59,7 +63,7 @@ export function QuoteBtwDrawer() {
       if (res.ok && res.data.thread) {
         setBtwThreads(btwThreads.map((t) => (t.id === res.data.thread!.id ? res.data.thread! : t)));
       } else if (!res.ok) {
-        setStatusNote(`Follow-up error (${res.error.code}): ${res.error.message}`);
+        setStatusNote(`${isVi() ? 'Hỏi tiếp' : 'Follow-up'} (${res.error.code}): ${res.error.message}`);
       }
     } else {
       const res = await api.askBtw({
@@ -93,7 +97,7 @@ export function QuoteBtwDrawer() {
               role: 'assistant',
               content: res.ok
                 ? String(res.data.answer ?? '')
-                : `Backend status (${res.error.code}): ${res.error.message}`,
+                : `Side-thread note (${res.error.code}): ${res.error.message}`,
               model: modelConfig.subagentModel,
             },
           ],
@@ -134,19 +138,18 @@ export function QuoteBtwDrawer() {
           new CustomEvent('omnia:atelier-refresh-sources', { detail: { notebookId, btwId: thread.id } }),
         );
       }
-      flashNotice('Promoted BTW side-thread to permanent Notebook Source');
+      flashNotice(isVi() ? 'Đã lưu luồng BTW vào Nguồn sổ tay' : 'Promoted BTW thread to Notebook Source');
       setStatusNote('');
     } else {
-      setStatusNote(`Promote to Source note (${res.error.code}): ${res.error.message}`);
-      flashNotice(`Promote note (${res.error.code})`);
+      setStatusNote(`Promote (${res.error.code}): ${res.error.message}`);
     }
   };
 
   const handlePromoteToComposer = (thread: BtwThread) => {
     const summary = thread.messages.map((m) => `**${m.role.toUpperCase()}**: ${m.content}`).join('\n');
     setComposerDraft(`> ${thread.quote.text}\n\n[Promoted BTW]\n${summary}\n`);
-    setBtwDrawerOpen(false);
-    flashNotice('Inserted BTW side-thread into Composer');
+    if (!props.embedded) setBtwDrawerOpen(false);
+    flashNotice(isVi() ? 'Đã chèn luồng BTW vào ô soạn thảo' : 'Inserted BTW thread into Composer');
   };
 
   const handleDeleteThread = async (thread: BtwThread) => {
@@ -164,65 +167,81 @@ export function QuoteBtwDrawer() {
     if (activeBtwThreadId() === thread.id) {
       setActiveBtwThreadId(next[0]?.id ?? null);
     }
-    flashNotice(res.ok ? 'Deleted BTW side-thread' : 'Removed BTW side-thread locally');
+    flashNotice(
+      res.ok
+        ? isVi()
+          ? 'Đã xóa luồng BTW'
+          : 'Deleted BTW thread'
+        : isVi()
+          ? 'Đã gỡ luồng BTW'
+          : 'Removed BTW thread',
+    );
   };
 
   return (
-    <Show when={btwDrawerOpen()}>
+    <Show when={props.embedded || btwDrawerOpen()}>
       <aside
         data-testid="quote-btw-drawer"
-        class="w-96 max-w-[92vw] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col"
+        class={
+          props.embedded
+            ? 'w-full h-full bg-[var(--bg)] flex flex-col min-h-0'
+            : 'w-96 max-w-[92vw] shrink-0 h-full border-l border-[var(--line-1)] bg-[var(--surface-1)] flex flex-col min-h-0'
+        }
       >
-        <div class="p-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 font-semibold text-[13px] min-w-0">
-            <MessageSquareQuote class="w-4 h-4 text-[var(--accent-amber)] shrink-0" />
-            <span class="truncate">Quote + /btw Side-Thread</span>
+        <div class="h-[44px] px-3.5 border-b border-[var(--line-1)] flex items-center justify-between gap-2 shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <MessageSquareQuote class="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+            <span class="text-[13px] font-semibold text-[var(--text-1)] truncate">
+              {isVi() ? 'Trích dẫn & BTW' : 'Quote & BTW'}
+            </span>
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              class="omnia-btn px-1.5 py-1 text-[10.5px]"
-              title="Start Fresh Side-Thread"
+              class="btn btn--ghost btn--icon btn--sm"
+              title={isVi() ? 'Mở luồng BTW mới' : 'Start fresh BTW thread'}
               onClick={() => setActiveBtwThreadId(null)}
             >
               <Plus class="w-3.5 h-3.5" />
             </button>
-            <button type="button" class="omnia-btn px-1.5 py-1" onClick={() => setBtwDrawerOpen(false)}>
+            <button
+              type="button"
+              class="btn btn--ghost btn--icon btn--sm"
+              aria-label={isVi() ? 'Đóng' : 'Close'}
+              onClick={() => (props.embedded ? closeAuxPane() : setBtwDrawerOpen(false))}
+            >
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Thread Switcher Pills */}
         <Show when={btwThreads.length > 0}>
-          <div class="px-3 py-1.5 border-b border-[var(--border-subtle)] flex items-center gap-1 overflow-x-auto bg-[var(--bg-canvas)]">
-            <For each={btwThreads}>
-              {(t, idx) => (
-                <button
-                  type="button"
-                  onClick={() => setActiveBtwThreadId(t.id)}
-                  class="px-2 py-0.5 rounded border text-[10.5px] font-mono-num shrink-0 cursor-pointer"
-                  classList={{
-                    'border-[var(--accent-amber)] bg-[var(--accent-amber-dim)] text-[var(--accent-amber)] font-semibold':
-                      activeBtwThreadId() === t.id,
-                    'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)]':
-                      activeBtwThreadId() !== t.id,
-                  }}
-                >
-                  #{idx() + 1} · {t.messages.length}m
-                </button>
-              )}
-            </For>
+          <div class="px-3.5 py-2 border-b border-[var(--line-1)] flex items-center gap-1.5 overflow-x-auto shrink-0">
+            <div class="seg" role="tablist" aria-label={isVi() ? 'Danh sách luồng BTW' : 'BTW threads'}>
+              <For each={btwThreads}>
+                {(t, idx) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeBtwThreadId() === t.id}
+                    onClick={() => setActiveBtwThreadId(t.id)}
+                    class="seg__item !h-6 !px-2 text-[11.5px] tabular-nums shrink-0"
+                  >
+                    #{idx() + 1} · {t.messages.length}
+                  </button>
+                )}
+              </For>
+            </div>
           </div>
         </Show>
 
         <Show when={activeBtwQuote()}>
           {(q) => (
-            <div class="p-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-              <div class="text-[10.5px] font-mono-num uppercase text-[var(--accent-amber)] mb-1">
-                {q().surface} quote · {q().sourceLabel || 'selection'}
+            <div class="px-4 py-3 border-b border-[var(--line-1)] bg-[var(--surface-1)] shrink-0">
+              <div class="text-[11px] font-medium text-[var(--text-3)] mb-1">
+                {q().sourceLabel || (isVi() ? 'Đoạn trích đã chọn' : 'Selected quote')}
               </div>
-              <blockquote class="text-[12px] text-[var(--ink-secondary)] border-l-2 border-[var(--accent-amber)] pl-2.5 line-clamp-4">
+              <blockquote class="text-[12.5px] text-[var(--text-2)] border-l-2 border-[var(--accent)] pl-2.5 line-clamp-4 leading-relaxed m-0">
                 {maskText(q().text, privacyMask())}
               </blockquote>
             </div>
@@ -230,100 +249,126 @@ export function QuoteBtwDrawer() {
         </Show>
 
         <Show when={statusNote()}>
-          <div class="px-3 py-1.5 border-b border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[11px] font-mono-num text-[var(--status-coral)]">
+          <div class="px-4 py-2 border-b border-[var(--line-1)] bg-[var(--danger-soft)] text-[12px] text-[var(--danger)]">
             {statusNote()}
           </div>
         </Show>
 
-        <div class="flex-1 overflow-y-auto p-3 space-y-2.5">
+        <div class="flex-1 overflow-y-auto px-4 py-3.5 space-y-4">
           <Show
             when={activeThread()}
             fallback={
-              <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[12px] text-[var(--ink-muted)]">
-                Ask a focused question below to open a non-polluting side-thread anchored to the selected quote.
+              <div class="py-6 text-[13px] text-[var(--text-3)] leading-relaxed">
+                {isVi()
+                  ? 'Đặt câu hỏi phụ xoay quanh đoạn trích dẫn mà không làm gián đoạn mạch hội thoại chính.'
+                  : 'Ask a focused side question about the quoted passage without interrupting the main conversation.'}
               </div>
             }
           >
             {(t) => (
               <>
-                <div class="flex flex-wrap items-center justify-between gap-1.5">
-                  <span class="text-[11px] font-mono-num text-[var(--ink-muted)]">
-                    Thread {t().id.slice(0, 10)} {t().promoted ? '· Promoted' : ''}
-                  </span>
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--line-1)]">
+                  <div class="flex items-center gap-1.5">
+                    <span class="chip chip--mono">{t().id.slice(0, 10)}</span>
+                    <Show when={t().promoted}>
+                      <span class="status status--ok">{isVi() ? 'Đã lưu nguồn' : 'Promoted'}</span>
+                    </Show>
+                  </div>
                   <div class="flex items-center gap-1">
                     <button
                       type="button"
                       data-testid="btw-promote-source"
-                      class="omnia-btn text-[10.5px] px-2 py-1"
-                      title="Promote side-thread discovery to permanent Notebook Source (POST /api/btw/:id/promote)"
+                      class="btn btn--ghost btn--sm"
+                      title={isVi() ? 'Lưu thành Nguồn sổ tay' : 'Promote side-thread discovery to Notebook Source'}
                       onClick={() => void handlePromoteToSource(t())}
                     >
-                      <BookPlus class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
-                      <span>Promote to Source</span>
+                      <BookPlus class="w-3.5 h-3.5 text-[var(--ok)]" />
+                      <span>{isVi() ? 'Lưu nguồn' : 'Promote'}</span>
                     </button>
                     <button
                       type="button"
-                      class="omnia-btn text-[10.5px] px-2 py-1"
-                      title="Copy summary to Main Chat Composer"
+                      class="btn btn--ghost btn--sm"
+                      title={isVi() ? 'Chèn tóm tắt vào ô soạn thảo chính' : 'Send summary to Main Composer'}
                       onClick={() => handlePromoteToComposer(t())}
                     >
-                      <ArrowUpRight class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span>Composer</span>
+                      <ArrowUpRight class="w-3.5 h-3.5" />
+                      <span>{isVi() ? 'Ô soạn' : 'Composer'}</span>
                     </button>
                     <button
                       type="button"
                       data-testid="btw-delete-thread"
-                      class="omnia-btn omnia-btn-danger px-1.5 py-1 text-[10.5px]"
-                      title="Delete BTW side-thread (DELETE /api/btw/:id)"
+                      class="btn btn--ghost btn--icon btn--sm hover:text-[var(--danger)]"
+                      title={isVi() ? 'Xóa luồng BTW' : 'Delete BTW side-thread'}
                       onClick={() => void handleDeleteThread(t())}
                     >
-                      <Trash2 class="w-3 h-3" />
+                      <Trash2 class="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-                <For each={t().messages}>
-                  {(m) => (
-                    <div
-                      class="rounded p-2.5 border text-[12.5px]"
-                      classList={{
-                        'bg-[var(--omp-user-msg-bg)] border-[var(--omp-user-msg-border)]': m.role === 'user',
-                        'bg-[var(--bg-panel)] border-[var(--border-subtle)]': m.role === 'assistant',
-                      }}
-                    >
-                      <div class="text-[10px] font-mono-num text-[var(--ink-muted)] mb-1 uppercase">
-                        {m.role} {m.model ? `· ${m.model}` : ''}
-                      </div>
-                      <div
-                        class="omnia-prose text-[12.5px]"
-                        innerHTML={renderRichMarkdown(maskText(m.content, privacyMask()))}
-                      />
-                    </div>
-                  )}
-                </For>
+
+                <div class="space-y-4">
+                  <For each={t().messages}>
+                    {(m) => (
+                      <Show
+                        when={m.role === 'user'}
+                        fallback={
+                          <div
+                            class="om-prose text-[13.5px] leading-relaxed"
+                            onClick={(e) => handleRichMarkdownClick(e, { onNotify: flashNotice })}
+                            innerHTML={renderRichMarkdown(maskText(m.content, privacyMask()))}
+                          />
+                        }
+                      >
+                        <div class="flex justify-end">
+                          <div class="max-w-[88%] px-3.5 py-2.5 rounded-[var(--r-4)] bg-[var(--surface-2)] border border-[var(--line-1)] shadow-[inset_0_1px_0_var(--highlight)] text-[var(--text-1)] text-[13px] leading-relaxed">
+                            {maskText(m.content, privacyMask())}
+                          </div>
+                        </div>
+                      </Show>
+                    )}
+                  </For>
+                </div>
               </>
             )}
           </Show>
         </div>
 
-        <div class="p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] flex gap-2">
-          <input
-            type="text"
-            placeholder="Ask a side question about this quote..."
-            value={question()}
-            onInput={(e) => setQuestion(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleAsk();
-            }}
-            class="flex-1 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2.5 py-1.5 text-[12.5px] outline-none focus:border-[var(--border-accent)]"
-          />
-          <button
-            type="button"
-            disabled={loading()}
-            onClick={() => void handleAsk()}
-            class="omnia-btn omnia-btn-primary text-[12px]"
-          >
-            <Send class="w-3.5 h-3.5" />
-          </button>
+        <div class="p-3 border-t border-[var(--line-1)] bg-[var(--surface-1)] shrink-0">
+          <div class="flex items-center gap-2 rounded-[var(--r-3)] bg-[var(--surface-2)] border border-[var(--line-2)] shadow-[inset_0_1px_0_var(--highlight)] px-3 py-1.5 transition-colors focus-within:border-[var(--accent-line)] focus-within:shadow-[inset_0_1px_0_var(--highlight),0_0_0_1px_var(--accent-line)]">
+            <input
+              type="text"
+              placeholder={
+                activeBtwQuote()
+                  ? isVi()
+                    ? 'Đặt câu hỏi phụ BTW...'
+                    : 'Ask a side question...'
+                  : isVi()
+                    ? 'Hãy chọn hoặc trích dẫn văn bản trước...'
+                    : 'Select or quote text first...'
+              }
+              value={question()}
+              onCompositionStart={() => setIsComposing(true)}
+              onCompositionEnd={() => setIsComposing(false)}
+              onInput={(e) => setQuestion(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.isComposing || isComposing() || e.keyCode === 229 || e.key === 'Process') return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleAsk();
+                }
+              }}
+              class="flex-1 min-w-0 bg-transparent border-0 text-[13px] text-[var(--text-1)] placeholder:text-[var(--text-3)] outline-none"
+            />
+            <button
+              type="button"
+              disabled={loading() || !question().trim() || !activeBtwQuote()}
+              onClick={() => void handleAsk()}
+              class="btn btn--primary btn--icon btn--sm !rounded-full shrink-0"
+              aria-label={isVi() ? 'Gửi câu hỏi BTW' : 'Send BTW question'}
+            >
+              <ArrowUp class="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </aside>
     </Show>

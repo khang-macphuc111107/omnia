@@ -2,9 +2,9 @@
 //!
 //! Ready for global Antigravity registration (`~/.gemini/config/mcp_config.json`):
 //! - Negotiates MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
-//! - Handles `roots/list` cleanly
+//! - Handles `roots/list`, `resources/list`, and `resources/read` cleanly
 //! - Accepts optional per-call `cwd` on EVERY tool (falling back to startup workspace)
-//! - Exposes 15 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
+//! - Exposes 16 compact (`<= 800 B` schema each, `< 15.5 KB` bounded output) tools with zero extra crates:
 //!   1. `omni_search_skills`
 //!   2. `omni_load_skill`
 //!   3. `graphify_query`
@@ -20,6 +20,7 @@
 //!  13. `omnia_design_audit` (WCAG 2.2 AA/AAA design token & hygiene auditor)
 //!  14. `omnia_tri_bridge` (Tri-Target bridge parity probe & 7-gate deterministic verifiers)
 //!  15. `omnia_context_kernel` (LSM context blocks, CAS task graph, hydration & skill promotion)
+//!  16. `omnia_notebook` (Google NotebookLM & Omnia Atelier fusion via loopback Studio + standalone SSOT)
 
 use crate::super_cmds::{
     activate_super_plan, activate_super_run, apply_standing_profile_patch,
@@ -75,6 +76,7 @@ pub struct McpServerContext {
     vault_global_dir: PathBuf,
     vault_override: Option<ResearchVault>,
     deep_think_override: Option<DeepThinkEngine>,
+    notebook_home_override: Option<PathBuf>,
 }
 
 fn load_skills_for_workspace(workspace: &Path) -> SkillRegistry {
@@ -101,6 +103,7 @@ impl McpServerContext {
             vault_global_dir: default_omnia_data_dir().join("research-vault"),
             vault_override: None,
             deep_think_override: None,
+            notebook_home_override: None,
         }
     }
 
@@ -110,6 +113,11 @@ impl McpServerContext {
         ctx.vault_override = Some(vault);
         ctx.deep_think_override = DeepThinkEngine::open_in_memory().ok();
         ctx
+    }
+
+    #[cfg(test)]
+    pub fn set_notebook_home_override(&mut self, dir: PathBuf) {
+        self.notebook_home_override = Some(dir);
     }
 
     fn ensure_graph(&mut self) -> Result<&WorkspaceGraphIndex> {
@@ -178,7 +186,7 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     (out, true)
 }
 
-/// Returns the 15 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
+/// Returns the 16 compact Omnia MCP tool schemas (every tool strictly `<= 800 B` serialized).
 #[must_use]
 pub fn mcp_tool_definitions() -> Value {
     json!([
@@ -394,6 +402,23 @@ pub fn mcp_tool_definitions() -> Value {
                     "receipt": { "type": "string" },
                     "expectedHeadVersion": { "type": "integer" },
                     "limit": { "type": "integer" },
+                    "cwd": { "type": "string" }
+                },
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "omnia_notebook",
+            "description": "Google NotebookLM & Omnia Atelier: auth/doctor, registry, notebooks, sources, query/chat, search(ASU5Oe), research, studio(11 types), download, notes/labels, share, usage, batch, pipeline, sync. Set confirm=true for destructive/studio ops.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string" },
+                    "notebook_id": { "type": "string" },
+                    "profile": { "type": "string" },
+                    "query": { "type": "string" },
+                    "confirm": { "type": "boolean" },
+                    "data": { "type": "object" },
                     "cwd": { "type": "string" }
                 },
                 "required": ["action"]
@@ -1287,7 +1312,7 @@ fn loopback_http_request(
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
 
     let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nAccept: application/json\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nOrigin: http://{host_header}\r\nAccept: application/json\r\nConnection: close\r\n"
     );
     if let Some(body) = body_json {
         req.push_str("Content-Type: application/json\r\n");
@@ -1363,7 +1388,17 @@ fn exec_omnia_studio_bridge(ctx: &McpServerContext, args: &Value) -> Value {
             Some(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
         ),
         "notebook" => {
-            if has_payload_keys {
+            if payload
+                .get("op")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                (
+                    "POST",
+                    "/api/v5/notebooklm/action",
+                    Some(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+                )
+            } else if has_payload_keys {
                 (
                     "POST",
                     "/api/notebooks/grounded-prompt",
@@ -1661,11 +1696,8 @@ fn exec_omnia_tri_bridge(ctx: &McpServerContext, args: &Value) -> Value {
         .to_ascii_lowercase();
     match action.as_str() {
         "status" => {
-            let rep = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(&call_ws);
-            match serde_json::to_value(&rep) {
-                Ok(val) => tool_ok_json(&json!({ "ok": true, "report": val })),
-                Err(e) => tool_err_text(&format!("omnia_tri_bridge serialize failed: {e}")),
-            }
+            let val = crate::notebook_cli::probe_enriched_tri_target_bridge(&call_ws, None);
+            tool_ok_json(&json!({ "ok": true, "report": val }))
         }
         "verify" => {
             let checks: Vec<String> = args
@@ -1936,6 +1968,150 @@ fn exec_omnia_context_kernel(call_ws: &Path, args: &Value) -> Value {
     }
 }
 
+fn exec_omnia_notebook(ctx: &McpServerContext, args: &Value) -> Value {
+    use crate::notebook_cli::{execute_notebook_action, NotebookActionRequest, ToolProfile};
+
+    let action = ctx_str_arg(args, &["action"]).unwrap_or("").to_string();
+    if action.is_empty() {
+        return tool_err_text("omnia_notebook requires a non-empty `action` string.");
+    }
+    let data = args.get("data").cloned().unwrap_or_else(|| json!({}));
+    let notebook_id = ctx_str_arg(args, &["notebook_id", "notebookId"])
+        .or_else(|| ctx_str_arg(&data, &["notebook_id", "notebookId", "id"]))
+        .map(ToString::to_string);
+    let query = ctx_str_arg(args, &["query", "q"])
+        .or_else(|| ctx_str_arg(&data, &["query", "q"]))
+        .map(ToString::to_string);
+    let confirm = args
+        .get("confirm")
+        .and_then(Value::as_bool)
+        .or_else(|| data.get("confirm").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let studio_url = ctx_str_arg(args, &["studioUrl", "studio_url"])
+        .or_else(|| ctx_str_arg(&data, &["studioUrl", "studio_url"]))
+        .map(ToString::to_string);
+
+    let explicit_tool_profile = match ctx_str_arg(&data, &["tool_profile", "toolProfile"]) {
+        Some(raw) => match ToolProfile::parse_strict(raw) {
+            Ok(tp) => Some(tp),
+            Err(e) => return tool_err_text(&format!("omnia_notebook invalid tool_profile: {e}")),
+        },
+        None => None,
+    };
+
+    let raw_profile = ctx_str_arg(args, &["profile"]);
+    let (tool_profile, account_profile) = if let Some(tp) = explicit_tool_profile {
+        (
+            Some(tp),
+            raw_profile
+                .map(ToString::to_string)
+                .or_else(|| ctx_str_arg(&data, &["account_profile", "accountProfile"]).map(ToString::to_string)),
+        )
+    } else if let Some(raw) = raw_profile {
+        if let Some(tp) = ToolProfile::try_parse(raw) {
+            (
+                Some(tp),
+                ctx_str_arg(&data, &["account_profile", "accountProfile"]).map(ToString::to_string),
+            )
+        } else {
+            (None, Some(raw.to_string()))
+        }
+    } else {
+        (
+            None,
+            ctx_str_arg(&data, &["account_profile", "accountProfile"]).map(ToString::to_string),
+        )
+    };
+
+    let req = NotebookActionRequest {
+        action,
+        notebook_id,
+        query,
+        confirm,
+        tool_profile,
+        account_profile,
+        studio_url,
+        data,
+    };
+    let outcome = execute_notebook_action(&req, ctx.notebook_home_override.as_deref());
+    if outcome.is_error {
+        let rendered =
+            serde_json::to_string_pretty(&outcome.payload).unwrap_or_else(|_| "{}".to_string());
+        tool_err_text(&rendered)
+    } else {
+        tool_ok_json(&outcome.payload)
+    }
+}
+
+fn mcp_resource_definitions() -> Value {
+    json!([
+        {
+            "uri": "notebooklm://library",
+            "name": "NotebookLM Curated Library",
+            "description": "Shared curated NotebookLM registry (aliases, tags, sync watermarks, secret-redacted).",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "notebooklm://quota",
+            "name": "NotebookLM Quota Snapshot",
+            "description": "NotebookLM EylDcb rolling/weekly compute quota and tier snapshot (secret-redacted).",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "notebooklm://registry",
+            "name": "NotebookLM Registry Alias",
+            "description": "Alias of notebooklm://library curated registry (secret-redacted).",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "notebooklm://profiles",
+            "name": "NotebookLM Profile Metadata",
+            "description": "Non-secret NotebookLM account profile metadata and active ToolProfile (0 secrets).",
+            "mimeType": "application/json"
+        }
+    ])
+}
+
+fn handle_mcp_resource_read(ctx: &McpServerContext, uri: &str) -> Result<Value, String> {
+    let trimmed = uri.trim();
+    let payload = match trimmed {
+        "notebooklm://library" | "notebooklm://registry" => {
+            crate::notebook_cli::build_library_resource_json(ctx.notebook_home_override.as_deref())
+        }
+        "notebooklm://quota" => {
+            crate::notebook_cli::build_quota_resource_json(ctx.notebook_home_override.as_deref(), None)
+        }
+        "notebooklm://profiles" => {
+            crate::notebook_cli::build_profiles_resource_json(ctx.notebook_home_override.as_deref())
+        }
+        other => {
+            if let Some(nb_id) = other.strip_prefix("notebooklm://notebook/") {
+                if nb_id.trim().is_empty() {
+                    return Err("notebooklm://notebook/{id} requires a non-empty id".to_string());
+                }
+                crate::notebook_cli::build_notebook_resource_json(
+                    ctx.notebook_home_override.as_deref(),
+                    nb_id,
+                )
+            } else {
+                return Err(format!("Unknown MCP resource URI `{other}`"));
+            }
+        }
+    };
+    let rendered = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+    let safe = redact_secrets(&rendered);
+    let (bounded, _) = truncate_utf8_bytes(&safe, MAX_PAYLOAD_BYTES);
+    Ok(json!({
+        "contents": [
+            {
+                "uri": trimmed,
+                "mimeType": "application/json",
+                "text": bounded
+            }
+        ]
+    }))
+}
+
 fn jsonrpc_ok(id: Value, result: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -1982,6 +2158,7 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                     "protocolVersion": negotiated,
                     "capabilities": {
                         "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
                         "roots": { "listChanged": false }
                     },
                     "serverInfo": {
@@ -2009,6 +2186,20 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                     ]
                 }),
             )
+        }
+        "resources/list" => jsonrpc_ok(req_id, json!({ "resources": mcp_resource_definitions() })),
+        "resources/read" => {
+            let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+                return Some(jsonrpc_err(
+                    req_id,
+                    -32602,
+                    "resources/read requires params.uri",
+                ));
+            };
+            match handle_mcp_resource_read(ctx, uri) {
+                Ok(res) => jsonrpc_ok(req_id, res),
+                Err(msg) => jsonrpc_err(req_id, -32602, &msg),
+            }
         }
         "tools/list" => jsonrpc_ok(req_id, json!({ "tools": mcp_tool_definitions() })),
         "tools/call" => {
@@ -2039,6 +2230,7 @@ pub fn handle_jsonrpc_message(ctx: &mut McpServerContext, raw: &str) -> Option<V
                     let call_ws = resolve_call_workspace(ctx, &tool_args);
                     exec_omnia_context_kernel(&call_ws, &tool_args)
                 }
+                "omnia_notebook" => exec_omnia_notebook(ctx, &tool_args),
                 other => {
                     return Some(jsonrpc_err(
                         req_id,
@@ -2190,14 +2382,14 @@ mod tests {
         let root_uri = roots["result"]["roots"][0]["uri"].as_str().unwrap();
         assert!(root_uri.starts_with("file:///"));
 
-        // 2. tools/list: exactly 15 tools, EVERY schema <= 800 B (omnia_context_kernel <= 520 B) and accepting `cwd`!
+        // 2. tools/list: exactly 16 tools, EVERY schema <= 800 B (0 oneOf) and accepting `cwd`!
         let list = handle_jsonrpc_message(
             &mut ctx,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert_eq!(
             names,
@@ -2216,7 +2408,8 @@ mod tests {
                 "omnia_os_probe",
                 "omnia_design_audit",
                 "omnia_tri_bridge",
-                "omnia_context_kernel"
+                "omnia_context_kernel",
+                "omnia_notebook"
             ]
         );
         for tool in tools {
@@ -2226,6 +2419,10 @@ mod tests {
                 serialized.len() <= 800,
                 "MCP tool `{tool_name}` schema exceeded 800 B ceiling ({} B)",
                 serialized.len()
+            );
+            assert!(
+                !serialized.contains("\"oneOf\""),
+                "MCP tool `{tool_name}` schema must contain zero oneOf"
             );
             if tool_name == "omnia_context_kernel" {
                 assert!(
@@ -2868,5 +3065,213 @@ mod tests {
 
         let _ = fs::remove_dir_all(&ws_a);
         let _ = fs::remove_dir_all(&ws_b);
+    }
+
+    #[test]
+    fn mcp_omnia_notebook_resources_studio_bridge_and_tri_bridge_v56() {
+        let ws = temp_workspace("notebook_v56");
+        let nb_home = ws.join("nb_home");
+        fs::create_dir_all(&nb_home).unwrap();
+
+        let vault = ResearchVault::open_in_memory().unwrap();
+        let mut ctx = McpServerContext::with_test_vault(&ws, vault);
+        ctx.set_notebook_home_override(nb_home.clone());
+
+        // 1. Verify omnia_notebook schema strictly <= 800 B, zero oneOf, required props present.
+        let tools_val = mcp_tool_definitions();
+        let nb_tool = tools_val
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "omnia_notebook")
+            .expect("omnia_notebook tool registered");
+        let nb_schema_str = serde_json::to_string(nb_tool).unwrap();
+        assert!(
+            nb_schema_str.len() <= 800,
+            "omnia_notebook schema too large: {} B",
+            nb_schema_str.len()
+        );
+        assert!(!nb_schema_str.contains("\"oneOf\""));
+        for prop in ["action", "confirm", "profile", "data", "cwd"] {
+            assert!(
+                nb_tool["inputSchema"]["properties"][prop].is_object(),
+                "omnia_notebook missing prop `{prop}`"
+            );
+        }
+
+        // 2. Standalone registry_upsert + registry_search + status.
+        let add_req = json!({
+            "jsonrpc": "2.0",
+            "id": 100,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_notebook",
+                "arguments": {
+                    "action": "registry_upsert",
+                    "cwd": ws.display().to_string(),
+                    "data": {
+                        "name": "Omnia Fusion Architecture",
+                        "remote_id": "22222222-2222-4222-8222-222222222222",
+                        "description": "Token sk-secret-should-redact-12345678901234567890",
+                        "aliases": ["fusion"],
+                        "topics": ["rust", "notebooklm"]
+                    }
+                }
+            }
+        });
+        let add_resp = handle_jsonrpc_message(&mut ctx, &add_req.to_string()).unwrap();
+        assert_eq!(add_resp["result"]["isError"], json!(false));
+
+        // 3. confirm=false denial gate on destructive/quota actions.
+        for gated in ["notebook_delete", "studio_create", "cleanup_data"] {
+            let deny_req = json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": "omnia_notebook",
+                    "arguments": {
+                        "action": gated,
+                        "confirm": false,
+                        "cwd": ws.display().to_string()
+                    }
+                }
+            });
+            let deny_resp = handle_jsonrpc_message(&mut ctx, &deny_req.to_string()).unwrap();
+            assert_eq!(deny_resp["result"]["isError"], json!(true), "expected confirm denial for {gated}");
+            assert!(deny_resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMATION_REQUIRED"));
+        }
+
+        // 4. ToolProfile enforcement: minimal blocks studio_create even when confirm=true.
+        let prof_deny_req = json!({
+            "jsonrpc": "2.0",
+            "id": 102,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_notebook",
+                "arguments": {
+                    "action": "studio_create",
+                    "confirm": true,
+                    "profile": "minimal",
+                    "cwd": ws.display().to_string()
+                }
+            }
+        });
+        let prof_deny_resp = handle_jsonrpc_message(&mut ctx, &prof_deny_req.to_string()).unwrap();
+        assert_eq!(prof_deny_resp["result"]["isError"], json!(true));
+        assert!(prof_deny_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("TOOL_PROFILE_BLOCKED"));
+
+        // 5. MCP resources/list and resources/read for notebooklm://library & notebooklm://quota.
+        let res_list = handle_jsonrpc_message(
+            &mut ctx,
+            r#"{"jsonrpc":"2.0","id":103,"method":"resources/list"}"#,
+        )
+        .unwrap();
+        let uris: Vec<&str> = res_list["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["uri"].as_str())
+            .collect();
+        assert!(uris.contains(&"notebooklm://library"));
+        assert!(uris.contains(&"notebooklm://quota"));
+
+        let lib_read = handle_jsonrpc_message(
+            &mut ctx,
+            r#"{"jsonrpc":"2.0","id":104,"method":"resources/read","params":{"uri":"notebooklm://library"}}"#,
+        )
+        .unwrap();
+        let lib_text = lib_read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(lib_text.contains("Omnia Fusion Architecture"));
+        assert!(!lib_text.contains("sk-secret-should-redact-12345678901234567890"));
+
+        let quota_read = handle_jsonrpc_message(
+            &mut ctx,
+            r#"{"jsonrpc":"2.0","id":105,"method":"resources/read","params":{"uri":"notebooklm://quota"}}"#,
+        )
+        .unwrap();
+        let quota_text = quota_read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(quota_text.contains("notebooklm://quota"));
+
+        // 6. omnia_studio_bridge(action: "notebook") forwards payload.op to /api/v5/notebooklm/action.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with("POST /api/v5/notebooklm/action HTTP/1.1"));
+                let body = r#"{"ok":true,"forwarded":true}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let nb_bridge_req = json!({
+            "jsonrpc": "2.0",
+            "id": 106,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_studio_bridge",
+                "arguments": {
+                    "action": "notebook",
+                    "studioUrl": format!("http://127.0.0.1:{port}"),
+                    "payload": { "op": "status" }
+                }
+            }
+        });
+        let nb_bridge_resp = handle_jsonrpc_message(&mut ctx, &nb_bridge_req.to_string()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(nb_bridge_resp["result"]["isError"], json!(false));
+        let nb_bridge_txt = nb_bridge_resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(nb_bridge_txt.contains("/api/v5/notebooklm/action"));
+        assert!(nb_bridge_txt.contains("\"forwarded\": true"));
+
+        // 7. omnia_tri_bridge reports 16 Omnia + 12 agy-fast = 28 unified MCP tools & 13th row notebooklm_fusion.
+        let tri_req = json!({
+            "jsonrpc": "2.0",
+            "id": 107,
+            "method": "tools/call",
+            "params": {
+                "name": "omnia_tri_bridge",
+                "arguments": { "action": "status", "cwd": ws.display().to_string() }
+            }
+        });
+        let tri_resp = handle_jsonrpc_message(&mut ctx, &tri_req.to_string()).unwrap();
+        assert_eq!(tri_resp["result"]["isError"], json!(false));
+        let tri_json: Value =
+            serde_json::from_str(tri_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let rep = &tri_json["report"];
+        assert_eq!(rep["omnia"]["mcpToolsCount"], json!(16));
+        assert!(rep["omnia"]["mcpTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "omnia_notebook"));
+        assert_eq!(rep["unifiedMcpToolsCount"], json!(28));
+        assert_eq!(rep["agyFastLazyMcpToolsCount"], json!(12));
+        assert!(rep["agyFast"]["mcpTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "notebook_studio"));
+        assert_eq!(rep["skillTargets"]["globalAntigravitySkillsTarget"], json!(27));
+        assert_eq!(rep["skillTargets"]["omniaWorkspaceSkillsTarget"], json!(31));
+        let matrix = rep["parityMatrix"].as_array().unwrap();
+        assert_eq!(matrix.len(), 13);
+        assert!(matrix.iter().any(|r| r["capability"] == "notebooklm_fusion"));
+
+        let _ = fs::remove_dir_all(&ws);
     }
 }

@@ -1081,7 +1081,11 @@ fn handle_design_audit(state: &Arc<StudioState>, req: &HttpRequest) -> HttpRespo
 
 fn handle_tri_target_bridge(state: &Arc<StudioState>) -> HttpResponse {
     let report = probe_tri_target_bridge(&state.config.workspace_root);
-    let report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+    let mut report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
+    crate::routes_notebooklm::enrich_tri_target_bridge_report(
+        &state.config.workspace_root,
+        &mut report_val,
+    );
     HttpResponse::ok(json!({
         "ok": true,
         "state": "online",
@@ -1920,8 +1924,30 @@ mod tests {
         assert_eq!(body["ok"], true);
         assert_eq!(body["report"]["status"], "ok");
         assert!(body["report"]["parityScore"].as_u64().unwrap() <= 100);
-        assert_eq!(body["report"]["parityMatrix"].as_array().unwrap().len(), 12);
-        assert_eq!(body["report"]["omnia"]["mcpToolsCount"], 15);
+        // 12 base rows + the honest, probe-derived 13th `notebooklm_fusion` row.
+        assert_eq!(body["report"]["parityMatrix"].as_array().unwrap().len(), 13);
+        let omnia_count = body["report"]["omnia"]["mcpToolsCount"].as_u64().unwrap();
+        assert!(omnia_count >= 15, "omnia MCP tool count must reflect a real probe or the static list");
+        let breakdown = &body["report"]["mcpToolBreakdown"];
+        assert_eq!(breakdown["omnia"].as_u64().unwrap(), omnia_count);
+        assert_eq!(
+            breakdown["totalUnified"].as_u64().unwrap(),
+            breakdown["omnia"].as_u64().unwrap() + breakdown["agyFastLazy"].as_u64().unwrap()
+        );
+        // `omnia_notebook` is never forged: it is listed iff the probe reported it.
+        let listed = body["report"]["omnia"]["mcpTools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "omnia_notebook");
+        assert_eq!(breakdown["omniaNotebookToolDetected"], listed);
+        let row = body["report"]["parityMatrix"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["capability"] == "notebooklm_fusion")
+            .expect("13th notebooklm_fusion row");
+        assert_eq!(row["omnia"], listed);
         assert!(body["report"]["agyFast"].is_object());
         assert!(body["report"]["antigravity"].is_object());
         let _ = fs::remove_dir_all(tmp);

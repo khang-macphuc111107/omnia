@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { CheckCircle2, ListOrdered, Plus, RefreshCw, ShieldCheck, X, Zap } from 'lucide-solid';
+import { CheckCircle2, Plus, RefreshCw, ShieldCheck, X, Zap } from 'lucide-solid';
 import { api } from '@/api/client';
+import { langPref } from '@/i18n';
 import {
   activeSessionId,
   enqueueAdditiveSteer,
@@ -13,13 +14,14 @@ import {
 } from '@/state/studio';
 import { maskText } from '@/utils/privacy';
 
-export function SteerQueueDrawer() {
+export function SteerQueueDrawer(props: { embedded?: boolean } = {}) {
   const [draft, setDraft] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [statusMsg, setStatusMsg] = createSignal('');
+  const isVi = () => langPref() === 'vi';
 
   createEffect(() => {
-    if (steerDrawerOpen()) {
+    if (props.embedded || steerDrawerOpen()) {
       void refreshSteerQueue();
     }
   });
@@ -30,14 +32,18 @@ export function SteerQueueDrawer() {
     setBusy(true);
     await enqueueAdditiveSteer(text, mode);
     setDraft('');
-    setStatusMsg(`Queued via ${mode.toUpperCase()} (ADDITIVE_INTAKE · token_budget: NULL)`);
+    setStatusMsg(
+      isVi()
+        ? `Đã xếp hàng (${mode} · token_budget: null)`
+        : `Queued via ${mode} (ADDITIVE_INTAKE · token_budget: null)`,
+    );
     setBusy(false);
   };
 
   const handleMarkDone = async (id: string) => {
     const res = await api.updateSteerStatus(id, 'done');
     if (res.ok) {
-      setStatusMsg(`Marked ${id.slice(0, 10)} done`);
+      setStatusMsg(isVi() ? `Đã đánh dấu hoàn tất ${id.slice(0, 10)}` : `Marked ${id.slice(0, 10)} done`);
       await refreshSteerQueue();
     } else {
       setStatusMsg(`Status update note (${res.error.code}): ${res.error.message}`);
@@ -48,8 +54,15 @@ export function SteerQueueDrawer() {
     setBusy(true);
     const res = await api.reconcileSteer(activeSessionId());
     if (res.ok) {
-      setStatusMsg(String(res.data.summary ?? 'Steer queue reconciled with active deliverables'));
-      flashNotice('Steer queue reconciled');
+      setStatusMsg(
+        String(
+          res.data.summary ??
+            (isVi()
+              ? 'Đã đối soát hàng đợi điều hướng với tác vụ hiện tại'
+              : 'Steer queue reconciled with active deliverables'),
+        ),
+      );
+      flashNotice(isVi() ? 'Đã đối soát hàng đợi điều hướng' : 'Steer queue reconciled');
       await refreshSteerQueue();
     } else {
       setStatusMsg(`Reconcile note (${res.error.code}): ${res.error.message}`);
@@ -58,93 +71,113 @@ export function SteerQueueDrawer() {
   };
 
   return (
-    <Show when={steerDrawerOpen()}>
-      <aside
+    <Show when={props.embedded || steerDrawerOpen()}>
+      <div
         data-testid="steer-queue-drawer"
-        class="w-96 max-w-[92vw] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col"
+        class={
+          props.embedded
+            ? 'flex-1 min-h-0 h-full bg-[var(--surface-1)] flex flex-col overflow-hidden'
+            : 'panel w-96 max-w-[92vw] shrink-0 h-full overflow-hidden'
+        }
       >
-        <div class="p-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 font-semibold text-[13px] min-w-0">
-            <ListOrdered class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
-            <span class="truncate">Steer Queue (ADDITIVE_INTAKE)</span>
+        <Show when={!props.embedded}>
+          <div class="panel__header">
+            <span class="text-[14px] font-semibold text-[var(--text-1)] truncate">
+              {isVi() ? 'Hàng đợi điều hướng' : 'Steer queue'}
+            </span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="btn btn--ghost btn--icon btn--sm"
+                title={isVi() ? 'Làm mới hàng đợi' : 'Refresh Steer Queue'}
+                aria-label={isVi() ? 'Làm mới hàng đợi' : 'Refresh Steer Queue'}
+                onClick={() => void refreshSteerQueue()}
+              >
+                <RefreshCw class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--icon btn--sm"
+                aria-label={isVi() ? 'Đóng hàng đợi điều hướng' : 'Close Steer Queue'}
+                onClick={() => setSteerDrawerOpen(false)}
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
           </div>
-          <div class="flex items-center gap-1 shrink-0">
+        </Show>
+
+        <div class="panel__section !py-2.5 !flex-row items-center justify-between text-[12px]">
+          <span class="chip chip--mono">token_budget = null</span>
+          <div class="flex items-center gap-1.5">
             <button
               type="button"
-              class="omnia-btn px-1.5 py-1"
-              title="Refresh Steer Queue"
+              class="btn btn--ghost btn--icon btn--sm"
+              title={isVi() ? 'Làm mới hàng đợi' : 'Refresh Steer Queue'}
+              aria-label={isVi() ? 'Làm mới hàng đợi' : 'Refresh Steer Queue'}
               onClick={() => void refreshSteerQueue()}
             >
               <RefreshCw class="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              class="omnia-btn px-1.5 py-1"
-              onClick={() => setSteerDrawerOpen(false)}
+              disabled={busy()}
+              class="btn btn--sm"
+              onClick={() => void handleReconcile()}
             >
-              <X class="w-3.5 h-3.5" />
+              <ShieldCheck class="w-3.5 h-3.5" />
+              <span>{isVi() ? 'Đối soát' : 'Reconcile'}</span>
             </button>
           </div>
         </div>
 
-        <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between text-[11px] font-mono-num">
-          <span class="text-[var(--status-emerald)]">token_budget: NULL (Unbounded)</span>
-          <button
-            type="button"
-            disabled={busy()}
-            class="omnia-btn px-2 py-0.5 text-[10.5px]"
-            onClick={() => void handleReconcile()}
-          >
-            <ShieldCheck class="w-3 h-3 text-[var(--accent-cyan)]" />
-            <span>Reconcile</span>
-          </button>
-        </div>
-
         <Show when={statusMsg()}>
-          <div class="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-dim)] text-[11px] font-mono-num text-[var(--accent-cyan)]">
+          <div class="px-4 py-2 border-b border-[var(--line-1)] text-[11.5px] font-mono text-[var(--accent-text)] bg-[var(--surface-2)]">
             {statusMsg()}
           </div>
         </Show>
 
-        <div class="flex-1 overflow-y-auto p-3 space-y-2">
+        <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-2.5">
           <Show
             when={steerQueue.length > 0}
             fallback={
-              <div class="p-4 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[12px] text-[var(--ink-muted)] text-center">
-                No queued additive steers yet. Add follow-up requirements below without interrupting or dropping active work.
+              <div class="py-8 text-[12.5px] text-[var(--text-3)] text-center leading-relaxed">
+                {isVi()
+                  ? 'Chưa có chỉ thị điều hướng nào. Thêm chỉ thị bổ sung bên dưới mà không ngắt công việc đang chạy.'
+                  : 'New instructions are queued without cancelling current work. Add follow-up prompts below.'}
               </div>
             }
           >
             <For each={steerQueue}>
               {(item, idx) => (
-                <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-1.5 text-[12px]">
-                  <div class="flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
-                    <span class="text-[var(--accent-cyan)] font-semibold">
+                <div class="card p-3 flex flex-col gap-2 text-[12.5px]">
+                  <div class="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span class="font-mono text-[var(--text-3)]">
                       #{idx() + 1} · {item.mode}
                     </span>
                     <span
-                      class="omnia-badge"
-                      classList={{
-                        'text-[var(--status-emerald)]': item.status === 'done' || item.status === 'reconciled',
-                        'text-[var(--accent-amber)]': item.status === 'queued' || item.status === 'active',
-                      }}
+                      class={
+                        item.status === 'done' || item.status === 'reconciled'
+                          ? 'status status--ok'
+                          : 'status status--accent'
+                      }
                     >
                       {item.status}
                     </span>
                   </div>
-                  <div class="text-[var(--ink-primary)] whitespace-pre-wrap break-words">
+                  <div class="text-[var(--text-1)] whitespace-pre-wrap break-words leading-snug">
                     {maskText(item.prompt, privacyMask())}
                   </div>
-                  <div class="flex items-center justify-between text-[10.5px] font-mono-num text-[var(--ink-muted)] pt-1 border-t border-[var(--border-subtle)]">
-                    <span>budget: NULL</span>
+                  <div class="flex items-center justify-between text-[11.5px] font-mono text-[var(--text-3)] pt-0.5">
+                    <span>budget: null</span>
                     <Show when={item.status !== 'done'}>
                       <button
                         type="button"
-                        class="omnia-btn px-2 py-0.5 text-[10.5px]"
+                        class="btn btn--ghost btn--sm !h-6 text-[11.5px]"
                         onClick={() => void handleMarkDone(item.id)}
                       >
-                        <CheckCircle2 class="w-3 h-3 text-[var(--status-emerald)]" />
-                        <span>Complete</span>
+                        <CheckCircle2 class="w-3 h-3 text-[var(--ok)]" />
+                        <span>{isVi() ? 'Hoàn tất' : 'Complete'}</span>
                       </button>
                     </Show>
                   </div>
@@ -154,36 +187,47 @@ export function SteerQueueDrawer() {
           </Show>
         </div>
 
-        <div class="p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-2">
+        <div class="panel__section !border-b-0 border-t border-[var(--line-1)]">
           <textarea
             rows={2}
-            placeholder="Append additive steer prompt (never cancels unfinished work)..."
+            placeholder={
+              isVi()
+                ? 'Thêm chỉ thị bổ sung (không làm rơi tác vụ dở dang)...'
+                : 'Append additive steer prompt (never drops unfinished work)...'
+            }
             value={draft()}
             onInput={(e) => setDraft(e.currentTarget.value)}
-            class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] outline-none focus:border-[var(--border-accent)] resize-none"
+            onKeyDown={(e) => {
+              if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void handleEnqueue('queue');
+              }
+            }}
+            class="textarea text-[12.5px] resize-none"
           />
           <div class="flex items-center gap-2">
             <button
               type="button"
               disabled={busy() || !draft().trim()}
-              class="omnia-btn omnia-btn-primary flex-1 justify-center text-[11.5px]"
+              class="btn btn--primary flex-1"
               onClick={() => void handleEnqueue('queue')}
             >
               <Plus class="w-3.5 h-3.5" />
-              <span>Add to Queue</span>
+              <span>{isVi() ? 'Thêm vào hàng đợi' : 'Add to queue'}</span>
             </button>
             <button
               type="button"
               disabled={busy() || !draft().trim()}
-              class="omnia-btn text-[11.5px]"
+              class="btn"
               onClick={() => void handleEnqueue('steer')}
             >
-              <Zap class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
-              <span>Steer Now</span>
+              <Zap class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              <span>{isVi() ? 'Điều hướng ngay' : 'Steer now'}</span>
             </button>
           </div>
         </div>
-      </aside>
+      </div>
     </Show>
   );
 }

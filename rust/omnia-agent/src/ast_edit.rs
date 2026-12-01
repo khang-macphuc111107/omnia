@@ -20,6 +20,7 @@ pub enum AstLang {
     JavaScript,
     TypeScript,
     Tsx,
+    #[cfg(feature = "go-ast")]
     Go,
     #[cfg(feature = "cpp-c-ast")]
     C,
@@ -37,6 +38,7 @@ impl AstLang {
             "js" | "jsx" | "javascript" | "mjs" | "cjs" => Some(Self::JavaScript),
             "ts" | "typescript" | "mts" | "cts" => Some(Self::TypeScript),
             "tsx" => Some(Self::Tsx),
+            #[cfg(feature = "go-ast")]
             "go" | "golang" => Some(Self::Go),
             #[cfg(feature = "cpp-c-ast")]
             "c" => Some(Self::C),
@@ -61,6 +63,7 @@ impl AstLang {
             Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            #[cfg(feature = "go-ast")]
             Self::Go => tree_sitter_go::LANGUAGE.into(),
             #[cfg(feature = "cpp-c-ast")]
             Self::C => tree_sitter_c::LANGUAGE.into(),
@@ -78,6 +81,7 @@ impl AstLang {
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
             Self::Tsx => "tsx",
+            #[cfg(feature = "go-ast")]
             Self::Go => "go",
             #[cfg(feature = "cpp-c-ast")]
             Self::C => "c",
@@ -157,6 +161,7 @@ fn parse_pattern_node(lang: AstLang, pattern: &str) -> Result<(String, HashMap<S
             sanitized.clone(),
             format!("function __omnia_pat__() {{ {sanitized}; }}"),
         ],
+        #[cfg(feature = "go-ast")]
         AstLang::Go => vec![
             sanitized.clone(),
             format!("package p\nfunc __omnia_pat__() {{ {sanitized} }}"),
@@ -570,6 +575,7 @@ mod tests {
             (AstLang::JavaScript, "export function f(x) { return x + 1; }\n"),
             (AstLang::TypeScript, "export function f(x: number): number { return x + 1; }\n"),
             (AstLang::Tsx, "export const C = () => <div>ok</div>;\n"),
+            #[cfg(feature = "go-ast")]
             (AstLang::Go, "package main\nfunc f(x int) int { return x + 1 }\n"),
             #[cfg(feature = "cpp-c-ast")]
             (AstLang::C, "int f(int x) { return x + 1; }\n"),

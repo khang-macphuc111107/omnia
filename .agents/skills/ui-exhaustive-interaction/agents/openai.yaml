@@ -1,0 +1,4 @@
+interface:
+  display_name: "Exhaustive UI Interaction & Desktop QA"
+  short_description: "40-layer exhaustive UI interaction, desktop CDP/UIA & QA"
+  default_prompt: "Use $ui-exhaustive-interaction to thoroughly explore, exercise, and verify desktop or web UIs across all 40 interaction layers, capture frame bursts and computed styles, and inspect Dark/Light parity without disrupting OS focus."

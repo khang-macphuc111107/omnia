@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 mod mcp_server;
+mod notebook_cli;
 mod super_cmds;
 mod tui;
 
@@ -315,6 +316,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "notebook" => match notebook_cli::run_notebook_cmd(&args[1..]) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("omnia notebook error: {}", redact_secrets(&format!("{e:#}")));
+                ExitCode::FAILURE
+            }
+        },
         "arena" => match run_arena_cmd(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -383,6 +392,7 @@ USAGE:
   omnia bridge [--cwd <dir>] [--json]
   omnia verify [path] [--checks all|preservation,contrast,tokens,secrets,skill-doctor,slop,hygiene] [--cwd <dir>] [--json]
   omnia context <status|hydrate|compress|decompress|search|task-add|task-claim|task-done|decision|promote-check> [opts] [--cwd <dir>] [--json]
+  omnia notebook <status|doctor|auth|registry|search|list|get|create|add|upload|ask|research|studio|download|sync|quota|overrides|profile> [--json] [--confirm] [--profile <minimal|standard|full>]
   omnia rewind --workspace <dir> --turn <n> [--session <id>] [--preview]
   omnia net [--dns] [--proxy] [--all] [--full|--exhaustive] [--single-stream] [--radar] [--trace <host>] [--custom-dns <ip>] [--custom-host <host>] [--monitor] [--offline] [--json] [--privacy-mask]
   omnia speedtest [--quick | --standard | --exhaustive | --full] [--single-stream] [--url <override>] [--json] [--privacy-mask]
@@ -2028,7 +2038,7 @@ fn run_skills_cmd(args: &[String]) -> Result<()> {
 fn run_mcp_cmd(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, per-call cwd) exposing 15 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc\n  - omnia_omni_search\n  - omnia_os_probe\n  - omnia_design_audit\n  - omnia_tri_bridge\n  - omnia_context_kernel"
+            "Usage: omnia --mcp [--workspace <dir>]\n\nStarts the global-ready stdio JSON-RPC 2.0 MCP server (2025-11-25..2024-11-05, roots/list, resources/list, resources/read, per-call cwd) exposing 16 compact tools:\n  - omni_search_skills\n  - omni_load_skill (< 15.5 KB safe ceiling)\n  - graphify_query\n  - rag_search\n  - omnia_super_engine\n  - omnia_deep_think\n  - omnia_net_lab\n  - omnia_studio_bridge\n  - omnia_artifact_inspect\n  - omnia_calc\n  - omnia_omni_search\n  - omnia_os_probe\n  - omnia_design_audit\n  - omnia_tri_bridge\n  - omnia_context_kernel\n  - omnia_notebook\nResources: notebooklm://library, notebooklm://quota, notebooklm://registry, notebooklm://profiles"
         );
         return Ok(());
     }
@@ -3498,60 +3508,73 @@ fn run_bridge_cmd(args: &[String]) -> Result<()> {
     }
     let cwd = resolve_workspace_arg(args);
     let json_out = args.iter().any(|a| a == "--json");
-    let report = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(&cwd);
+    let report = notebook_cli::probe_enriched_tri_target_bridge(&cwd, None);
     if json_out {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
     println!(
-        "Omnia Tri-Target Bridge [{}] | Parity Score: {}/100",
-        report.status, report.parity_score
+        "Omnia Tri-Target Bridge [{}] | Parity Score: {}/100 | Unified MCP: {} (16 Omnia + 12 agy-fast lazy)",
+        report["status"].as_str().unwrap_or("ok"),
+        report["parityScore"].as_u64().unwrap_or(0),
+        report["unifiedMcpToolsCount"].as_u64().unwrap_or(28)
     );
     println!(
-        "  Omnia       : {} skills | {} MCP tools | profile={} (alwaysOn={} swarm={}) | lessons={}",
-        report.omnia.workspace_skills_count,
-        report.omnia.mcp_tools_count,
-        report.omnia.user_profile_present,
-        report.omnia.user_profile_always_on,
-        report.omnia.max_concurrent_swarm,
-        report.omnia.global_lessons_count
+        "  Omnia       : {} skills (target {}) | {} MCP tools | profile={} (alwaysOn={} swarm={}) | lessons={}",
+        report["omnia"]["workspaceSkillsCount"].as_u64().unwrap_or(0),
+        report["skillTargets"]["omniaWorkspaceSkillsTarget"].as_u64().unwrap_or(31),
+        report["omnia"]["mcpToolsCount"].as_u64().unwrap_or(16),
+        report["omnia"]["userProfilePresent"].as_bool().unwrap_or(false),
+        report["omnia"]["userProfileAlwaysOn"].as_bool().unwrap_or(false),
+        report["omnia"]["maxConcurrentSwarm"].as_u64().unwrap_or(0),
+        report["omnia"]["globalLessonsCount"].as_u64().unwrap_or(0)
     );
     println!(
         "  agy-fast    : installed={} ver={} | hooks={} | lazyMcp={} ({} tools) | vault={} ({} skills) | shield={}",
-        report.agy_fast.installed,
-        report.agy_fast.version.as_deref().unwrap_or("-"),
-        report.agy_fast.hooks_count,
-        report.agy_fast.mcp_lazy_mode,
-        report.agy_fast.mcp_tools_parity_count,
-        report.agy_fast.omni_vault_present,
-        report.agy_fast.omni_vault_skills_count,
-        report.agy_fast.shield.stop_hook_shield_enabled
+        report["agyFast"]["installed"].as_bool().unwrap_or(false),
+        report["agyFast"]["version"].as_str().unwrap_or("-"),
+        report["agyFast"]["hooksCount"].as_u64().unwrap_or(0),
+        report["agyFast"]["mcpLazyMode"].as_bool().unwrap_or(false),
+        report["agyFast"]["mcpToolsParityCount"].as_u64().unwrap_or(0),
+        report["agyFast"]["omniVaultPresent"].as_bool().unwrap_or(false),
+        report["agyFast"]["omniVaultSkillsCount"].as_u64().unwrap_or(0),
+        report["agyFast"]["shield"]["stopHookShieldEnabled"].as_bool().unwrap_or(false)
     );
     println!(
-        "  Antigravity : cli={} | mcpServers={} | plugins={}/{} enabled | globalSkills={} | slash={}",
-        report.antigravity.agy_cli_on_path,
-        report.antigravity.global_mcp_servers.len(),
-        report.antigravity.plugins_enabled,
-        report.antigravity.plugins_total,
-        report.antigravity.global_skills_count,
-        report.antigravity.slash_skills_present.len()
+        "  Antigravity : cli={} | mcpServers={} | plugins={}/{} enabled | globalSkills={} (target {}) | slash={}",
+        report["antigravity"]["agyCliOnPath"].as_bool().unwrap_or(false),
+        report["antigravity"]["globalMcpServers"].as_array().map_or(0, Vec::len),
+        report["antigravity"]["pluginsEnabled"].as_u64().unwrap_or(0),
+        report["antigravity"]["pluginsTotal"].as_u64().unwrap_or(0),
+        report["antigravity"]["globalSkillsCount"].as_u64().unwrap_or(0),
+        report["skillTargets"]["globalAntigravitySkillsTarget"].as_u64().unwrap_or(27),
+        report["antigravity"]["slashSkillsPresent"].as_array().map_or(0, Vec::len)
     );
-    println!("  Capability Matrix ({} rows):", report.parity_matrix.len());
-    for row in &report.parity_matrix {
+    let rows = report["parityMatrix"].as_array().cloned().unwrap_or_default();
+    println!("  Capability Matrix ({} rows):", rows.len());
+    for row in &rows {
         println!(
             "    {:<34} | Omnia:{} | agy-fast:{} | agy:{} | {}",
-            row.capability,
-            if row.omnia { "Y" } else { "-" },
-            if row.agy_fast { "Y" } else { "-" },
-            if row.antigravity { "Y" } else { "-" },
-            row.notes
+            row["capability"].as_str().unwrap_or("-"),
+            if row["omnia"].as_bool().unwrap_or(false) { "Y" } else { "-" },
+            if row["agyFast"].as_bool().unwrap_or(false) { "Y" } else { "-" },
+            if row["antigravity"].as_bool().unwrap_or(false) { "Y" } else { "-" },
+            row["notes"].as_str().unwrap_or("")
         );
     }
-    for gap in report.gaps.iter().take(6) {
-        println!("  gap         : {gap}");
+    if let Some(gaps) = report["gaps"].as_array() {
+        for gap in gaps.iter().take(6) {
+            if let Some(g) = gap.as_str() {
+                println!("  gap         : {g}");
+            }
+        }
     }
-    for rec in report.recommendations.iter().take(6) {
-        println!("  rec         : {rec}");
+    if let Some(recs) = report["recommendations"].as_array() {
+        for rec in recs.iter().take(6) {
+            if let Some(r) = rec.as_str() {
+                println!("  rec         : {r}");
+            }
+        }
     }
     Ok(())
 }
@@ -5071,6 +5094,35 @@ mod tests {
             &ws_str
         ]))
         .unwrap());
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn cli_v560_notebook_and_enriched_bridge_work_hermetically() {
+        let ws = env::temp_dir().join(format!(
+            "omnia_cli_v560_nb_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        let fake_home = ws.join("home");
+        fs::create_dir_all(&fake_home).unwrap();
+
+        let enriched = notebook_cli::probe_enriched_tri_target_bridge(&ws, Some(&fake_home));
+        assert_eq!(enriched["omnia"]["mcpToolsCount"], json!(16));
+        assert_eq!(enriched["unifiedMcpToolsCount"], json!(28));
+        assert_eq!(enriched["agyFastLazyMcpToolsCount"], json!(12));
+        assert_eq!(enriched["parityMatrixRows"], json!(13));
+        assert!(enriched["parityMatrix"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["capability"] == "notebooklm_fusion"));
+        assert_eq!(enriched["skillTargets"]["globalAntigravitySkillsTarget"], json!(27));
+        assert_eq!(enriched["skillTargets"]["omniaWorkspaceSkillsTarget"], json!(31));
+
+        // Help flag succeeds cleanly with zero network/disk writes.
+        assert!(notebook_cli::run_notebook_cmd(&["--help".to_string()]).unwrap());
 
         let _ = fs::remove_dir_all(&ws);
     }

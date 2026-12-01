@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -21,9 +21,10 @@ pub const DEFAULT_COLD_VAULT_PATHS: &[&str] = &[
 ];
 
 /// Resolves default external Cold Vault paths including dynamic `USERPROFILE`/`HOME` plugin vaults.
+/// Prioritizes the live `agy-fast/omni-vault` (1,116+ synced skills) over archival snapshots.
 #[must_use]
 pub fn default_cold_vault_paths() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = DEFAULT_COLD_VAULT_PATHS.iter().map(PathBuf::from).collect();
+    let mut out: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         out.push(
             PathBuf::from(home)
@@ -34,6 +35,7 @@ pub fn default_cold_vault_paths() -> Vec<PathBuf> {
                 .join("omni-vault"),
         );
     }
+    out.extend(DEFAULT_COLD_VAULT_PATHS.iter().map(PathBuf::from));
     out
 }
 
@@ -465,6 +467,20 @@ const VN_EN_SYNONYMS: &[(&str, &[&str])] = &[
     ("so ghi chu", &["notebook", "atelier", "grounding", "citation", "source"]),
     ("bieu do", &["visualization", "chart", "plot", "figure", "matplotlib"]),
     ("bai bao", &["manuscript", "writing", "paper", "scientific", "literature", "citation"]),
+    ("kien thuc nen tang", &["learning", "pedagogy", "spiral", "curriculum", "first", "principles", "feynman", "theory", "foundations"]),
+    ("can ban", &["learning", "pedagogy", "spiral", "foundations", "theory", "feynman", "worked", "examples"]),
+    ("ly thuyet", &["learning", "pedagogy", "theory", "first", "principles", "concept", "math", "intuition"]),
+    ("hoc tap", &["learning", "pedagogy", "active", "recall", "fsrs", "spaced", "repetition", "bloom", "study"]),
+    ("tu hoc", &["learning", "pedagogy", "curriculum", "roadmap", "active", "recall", "fsrs", "reading"]),
+    ("giao trinh", &["learning", "pedagogy", "textbook", "curriculum", "spiral", "reading", "condenser"]),
+    ("nghien cuu khoa hoc", &["academic", "research", "literature", "prisma", "hypothesis", "experimental", "peer", "review", "citation"]),
+    ("tong quan tai lieu", &["literature", "synthesis", "matrix", "systematic", "prisma", "snowballing", "survey", "taxonomy"]),
+    ("luan van", &["thesis", "capstone", "academic", "research", "latex", "defense", "rebuttal"]),
+    ("thiet ke giao dien", &["ui", "ux", "design", "direction", "anti", "slop", "impeccable", "typography", "oklch", "layout", "motion"]),
+    ("ai slop", &["ui", "anti", "slop", "impeccable", "banlist", "aesthetic", "typography", "refactoring", "critique"]),
+    ("tham my", &["ui", "aesthetic", "direction", "typography", "oklch", "minimalist", "editorial", "impeccable"]),
+    ("kien truc he thong", &["system", "architecture", "c4", "ddd", "hexagonal", "rfc", "adr", "distributed", "resilience", "storage"]),
+    ("viet tai lieu", &["diataxis", "technical", "writing", "minto", "pyramid", "coauthoring", "typst", "mermaid", "editorial"]),
 ];
 
 /// Legacy skill alias resolver (`L1461`, `L1555`).
@@ -1034,14 +1050,48 @@ impl SkillRegistry {
         };
 
         let mut vault_matches = Vec::new();
+        let mut dynamic_cutoff_count = 0usize;
         if include_vault && !query.trim().is_empty() {
             let direct = tokenize_folded(query);
             let expanded = expand_skill_query_terms(query);
             let alias = resolve_skill_alias(query).to_ascii_lowercase();
             let vault = self.cold_vault_entries();
-            let mut sparse_scored: Vec<(f64, ColdVaultEntry)> = Vec::new();
-            let mut dense_scored: Vec<(f32, ColdVaultEntry)> = Vec::new();
+
+            // Full-corpus dense distribution statistics (mean, std) for calibrated Z-score normalization
+            let (dense_mu, dense_sigma, has_dense_corpus) = if !dense_map.is_empty() {
+                let mut sum = 0.0_f64;
+                let mut sum_sq = 0.0_f64;
+                let mut cnt = 0usize;
+                for &cos in dense_map.values() {
+                    if cos.is_finite() {
+                        let x = f64::from(cos);
+                        sum += x;
+                        sum_sq += x * x;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 1 {
+                    let mu = sum / cnt as f64;
+                    let var = ((sum_sq / cnt as f64) - mu * mu).max(0.0);
+                    (mu, var.sqrt().max(0.045), true)
+                } else {
+                    (0.20, 0.08, false)
+                }
+            } else {
+                (0.0, 1.0, false)
+            };
+
+            #[inline]
+            fn sigmoid(x: f64) -> f64 {
+                1.0 / (1.0 + (-x.clamp(-20.0, 20.0)).exp())
+            }
+
+            let mut sparse_scored: Vec<(f64, usize, ColdVaultEntry)> = Vec::new();
+            let mut dense_scored: Vec<(f32, f64, ColdVaultEntry)> = Vec::new();
             let mut by_slug: HashMap<String, ColdVaultEntry> = HashMap::with_capacity(vault.len());
+            let mut sparse_map: HashMap<String, (f64, usize)> = HashMap::new();
+            let mut dense_z_map: HashMap<String, (f32, f64)> = HashMap::new();
+            let mut cat_strong: HashMap<String, usize> = HashMap::new();
 
             for entry in vault {
                 let slug_f = fold_vietnamese_ascii(&entry.slug);
@@ -1052,61 +1102,193 @@ impl SkillRegistry {
                     entry.focus,
                     entry.canonical_artifacts.join(" ")
                 ));
-                let mut sc = if slug_f == alias { 10.0 } else { 0.0 };
+                let bag_words: HashSet<&str> = bag
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|w| w.len() >= 2)
+                    .collect();
+                let slug_words: HashSet<&str> = slug_f
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|w| w.len() >= 2)
+                    .collect();
+                let mut sc = if slug_f == alias { 12.0 } else { 0.0 };
+                let mut matched_toks = 0usize;
                 for tok in &expanded {
-                    if slug_f.contains(tok.as_str()) {
+                    if slug_words.contains(tok.as_str()) {
                         sc += if direct.contains(tok) { 3.5 } else { 2.0 };
-                    } else if bag.contains(tok.as_str()) {
+                        matched_toks += 1;
+                    } else if bag_words.contains(tok.as_str()) {
                         sc += if direct.contains(tok) { 1.8 } else { 0.9 };
+                        matched_toks += 1;
                     }
                 }
                 if sc > 0.0 {
-                    sparse_scored.push((sc, entry.clone()));
+                    sparse_map.insert(entry.slug.clone(), (sc, matched_toks));
+                    sparse_scored.push((sc, matched_toks, entry.clone()));
                 }
                 if let Some(&cos) = dense_map.get(&entry.slug) {
-                    if cos.is_finite() && cos > 0.15 {
-                        dense_scored.push((cos, entry.clone()));
+                    if cos.is_finite() {
+                        let z = if has_dense_corpus {
+                            (f64::from(cos) - dense_mu) / dense_sigma
+                        } else {
+                            0.0
+                        };
+                        dense_z_map.insert(entry.slug.clone(), (cos, z));
+                        if cos >= 0.28 {
+                            dense_scored.push((cos, z, entry.clone()));
+                        }
+                        if (cos >= 0.36 && z >= 1.85) || (sc >= 4.0 && cos >= 0.32 && z >= 1.45) {
+                            *cat_strong.entry(entry.category_id.clone()).or_insert(0) += 1;
+                        }
                     }
+                } else if !has_dense_corpus && sc >= 5.0 {
+                    *cat_strong.entry(entry.category_id.clone()).or_insert(0) += 1;
                 }
                 by_slug.insert(entry.slug.clone(), entry);
             }
-            sparse_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
-            if dense_scored.is_empty() {
-                for (sc, e) in sparse_scored.into_iter().take(cap) {
-                    vault_matches.push(json!({
-                        "entry": e,
-                        "score": (sc * 100.0).round() / 100.0,
-                    }));
+
+            sparse_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.slug.cmp(&b.2.slug)));
+            dense_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.slug.cmp(&b.2.slug)));
+
+            let sparse_ranks: HashMap<String, usize> = sparse_scored
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, e))| (e.slug.clone(), i + 1))
+                .collect();
+            let dense_ranks: HashMap<String, usize> = dense_scored
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, e))| (e.slug.clone(), i + 1))
+                .collect();
+
+            const K_RRF: f64 = 30.0;
+            let rrf_max = 1.0 / (K_RRF + 1.0);
+            let cov_denom = (expanded.len().clamp(1, 3)) as f64;
+
+            // Calibrated fusion across union of sparse + dense candidates
+            let mut cand_slugs: BTreeSet<String> = BTreeSet::new();
+            for s in sparse_ranks.keys() {
+                cand_slugs.insert(s.clone());
+            }
+            for s in dense_ranks.keys() {
+                cand_slugs.insert(s.clone());
+            }
+
+            let mut ranked: Vec<(f64, f32, f64, ColdVaultEntry)> = Vec::with_capacity(cand_slugs.len());
+            for slug in cand_slugs {
+                let Some(entry) = by_slug.remove(&slug) else {
+                    continue;
+                };
+                let (sp, matched_toks) = sparse_map.get(&slug).copied().unwrap_or((0.0, 0));
+                let (cos, z) = dense_z_map.get(&slug).copied().unwrap_or((0.0, 0.0));
+                let is_exact_alias = fold_vietnamese_ascii(&slug) == alias;
+
+                let mut rrf = 0.0_f64;
+                if has_dense_corpus {
+                    if let Some(&dr) = dense_ranks.get(&slug) {
+                        rrf += 0.56 / (K_RRF + dr as f64);
+                    }
+                    if let Some(&sr) = sparse_ranks.get(&slug) {
+                        rrf += 0.44 / (K_RRF + sr as f64);
+                    }
+                } else if let Some(&sr) = sparse_ranks.get(&slug) {
+                    rrf += 1.0 / (K_RRF + sr as f64);
                 }
-            } else {
-                dense_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
-                let sparse_ranks: HashMap<String, usize> = sparse_scored
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, e))| (e.slug.clone(), i + 1))
-                    .collect();
-                let dense_ranks: HashMap<String, usize> = dense_scored
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, e))| (e.slug.clone(), i + 1))
-                    .collect();
-                let fused = rrf_fuse_ranks(&sparse_ranks, &dense_ranks, 60.0);
-                let mut ranked: Vec<(f64, ColdVaultEntry)> = fused
-                    .into_iter()
-                    .filter_map(|(slug, rrf)| by_slug.remove(&slug).map(|e| (rrf, e)))
-                    .collect();
-                ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
-                for (rrf, e) in ranked.into_iter().take(cap) {
-                    vault_matches.push(json!({
-                        "entry": e,
-                        "score": (rrf * 10_000.0).round() / 10_000.0,
-                    }));
+                let p_rrf = (rrf / rrf_max).clamp(0.0, 1.0);
+
+                let p_dense = if has_dense_corpus && cos > 0.0 {
+                    let p_abs = sigmoid((f64::from(cos) - 0.36) / 0.072);
+                    let p_z = sigmoid((z - 2.0) / 0.85);
+                    (0.58 * p_abs + 0.42 * p_z).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let p_sparse = if sp > 0.0 {
+                    let s_sat = sp / (sp + 6.0);
+                    let cov = (matched_toks as f64 / cov_denom).min(1.0);
+                    (s_sat * (0.45 + 0.55 * cov)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let agreement = if !has_dense_corpus || is_exact_alias {
+                    1.0
+                } else if cos < 0.28 || z < 1.05 {
+                    0.16
+                } else if cos < 0.34 && z < 1.85 {
+                    let t = ((f64::from(cos) - 0.28) / 0.06).clamp(0.0, 1.0);
+                    0.35 + 0.45 * t
+                } else if cos >= 0.36 && z >= 2.0 && sp > 0.0 {
+                    1.08
+                } else {
+                    1.0
+                };
+                let cat_peers = cat_strong.get(&entry.category_id).copied().unwrap_or(0);
+                let b_cat = if agreement >= 0.78 {
+                    if cat_peers >= 3 {
+                        0.065
+                    } else if cat_peers == 2 {
+                        0.035
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                let calibrated = if is_exact_alias {
+                    (0.85 + 0.14 * p_dense).clamp(0.85, 0.99)
+                } else if has_dense_corpus {
+                    ((0.50 * p_dense + 0.28 * p_sparse + 0.22 * p_rrf) * agreement + b_cat)
+                        .clamp(0.0, 0.98)
+                } else {
+                    (0.72 * p_sparse + 0.28 * p_rrf + b_cat).clamp(0.0, 0.98)
+                };
+                if calibrated >= 0.15 {
+                    ranked.push(((calibrated * 10_000.0).round() / 10_000.0, cos, (z * 100.0).round() / 100.0, entry));
                 }
+            }
+
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.3.slug.cmp(&b.3.slug)));
+
+            // Compute dynamic adaptive cutoff count (5..=10 elbow recommendation) while returning up to `cap`
+            if let Some(&(top_sc, _, _, _)) = ranked.first() {
+                if top_sc >= 0.45 {
+                    let rel_core = (top_sc * 0.58).max(0.42);
+                    let rel_tail = (top_sc * 0.64).max(0.45);
+                    let mut prev = top_sc;
+                    for (i, &(sc, cos, z, _)) in ranked.iter().take(cap.min(10)).enumerate() {
+                        if i == 0 {
+                            dynamic_cutoff_count = 1;
+                            prev = sc;
+                            continue;
+                        }
+                        let drop = prev - sc;
+                        if dynamic_cutoff_count < 5 {
+                            if sc < rel_core || (drop >= 0.22 && sc < 0.50) {
+                                break;
+                            }
+                        } else if sc < rel_tail || drop >= 0.14 || (has_dense_corpus && (cos < 0.35 || z < 1.65)) {
+                            break;
+                        }
+                        dynamic_cutoff_count += 1;
+                        prev = sc;
+                    }
+                }
+            }
+
+            for (sc, cos, z, e) in ranked.into_iter().take(cap) {
+                vault_matches.push(json!({
+                    "entry": e,
+                    "score": sc,
+                    "calibratedConfidence": sc,
+                    "denseCosine": (f64::from(cos) * 10_000.0).round() / 10_000.0,
+                    "denseZScore": z,
+                }));
             }
         }
         json!({
             "query": query,
             "m2vEnabled": m2v_enabled,
+            "calibrated": true,
+            "dynamicCutoffCount": dynamic_cutoff_count,
             "matches": active_matches.iter().map(SkillMatch::to_json).collect::<Vec<_>>(),
             "hybridMatches": hybrid_matches.iter().map(HybridSkillMatch::to_json).collect::<Vec<_>>(),
             "vaultMatches": vault_matches,

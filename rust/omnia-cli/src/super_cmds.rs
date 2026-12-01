@@ -1711,6 +1711,14 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "proceed",
             "profile",
             "inspect",
+            "calc",
+            "search",
+            "os-probe",
+            "design-audit",
+            "bridge",
+            "verify",
+            "context",
+            "notebook",
             "arena",
             "rewind",
             "--mcp",
@@ -1726,7 +1734,14 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "omnia_deep_think",
             "omnia_net_lab",
             "omnia_studio_bridge",
-            "omnia_artifact_inspect"
+            "omnia_artifact_inspect",
+            "omnia_calc",
+            "omnia_omni_search",
+            "omnia_os_probe",
+            "omnia_design_audit",
+            "omnia_tri_bridge",
+            "omnia_context_kernel",
+            "omnia_notebook"
         ],
         "studioBridgeRoutes": [
             "/api/v5/super/status",
@@ -1742,7 +1757,9 @@ pub fn build_cli_unified_capabilities(workspace: &Path) -> Value {
             "/api/v5/network/snapshot",
             "/api/v5/network/radar",
             "/api/v5/network/traceroute",
-            "/api/v5/network/monitor"
+            "/api/v5/network/monitor",
+            "/api/v5/notebooklm/status",
+            "/api/v5/notebooklm/action"
         ],
         "skills": {
             "activeCount": doc.total_skills,
@@ -1794,7 +1811,7 @@ pub fn format_super_capability_manifest(caps: &Value, mode: &str) -> String {
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_else(load_standing_user_profile);
     let mut manifest = format!(
-        "[OMNIA SUPER CAPABILITY MANIFEST]\n{mode_rules}\nInventory: {crates_n} crates | 9 MCP tools | {active_skills} active + {vault_skills} Cold Vault skills | {plugins_n} plugins | {mcp_n} local MCP configs | agy-fast bridge={agy}\nLanes: swarm-32, boost, teamwork, goal-persistence, learn-3way, auto-proceed, deep-think, deep-research, computer-use(studio-bridge), browser-cdp, atelier-notebook, omnidrive-pro, network-lab, artifact-inspect."
+        "[OMNIA SUPER CAPABILITY MANIFEST]\n{mode_rules}\nInventory: {crates_n} crates | 16 MCP tools | {active_skills} active + {vault_skills} Cold Vault skills | {plugins_n} plugins | {mcp_n} local MCP configs | agy-fast bridge={agy}\nLanes: swarm-32, boost, teamwork, goal-persistence, learn-3way, auto-proceed, deep-think, deep-research, computer-use(studio-bridge), browser-cdp, atelier-notebook, notebooklm-fusion, omnidrive-pro, network-lab, artifact-inspect."
     );
     if let Some(dna_tail) = format_standing_user_dna_tail(&profile) {
         manifest.push('\n');
@@ -2737,7 +2754,7 @@ mod tests {
         });
         let manifest = format_super_capability_manifest(&caps, "super_run");
         assert!(manifest.contains("<omnia_user_dna"));
-        assert!(manifest.contains("9 MCP tools"));
+        assert!(manifest.contains("16 MCP tools"));
 
         // Turning alwaysOn=false suppresses tail injection cleanly
         apply_standing_profile_kv(&mut prof, "alwaysOn", "false").unwrap();

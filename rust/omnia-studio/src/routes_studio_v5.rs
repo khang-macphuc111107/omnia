@@ -69,6 +69,9 @@ pub fn is_known_v5_route(path: &str) -> bool {
     if crate::routes_observatory_v5::is_known_route(path) {
         return true;
     }
+    if crate::routes_notebooklm::is_known_route(path) {
+        return true;
+    }
     matches!(
         path,
         "/api/events"
@@ -184,6 +187,10 @@ pub async fn dispatch_v5_route(state: &Arc<StudioState>, req: &HttpRequest) -> O
     }
 
     if let Some(resp) = crate::routes_atelier_drive_v5::dispatch(state, req).await {
+        return Some(resp);
+    }
+
+    if let Some(resp) = crate::routes_notebooklm::dispatch(state, req).await {
         return Some(resp);
     }
 

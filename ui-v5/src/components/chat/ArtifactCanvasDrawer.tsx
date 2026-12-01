@@ -1,31 +1,25 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  AlertTriangle,
+  ArrowUp,
   ArrowUpDown,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Code2,
   Columns2,
   Copy,
   Download,
   Eye,
-  FileCode2,
   GitCompare,
-  History,
   Maximize2,
   Minimize2,
   RefreshCw,
-  RotateCcw,
   Save,
   Search,
-  Send,
-  Sparkles,
   Table,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-solid';
+import { langPref } from '@/i18n';
 import { handleRichMarkdownClick, renderRichMarkdown } from '@/utils/markdown';
 import { downloadTextFile } from '@/utils/privacy';
 
@@ -64,16 +58,6 @@ interface DiffLine {
 const OFFLINE_IFRAME_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:;";
 
-const KIND_LABELS: Record<CanvasArtifact['kind'], string> = {
-  html: 'HTML',
-  svg: 'SVG',
-  mermaid: 'MERMAID',
-  markdown: 'MARKDOWN',
-  code: 'CODE',
-  csv: 'CSV',
-  json: 'JSON',
-};
-
 const CODE_LANG_EXT: Record<string, string> = {
   typescript: 'ts',
   ts: 'ts',
@@ -107,27 +91,17 @@ const CODE_LANG_EXT: Record<string, string> = {
   mermaid: 'mmd',
 };
 
-const REFINE_PRESETS = [
-  { label: 'Polish layout', prompt: 'Improve visual hierarchy, spacing, and contrast while keeping everything self-contained.' },
-  { label: 'Fix bugs', prompt: 'Audit for edge cases or syntax issues and fix any defects cleanly.' },
-  { label: 'Add interactivity', prompt: 'Add useful client-side interactivity and keyboard ergonomics with zero external dependencies.' },
-  { label: 'Simplify', prompt: 'Make this cleaner, more concise, and easier to read without losing functionality.' },
-];
-
 let mermaidLib: typeof import('mermaid').default | null = null;
 let canvasMermaidSeq = 0;
 
-function readActiveThemeSurface(): { bg: string; fg: string; light: boolean } {
+function readActiveThemeSurface(): { bg: string; fg: string } {
   if (typeof document === 'undefined') {
-    return { bg: '#111621', fg: '#F2F5FA', light: false };
+    return { bg: '#0E0F11', fg: '#EDEDEF' };
   }
-  const theme = document.documentElement.getAttribute('data-theme') || 'obsidian';
-  const light = theme === 'alabaster';
   const cs = getComputedStyle(document.documentElement);
   return {
-    bg: cs.getPropertyValue('--bg-panel').trim() || (light ? '#FFFFFF' : '#111621'),
-    fg: cs.getPropertyValue('--ink-primary').trim() || (light ? '#11141C' : '#F2F5FA'),
-    light,
+    bg: cs.getPropertyValue('--bg').trim() || '#0E0F11',
+    fg: cs.getPropertyValue('--text-1').trim() || '#EDEDEF',
   };
 }
 
@@ -148,7 +122,7 @@ function buildSandboxedHtmlDoc(raw: string): string {
     '<meta charset="utf-8">',
     cspMeta,
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    `<style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:14px;background:${surface.bg};color:${surface.fg};font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5;}</style>`,
+    `<style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:16px;background:${surface.bg};color:${surface.fg};font-family:"Segoe UI Variable Text","Be Vietnam Pro",system-ui,-apple-system,sans-serif;line-height:1.55;}</style>`,
     '</head>',
     '<body>',
     raw,
@@ -159,8 +133,9 @@ function buildSandboxedHtmlDoc(raw: string): string {
 
 function buildSandboxedSvgDoc(raw: string, zoomPct: number, lightCanvas: boolean): string {
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_IFRAME_CSP}">`;
-  const bg = lightCanvas ? '#F8F9FA' : '#0E131D';
-  const fg = lightCanvas ? '#11141C' : '#F2F5FA';
+  const surface = readActiveThemeSurface();
+  const bg = lightCanvas ? '#FFFFFF' : surface.bg;
+  const fg = lightCanvas ? '#17171A' : surface.fg;
   const scale = Math.max(0.25, Math.min(3, zoomPct / 100));
   return [
     '<!doctype html>',
@@ -276,7 +251,7 @@ function parseJsonToTable(raw: string): ParsedTableData {
     for (const key of ['rows', 'items', 'data', 'records', 'results', 'entries']) {
       if (Array.isArray(rec[key]) && (rec[key] as unknown[]).length > 0) {
         listCandidate = rec[key] as unknown[];
-        sourceNote = `Extracted array from ".${key}"`;
+        sourceNote = `Array ".${key}"`;
         break;
       }
     }
@@ -289,19 +264,14 @@ function parseJsonToTable(raw: string): ParsedTableData {
           Array.isArray(v) ? `array(${v.length})` : v === null ? 'null' : typeof v,
           stringifyCell(v),
         ]),
-        note: 'Object key/value view',
       };
     }
   } else {
-    return {
-      columns: ['Value'],
-      rows: [[stringifyCell(parsed)]],
-      note: 'Scalar JSON value',
-    };
+    return { columns: ['Value'], rows: [[stringifyCell(parsed)]] };
   }
 
   if (listCandidate.length === 0) {
-    return { columns: ['Index', 'Value'], rows: [], note: 'Empty JSON array' };
+    return { columns: ['Index', 'Value'], rows: [], note: 'Empty array' };
   }
 
   const hasObjects = listCandidate.some((item) => item !== null && typeof item === 'object' && !Array.isArray(item));
@@ -336,7 +306,6 @@ function computeLineDiff(beforeText: string, afterText: string): { lines: DiffLi
   const m = a.length;
   const n = b.length;
 
-  // Bounded DP fallback for very large files so UI stays responsive
   if (m * n > 160000) {
     const lines: DiffLine[] = [];
     let added = 0;
@@ -452,7 +421,7 @@ async function hydrateCanvasMermaid(container: HTMLElement): Promise<void> {
       el.innerHTML = svg;
       el.dataset.rendered = 'true';
     } catch {
-      // Keep clean source fallback
+      // Keep source fallback
     }
   }
 }
@@ -461,8 +430,9 @@ export function ArtifactCanvasDrawer(props: {
   open: boolean;
   artifact: CanvasArtifact | null;
   onClose: () => void;
-  onUpdateContent: (content: string, label?: string) => void;
-  onAskRefine: (instruction: string, currentContent: string) => void;
+  onUpdateContent?: (next: string, label?: string) => void;
+  onAskRefine?: (instruction: string, currentContent: string) => void;
+  embedded?: boolean;
 }) {
   const [activeTab, setActiveTab] = createSignal<DrawerTab>('preview');
   const [expanded, setExpanded] = createSignal(false);
@@ -473,13 +443,13 @@ export function ArtifactCanvasDrawer(props: {
   const [lastArtifactId, setLastArtifactId] = createSignal<string | null>(null);
   const [lastSyncedContent, setLastSyncedContent] = createSignal<string>('');
   const [refineInput, setRefineInput] = createSignal('');
+  const [isComposing, setIsComposing] = createSignal(false);
   const [copied, setCopied] = createSignal(false);
   const [statusNote, setStatusNote] = createSignal('');
   const [iframeRefreshSeq, setIframeRefreshSeq] = createSignal(0);
   const [svgZoom, setSvgZoom] = createSignal(100);
   const [svgLightBg, setSvgLightBg] = createSignal(false);
 
-  // Table state for csv/json preview
   const [tableFilter, setTableFilter] = createSignal('');
   const [sortCol, setSortCol] = createSignal<number | null>(null);
   const [sortDir, setSortDir] = createSignal<'asc' | 'desc'>('asc');
@@ -488,13 +458,14 @@ export function ArtifactCanvasDrawer(props: {
   let markdownHostRef: HTMLDivElement | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const isVi = () => langPref() === 'vi';
+
   const notify = (msg: string) => {
     setStatusNote(msg);
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => setStatusNote(''), 2200);
   };
 
-  // Build normalized version timeline merging parent artifact versions with local snapshots
   const versions = createMemo<ArtifactVersion[]>(() => {
     const art = props.artifact;
     if (!art) return [];
@@ -508,14 +479,13 @@ export function ArtifactCanvasDrawer(props: {
       }
       return merged;
     }
-    const base: ArtifactVersion[] = [{ label: 'Initial', content: art.content, ts: Date.now() }];
+    const base: ArtifactVersion[] = [{ label: 'v1', content: art.content, ts: Date.now() }];
     for (const lv of localVersions()) {
       if (lv.content !== art.content) base.push(lv);
     }
     return base;
   });
 
-  // Synchronize draft & version index when opening a new artifact or receiving new external content
   createEffect(() => {
     const art = props.artifact;
     if (!art) {
@@ -572,25 +542,25 @@ export function ArtifactCanvasDrawer(props: {
     const art = props.artifact;
     if (!art) return;
     const current = draft();
-    const label = `Edit v${versions().length + 1}`;
+    const label = `v${versions().length + 1}`;
     const nextVer: ArtifactVersion = { label, content: current, ts: Date.now() };
     setLocalVersions((prev) => [...prev, nextVer]);
     setLastSyncedContent(current);
-    props.onUpdateContent(current, label);
+    props.onUpdateContent?.(current, label);
     const nextIdx = versions().length - 1;
     setSelectedVersionIdx(Math.max(0, nextIdx));
     setDiffBaseIdx(Math.max(0, nextIdx - 1));
-    notify(`Saved ${label}`);
+    notify(isVi() ? `Đã lưu ${label}` : `Saved ${label}`);
   };
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(draft());
       setCopied(true);
-      notify('Copied artifact to clipboard');
-      setTimeout(() => setCopied(false), 1600);
+      notify(isVi() ? 'Đã sao chép tạo phẩm' : 'Copied artifact');
+      setTimeout(() => setCopied(false), 1500);
     } catch {
-      notify('Clipboard unavailable');
+      notify(isVi() ? 'Bảng nhớ tạm không khả dụng' : 'Clipboard unavailable');
     }
   };
 
@@ -600,35 +570,32 @@ export function ArtifactCanvasDrawer(props: {
     const ext = downloadExtension(art);
     const filename = `${sanitizeFilename(art.title)}.${ext}`;
     downloadTextFile(filename, draft(), downloadMime(ext));
-    notify(`Downloaded ${filename}`);
+    notify(isVi() ? `Đã lưu ${filename}` : `Saved ${filename}`);
   };
 
   const handleFormatJson = () => {
     try {
       const formatted = JSON.stringify(JSON.parse(draft()), null, 2);
       setDraft(formatted);
-      notify('Formatted JSON');
+      notify(isVi() ? 'Đã định dạng JSON' : 'Formatted JSON');
     } catch (err) {
-      notify(`JSON syntax error: ${err instanceof Error ? err.message : 'invalid'}`);
+      notify(`JSON error: ${err instanceof Error ? err.message : 'invalid'}`);
     }
   };
 
-  const handleRefineSubmit = (customInstruction?: string) => {
-    const inst = (customInstruction ?? refineInput()).trim();
+  const handleRefineSubmit = () => {
+    const inst = refineInput().trim();
     if (!inst) return;
-    props.onAskRefine(inst, draft());
-    if (!customInstruction) setRefineInput('');
-    notify('Sent refinement request to Omnia');
+    props.onAskRefine?.(inst, draft());
+    setRefineInput('');
+    notify(isVi() ? 'Đã gửi yêu cầu tinh chỉnh' : 'Sent refinement prompt');
   };
 
-  // Preview computations
   const previewMarkdownHtml = createMemo(() => {
     const art = props.artifact;
     if (!art) return '';
     const text = draft();
-    if (art.kind === 'markdown') {
-      return renderRichMarkdown(text);
-    }
+    if (art.kind === 'markdown') return renderRichMarkdown(text);
     if (art.kind === 'mermaid') {
       const fenced = /^\s*(?:```|~~~)mermaid/i.test(text) ? text : `\`\`\`mermaid\n${text}\n\`\`\``;
       return renderRichMarkdown(fenced);
@@ -714,13 +681,7 @@ export function ArtifactCanvasDrawer(props: {
     const safeBase = Math.max(0, Math.min(diffBaseIdx(), Math.max(0, list.length - 1)));
     const baseText = list[safeBase]?.content ?? '';
     const currText = draft();
-    return {
-      baseLabel: `v${safeBase + 1}${list[safeBase]?.label ? ` · ${list[safeBase].label}` : ''}`,
-      currLabel: isDirty()
-        ? `v${selectedVersionIdx() + 1} (unsaved draft)`
-        : `v${selectedVersionIdx() + 1}${activeVersion()?.label ? ` · ${activeVersion()?.label}` : ''}`,
-      ...computeLineDiff(baseText, currText),
-    };
+    return computeLineDiff(baseText, currText);
   });
 
   const renderPreviewPane = () => {
@@ -729,56 +690,51 @@ export function ArtifactCanvasDrawer(props: {
 
     if (art.kind === 'html' || art.kind === 'svg') {
       return (
-        <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-          <div class="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-1.5 text-[11px] min-w-0">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="omnia-badge text-[var(--status-emerald)]">Sandboxed CSP · Offline</span>
-              <span class="font-mono-num text-[var(--ink-muted)] truncate">
-                {art.kind === 'html' ? 'sandbox="allow-scripts"' : `SVG ${svgZoom()}%`}
-              </span>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
+        <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+          <div class="px-3 py-1.5 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-3)]">
+            <span class="chip !h-[20px] !text-[11px]">
+              {isVi() ? 'Xem trước hộp cát (CSP)' : 'Sandboxed Preview'}
+            </span>
+            <div class="flex items-center gap-1">
               <Show when={art.kind === 'svg'}>
                 <button
                   type="button"
-                  class="omnia-btn px-1.5 py-0.5 text-[10.5px]"
-                  title="Zoom out"
+                  class="btn btn--ghost btn--icon btn--sm"
+                  title={isVi() ? 'Thu nhỏ' : 'Zoom out'}
                   onClick={() => setSvgZoom((z) => Math.max(50, z - 25))}
                 >
-                  <ZoomOut class="w-3 h-3" />
+                  <ZoomOut class="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  class="omnia-btn px-1.5 py-0.5 text-[10.5px] font-mono-num"
-                  title="Reset zoom"
+                  class="btn btn--ghost btn--sm font-mono tabular-nums"
                   onClick={() => setSvgZoom(100)}
                 >
                   {svgZoom()}%
                 </button>
                 <button
                   type="button"
-                  class="omnia-btn px-1.5 py-0.5 text-[10.5px]"
-                  title="Zoom in"
+                  class="btn btn--ghost btn--icon btn--sm"
+                  title={isVi() ? 'Phóng to' : 'Zoom in'}
                   onClick={() => setSvgZoom((z) => Math.min(250, z + 25))}
                 >
-                  <ZoomIn class="w-3 h-3" />
+                  <ZoomIn class="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  class="omnia-btn px-1.5 py-0.5 text-[10.5px]"
-                  title="Toggle SVG backdrop"
+                  class="btn btn--ghost btn--sm"
                   onClick={() => setSvgLightBg((v) => !v)}
                 >
-                  {svgLightBg() ? 'Dark BG' : 'Light BG'}
+                  {svgLightBg() ? (isVi() ? 'Nền tối' : 'Dark') : (isVi() ? 'Nền sáng' : 'Light')}
                 </button>
               </Show>
               <button
                 type="button"
-                class="omnia-btn px-1.5 py-0.5 text-[10.5px]"
-                title="Reload preview"
+                class="btn btn--ghost btn--icon btn--sm"
+                title={isVi() ? 'Tải lại xem trước' : 'Reload preview'}
                 onClick={() => setIframeRefreshSeq((n) => n + 1)}
               >
-                <RefreshCw class="w-3 h-3" />
+                <RefreshCw class="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -787,7 +743,7 @@ export function ArtifactCanvasDrawer(props: {
             title={`Sandboxed ${art.kind.toUpperCase()} preview: ${art.title}`}
             sandbox="allow-scripts"
             srcdoc={sandboxedSrcDoc()}
-            class="flex-1 w-full min-h-[260px] border-0 bg-[var(--bg-panel)]"
+            class="flex-1 w-full min-h-[240px] border-0 bg-[var(--bg)]"
           />
         </div>
       );
@@ -795,271 +751,190 @@ export function ArtifactCanvasDrawer(props: {
 
     if (art.kind === 'csv' || art.kind === 'json') {
       const table = parsedTable();
-      const rows = filteredSortedRows();
       return (
-        <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-          <div class="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div class="flex items-center gap-1.5 flex-1 min-w-[140px]">
-              <Search class="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+        <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+          <div class="px-3 py-2 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex flex-wrap items-center justify-between gap-2">
+            <div class="relative flex-1 min-w-[140px]">
+              <Search class="w-3.5 h-3.5 text-[var(--text-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={tableFilter()}
                 onInput={(e) => setTableFilter(e.currentTarget.value)}
-                placeholder="Filter rows..."
-                class="w-full min-w-0 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2 py-1 text-[11.5px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-accent)]"
+                placeholder={isVi() ? 'Lọc dòng...' : 'Filter rows...'}
+                class="input !h-7 !pl-8 text-[12px]"
               />
             </div>
-            <div class="flex items-center gap-1.5 shrink-0 text-[11px] font-mono-num">
-              <span class="text-[var(--ink-muted)]">
-                {rows.length}/{table.rows.length} rows · {table.columns.length} cols
-              </span>
-              <Show when={art.kind === 'json'}>
-                <div class="omp-segmented">
-                  <button
-                    type="button"
-                    aria-pressed={jsonViewMode() === 'table'}
-                    onClick={() => setJsonViewMode('table')}
-                    class="!px-2 !py-0.5 !text-[10.5px]"
-                  >
-                    Table
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={jsonViewMode() === 'formatted'}
-                    onClick={() => setJsonViewMode('formatted')}
-                    class="!px-2 !py-0.5 !text-[10.5px]"
-                  >
-                    JSON
-                  </button>
-                </div>
-              </Show>
-            </div>
+            <Show when={art.kind === 'json'}>
+              <div class="seg">
+                <button
+                  type="button"
+                  aria-pressed={jsonViewMode() === 'table'}
+                  onClick={() => setJsonViewMode('table')}
+                  class="seg__item !h-6 !px-2 text-[11.5px]"
+                >
+                  <Table class="w-3 h-3" />
+                  <span>{isVi() ? 'Bảng' : 'Table'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={jsonViewMode() === 'formatted'}
+                  onClick={() => setJsonViewMode('formatted')}
+                  class="seg__item !h-6 !px-2 text-[11.5px]"
+                >
+                  <Code2 class="w-3 h-3" />
+                  <span>JSON</span>
+                </button>
+              </div>
+            </Show>
           </div>
 
-          <Show when={table.error}>
-            <div class="m-2.5 p-2.5 rounded border border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[11.5px] text-[var(--status-coral)] flex items-start gap-2">
-              <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
-              <span class="font-mono-num break-all">{table.error}</span>
-            </div>
-          </Show>
-
           <Show
-            when={art.kind === 'json' && jsonViewMode() === 'formatted'}
+            when={!table.error}
             fallback={
-              <div class="flex-1 min-h-0 min-w-0 overflow-auto p-2.5">
-                <Show
-                  when={table.columns.length > 0}
-                  fallback={
-                    <div class="p-4 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[12px] text-[var(--ink-muted)]">
-                      {table.note || 'No tabular data to display.'}
-                    </div>
-                  }
-                >
-                  <Show when={table.note}>
-                    <div class="mb-2 text-[11px] font-mono-num text-[var(--ink-muted)]">{table.note}</div>
-                  </Show>
-                  <table class="w-full border-collapse text-[12px] font-mono-num">
-                    <thead class="sticky top-0 z-10 bg-[var(--bg-elevated)]">
-                      <tr>
-                        <For each={table.columns}>
-                          {(col, colIdx) => (
-                            <th class="border border-[var(--border-subtle)] px-2.5 py-1.5 text-left font-semibold text-[var(--ink-primary)] whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => toggleColumnSort(colIdx())}
-                                class="inline-flex items-center gap-1 cursor-pointer hover:text-[var(--accent-cyan)]"
-                              >
-                                <span>{col}</span>
-                                <ArrowUpDown class="w-3 h-3 text-[var(--ink-muted)]" />
-                                <Show when={sortCol() === colIdx()}>
-                                  <span class="text-[10px] text-[var(--accent-cyan)]">
-                                    {sortDir() === 'asc' ? 'ASC' : 'DESC'}
-                                  </span>
-                                </Show>
-                              </button>
-                            </th>
-                          )}
-                        </For>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <For each={rows}>
-                        {(r) => (
-                          <tr class="hover:bg-[var(--bg-elevated)]">
-                            <For each={r}>
-                              {(val) => (
-                                <td
-                                  class="border border-[var(--border-subtle)] px-2.5 py-1.5 text-[var(--ink-secondary)] max-w-[260px] truncate cursor-pointer"
-                                  title={val}
-                                  onClick={() => {
-                                    void navigator.clipboard?.writeText(val).then(() => notify('Copied cell'));
-                                  }}
-                                >
-                                  {val}
-                                </td>
-                              )}
-                            </For>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
-                </Show>
+              <div class="p-4 text-[12.5px] text-[var(--danger)]">
+                {table.error}
               </div>
             }
           >
-            <pre class="flex-1 min-h-0 m-0 p-3 overflow-auto bg-[var(--bg-code)] text-[12px] font-mono-num text-[var(--ink-primary)] leading-relaxed">
-              <code>{formattedJsonText()}</code>
-            </pre>
+            <Show
+              when={!(art.kind === 'json' && jsonViewMode() === 'formatted')}
+              fallback={
+                <pre class="flex-1 overflow-auto p-4 m-0 font-mono text-[12.5px] leading-relaxed text-[var(--text-1)] bg-[var(--code-bg)]">
+                  {formattedJsonText()}
+                </pre>
+              }
+            >
+              <div class="table-wrap flex-1 overflow-auto">
+                <table class="pr1-table">
+                  <thead>
+                    <tr>
+                      <For each={table.columns}>
+                        {(col, idx) => (
+                          <th>
+                            <button
+                              type="button"
+                              onClick={() => toggleColumnSort(idx())}
+                              class="inline-flex items-center gap-1 hover:text-[var(--text-1)] cursor-pointer"
+                            >
+                              <span>{col}</span>
+                              <ArrowUpDown class="w-3 h-3 opacity-60" />
+                            </button>
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={filteredSortedRows().slice(0, 200)}>
+                      {(row) => (
+                        <tr>
+                          <For each={row}>
+                            {(cell) => (
+                              <td class="text-[var(--text-1)] align-top tabular-nums">
+                                {cell || '—'}
+                              </td>
+                            )}
+                          </For>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
           </Show>
         </div>
       );
     }
 
-    // markdown, mermaid, code
     return (
-      <div class="flex-1 min-h-0 min-w-0 overflow-y-auto p-3.5 bg-[var(--bg-canvas)]">
-        <div
-          ref={markdownHostRef}
-          class="omnia-prose min-w-0"
-          onClick={(e) => handleRichMarkdownClick(e, { onNotify: notify })}
-          innerHTML={previewMarkdownHtml()}
-        />
-      </div>
+      <div
+        ref={markdownHostRef}
+        class="flex-1 min-h-0 overflow-y-auto px-5 py-4 om-prose"
+        onClick={(e) => handleRichMarkdownClick(e, { onNotify: notify })}
+        innerHTML={previewMarkdownHtml()}
+      />
     );
   };
 
-  const renderCodePane = () => {
-    const lineCount = draft() ? draft().split(/\r?\n/).length : 1;
-    return (
-      <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--bg-code)]">
-        <div class="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono-num min-w-0">
-          <span class="text-[var(--ink-muted)]">
-            {lineCount} lines · {draft().length} chars {isDirty() ? '· modified' : ''}
-          </span>
-          <div class="flex items-center gap-1 shrink-0">
-            <Show when={props.artifact?.kind === 'json'}>
-              <button type="button" class="omnia-btn px-2 py-0.5 text-[10.5px]" onClick={handleFormatJson}>
-                Format JSON
-              </button>
-            </Show>
-            <Show when={isDirty()}>
-              <button
-                type="button"
-                class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                title="Revert to selected version"
-                onClick={() => {
-                  const v = activeVersion();
-                  if (v) setDraft(v.content);
-                }}
-              >
-                <RotateCcw class="w-3 h-3" />
-                <span>Revert</span>
-              </button>
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]"
-                title="Save as new version (Ctrl+S)"
-                onClick={commitManualVersion}
-              >
-                <Save class="w-3 h-3" />
-                <span>Save v{versions().length + 1}</span>
-              </button>
-            </Show>
-          </div>
+  const renderCodeEditor = () => (
+    <div class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--code-bg)]">
+      <div class="px-3 py-1.5 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex items-center justify-between gap-2 text-[11.5px]">
+        <span class="font-mono text-[var(--text-3)]">
+          {props.artifact?.language || props.artifact?.kind} · {draft().split('\n').length}{' '}
+          {isVi() ? 'dòng' : 'lines'}
+          {isDirty() ? (isVi() ? ' · đã sửa' : ' · edited') : ''}
+        </span>
+        <div class="flex items-center gap-1.5">
+          <Show when={props.artifact?.kind === 'json'}>
+            <button type="button" onClick={handleFormatJson} class="btn btn--ghost btn--sm">
+              {isVi() ? 'Định dạng' : 'Format'}
+            </button>
+          </Show>
+          <Show when={isDirty()}>
+            <button type="button" onClick={commitManualVersion} class="btn btn--primary btn--sm">
+              <Save class="w-3 h-3" />
+              <span>{isVi() ? 'Lưu phiên bản' : 'Save version'}</span>
+            </button>
+          </Show>
         </div>
-        <textarea
-          data-testid="canvas-code-editor"
-          spellcheck={false}
-          value={draft()}
-          onInput={(e) => setDraft(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-              e.preventDefault();
-              commitManualVersion();
-              return;
-            }
-            if (e.key === 'Tab') {
-              e.preventDefault();
-              const el = e.currentTarget;
-              const start = el.selectionStart;
-              const end = el.selectionEnd;
-              const next = `${draft().slice(0, start)}  ${draft().slice(end)}`;
-              setDraft(next);
-              requestAnimationFrame(() => {
-                el.selectionStart = start + 2;
-                el.selectionEnd = start + 2;
-              });
-            }
-          }}
-          class="flex-1 w-full min-h-[240px] p-3 bg-[var(--bg-code)] text-[var(--ink-primary)] font-mono-num text-[12px] leading-relaxed outline-none resize-none border-0"
-        />
       </div>
-    );
-  };
+      <textarea
+        value={draft()}
+        onInput={(e) => setDraft(e.currentTarget.value)}
+        spellcheck={false}
+        class="flex-1 w-full resize-none border-0 bg-transparent p-4 font-mono text-[12.5px] leading-relaxed text-[var(--text-1)] outline-none"
+      />
+    </div>
+  );
 
   const renderDiffPane = () => {
     const diff = diffComputation();
     const list = versions();
     return (
-      <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--bg-code)]">
-        <div class="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num min-w-0">
-          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-            <span class="text-[var(--ink-muted)]">Compare</span>
+      <div class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--code-bg)]">
+        <div class="px-3 py-1.5 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex items-center justify-between gap-2 text-[11.5px]">
+          <div class="flex items-center gap-2">
+            <span class="text-[var(--text-3)]">{isVi() ? 'So sánh' : 'Compare'}</span>
             <select
-              value={String(diffBaseIdx())}
+              value={diffBaseIdx()}
               onChange={(e) => setDiffBaseIdx(Number(e.currentTarget.value))}
-              class="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+              class="select !h-6 !w-auto !px-2 text-[11.5px]"
             >
               <For each={list}>
-                {(v, idx) => (
-                  <option value={String(idx())}>
-                    v{idx() + 1} · {v.label}
-                  </option>
-                )}
+                {(v, idx) => <option value={idx()}>{v.label}</option>}
               </For>
             </select>
-            <span class="text-[var(--ink-muted)]">-&gt;</span>
-            <span class="text-[var(--accent-cyan)] font-semibold truncate">{diff.currLabel}</span>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="omnia-badge text-[var(--status-emerald)]">+{diff.added}</span>
-            <span class="omnia-badge text-[var(--status-coral)]">-{diff.removed}</span>
-          </div>
+          <span class="font-mono text-[11px] tabular-nums flex items-center gap-1.5">
+            <span class="status status--ok !h-[18px] !px-1.5 !text-[11px]">+{diff.added}</span>
+            <span class="status status--danger !h-[18px] !px-1.5 !text-[11px]">-{diff.removed}</span>
+          </span>
         </div>
-        <div class="flex-1 min-h-0 overflow-auto p-2 font-mono-num text-[11.5px] leading-relaxed">
-          <Show
-            when={diff.added > 0 || diff.removed > 0}
-            fallback={
-              <div class="p-4 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[12px] text-[var(--ink-muted)]">
-                No line differences between {diff.baseLabel} and {diff.currLabel}. Edit code or switch versions to inspect diffs.
+        <div class="flex-1 overflow-auto font-mono text-[12px] leading-relaxed divide-y divide-[var(--line-1)]">
+          <For each={diff.lines}>
+            {(line) => (
+              <div
+                class="flex items-start gap-2 px-3 py-0.5 whitespace-pre-wrap break-all"
+                classList={{
+                  'text-[var(--ok)] bg-[var(--ok-soft)]': line.kind === 'add',
+                  'text-[var(--danger)] bg-[var(--danger-soft)]': line.kind === 'del',
+                  'text-[var(--text-2)]': line.kind === 'same',
+                }}
+              >
+                <span class="w-7 shrink-0 text-right text-[var(--text-3)] tabular-nums select-none">
+                  {line.oldLine ?? ''}
+                </span>
+                <span class="w-7 shrink-0 text-right text-[var(--text-3)] tabular-nums select-none">
+                  {line.newLine ?? ''}
+                </span>
+                <span class="w-3 shrink-0 select-none">
+                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
+                </span>
+                <span class="flex-1 min-w-0">{line.text || ' '}</span>
               </div>
-            }
-          >
-            <For each={diff.lines}>
-              {(line) => (
-                <div
-                  class="flex items-start gap-2 px-2 py-0.5 whitespace-pre-wrap break-words"
-                  classList={{
-                    'bg-[var(--status-emerald-dim)] text-[var(--status-emerald)]': line.kind === 'add',
-                    'bg-[var(--status-coral-dim)] text-[var(--status-coral)]': line.kind === 'del',
-                    'text-[var(--ink-secondary)]': line.kind === 'same',
-                  }}
-                >
-                  <span class="w-8 shrink-0 text-right text-[var(--ink-muted)] select-none">
-                    {line.oldLine ?? ''}
-                  </span>
-                  <span class="w-8 shrink-0 text-right text-[var(--ink-muted)] select-none">
-                    {line.newLine ?? ''}
-                  </span>
-                  <span class="w-3 shrink-0 font-bold select-none">
-                    {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
-                  </span>
-                  <span class="flex-1 min-w-0">{line.text || ' '}</span>
-                </div>
-              )}
-            </For>
-          </Show>
+            )}
+          </For>
         </div>
       </div>
     );
@@ -1070,216 +945,181 @@ export function ArtifactCanvasDrawer(props: {
       {(art) => (
         <aside
           data-testid="artifact-canvas-drawer"
-          class="shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-col min-w-0 overflow-hidden"
-          classList={{
-            'w-[min(860px,78vw)] max-w-[96vw]': expanded(),
-            'w-[min(640px,52vw)] min-w-[320px] max-w-[94vw]': !expanded(),
-          }}
+          class={
+            props.embedded
+              ? 'w-full h-full bg-[var(--bg)] flex flex-col min-h-0'
+              : `shrink-0 h-full border-l border-[var(--line-1)] bg-[var(--surface-1)] flex flex-col min-h-0 transition-[width] duration-150 ${
+                  expanded() ? 'w-[740px] max-w-[94vw]' : 'w-[480px] max-w-[90vw]'
+                }`
+          }
         >
-          {/* Header */}
-          <div class="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div class="flex items-center gap-2 min-w-0 flex-1">
-              <Show
-                when={art().kind === 'csv' || art().kind === 'json'}
-                fallback={<FileCode2 class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />}
-              >
-                <Table class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
-              </Show>
-              <span class="font-semibold text-[13px] text-[var(--ink-primary)] truncate min-w-0">
-                {art().title || 'Untitled Artifact'}
+          {/* PR#1 Calm Header */}
+          <div class="h-[44px] px-3.5 border-b border-[var(--line-1)] flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-[13px] font-semibold text-[var(--text-1)] truncate">
+                {art().title}
               </span>
-              <span class="omnia-badge text-[var(--accent-cyan)] shrink-0">{KIND_LABELS[art().kind]}</span>
-              <Show when={art().language && art().kind === 'code'}>
-                <span class="omnia-badge font-mono-num shrink-0">{art().language}</span>
+              <Show when={versions().length > 1}>
+                <select
+                  aria-label={isVi() ? 'Phiên bản tạo phẩm' : 'Artifact version'}
+                  value={selectedVersionIdx()}
+                  onChange={(e) => selectVersion(Number(e.currentTarget.value))}
+                  class="select !h-6 !w-auto !px-2 text-[11px] font-mono"
+                >
+                  <For each={versions()}>
+                    {(v, idx) => <option value={idx()}>{v.label}</option>}
+                  </For>
+                </select>
               </Show>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
+            <div class="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                class="omnia-btn px-2 py-1 text-[11px]"
-                title="Copy artifact content"
                 onClick={() => void handleCopy()}
+                class="btn btn--ghost btn--icon btn--sm"
+                title={isVi() ? 'Sao chép mã nguồn tạo phẩm' : 'Copy artifact source'}
               >
                 <Show when={copied()} fallback={<Copy class="w-3.5 h-3.5" />}>
-                  <Check class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
+                  <Check class="w-3.5 h-3.5 text-[var(--ok)]" />
                 </Show>
-                <span>{copied() ? 'Copied' : 'Copy'}</span>
               </button>
               <button
                 type="button"
-                class="omnia-btn px-2 py-1 text-[11px]"
-                title="Download artifact file"
                 onClick={handleDownload}
+                class="btn btn--ghost btn--icon btn--sm"
+                title={isVi() ? 'Tải xuống tạo phẩm' : 'Download artifact'}
               >
                 <Download class="w-3.5 h-3.5" />
-                <span>Save</span>
               </button>
+              <Show when={!props.embedded}>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  class="btn btn--ghost btn--icon btn--sm"
+                  title={
+                    expanded()
+                      ? isVi()
+                        ? 'Khôi phục chiều rộng'
+                        : 'Restore width'
+                      : isVi()
+                        ? 'Mở rộng khung'
+                        : 'Expand drawer'
+                  }
+                >
+                  <Show when={expanded()} fallback={<Maximize2 class="w-3.5 h-3.5" />}>
+                    <Minimize2 class="w-3.5 h-3.5" />
+                  </Show>
+                </button>
+              </Show>
               <button
                 type="button"
-                class="omnia-btn px-1.5 py-1"
-                title={expanded() ? 'Restore drawer width' : 'Expand canvas width'}
-                onClick={() => setExpanded((v) => !v)}
-              >
-                <Show when={expanded()} fallback={<Maximize2 class="w-3.5 h-3.5" />}>
-                  <Minimize2 class="w-3.5 h-3.5" />
-                </Show>
-              </button>
-              <button
-                type="button"
-                class="omnia-btn px-1.5 py-1"
-                title="Close canvas drawer"
                 onClick={props.onClose}
+                class="btn btn--ghost btn--icon btn--sm"
+                aria-label={isVi() ? 'Đóng' : 'Close'}
               >
                 <X class="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Tabs + Version Scrubber */}
-          <div class="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div class="omp-segmented flex-wrap">
+          {/* PR#1 Amber-Underlined View Tabs */}
+          <div class="px-3.5 border-b border-[var(--line-1)] flex items-center justify-between gap-2 shrink-0">
+            <div class="tabs !border-b-0 gap-2">
               <button
                 type="button"
-                aria-pressed={activeTab() === 'preview'}
+                role="tab"
+                aria-selected={activeTab() === 'preview'}
                 onClick={() => setActiveTab('preview')}
-                class="!px-2 !py-1 !text-[11px] inline-flex items-center gap-1"
+                class="tab !h-9 text-[12.5px]"
               >
-                <Eye class="w-3 h-3" />
-                <span>Live Preview</span>
+                <Eye class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Xem trước' : 'Preview'}</span>
               </button>
               <button
                 type="button"
-                aria-pressed={activeTab() === 'code'}
+                role="tab"
+                aria-selected={activeTab() === 'code'}
                 onClick={() => setActiveTab('code')}
-                class="!px-2 !py-1 !text-[11px] inline-flex items-center gap-1"
+                class="tab !h-9 text-[12.5px]"
               >
-                <Code2 class="w-3 h-3" />
-                <span>Editable Code</span>
+                <Code2 class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Mã' : 'Code'}</span>
               </button>
               <button
                 type="button"
-                aria-pressed={activeTab() === 'split'}
+                role="tab"
+                aria-selected={activeTab() === 'split'}
                 onClick={() => setActiveTab('split')}
-                class="!px-2 !py-1 !text-[11px] inline-flex items-center gap-1"
+                class="tab !h-9 text-[12.5px]"
               >
-                <Columns2 class="w-3 h-3" />
-                <span>Split</span>
+                <Columns2 class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Chia đôi' : 'Split'}</span>
               </button>
               <button
                 type="button"
-                aria-pressed={activeTab() === 'diff'}
+                role="tab"
+                aria-selected={activeTab() === 'diff'}
                 onClick={() => setActiveTab('diff')}
-                class="!px-2 !py-1 !text-[11px] inline-flex items-center gap-1"
+                class="tab !h-9 text-[12.5px]"
               >
-                <GitCompare class="w-3 h-3" />
+                <GitCompare class="w-3.5 h-3.5" />
                 <span>Diff</span>
               </button>
             </div>
-
-            {/* Version Scrubber */}
-            <div class="flex items-center gap-1 min-w-0 overflow-x-auto">
-              <History class="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
-              <button
-                type="button"
-                class="omnia-btn px-1 py-0.5 text-[10.5px]"
-                disabled={selectedVersionIdx() <= 0}
-                title="Previous version"
-                onClick={() => selectVersion(selectedVersionIdx() - 1)}
-              >
-                <ChevronLeft class="w-3 h-3" />
-              </button>
-              <For each={versions()}>
-                {(ver, idx) => (
-                  <button
-                    type="button"
-                    title={`${ver.label} (${new Date(ver.ts).toLocaleTimeString()})`}
-                    onClick={() => selectVersion(idx())}
-                    class="px-1.5 py-0.5 rounded border text-[10.5px] font-mono-num shrink-0 cursor-pointer"
-                    classList={{
-                      'border-[var(--accent-cyan)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-semibold':
-                        selectedVersionIdx() === idx(),
-                      'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]':
-                        selectedVersionIdx() !== idx(),
-                    }}
-                  >
-                    v{idx() + 1}
-                  </button>
-                )}
-              </For>
-              <button
-                type="button"
-                class="omnia-btn px-1 py-0.5 text-[10.5px]"
-                disabled={selectedVersionIdx() >= versions().length - 1}
-                title="Next version"
-                onClick={() => selectVersion(selectedVersionIdx() + 1)}
-              >
-                <ChevronRight class="w-3 h-3" />
-              </button>
-            </div>
+            <Show when={statusNote()}>
+              <span class="text-[11px] text-[var(--text-3)] truncate">{statusNote()}</span>
+            </Show>
           </div>
 
-          <Show when={statusNote()}>
-            <div class="px-3 py-1 border-b border-[var(--border-subtle)] bg-[var(--accent-dim)] text-[11px] font-mono-num text-[var(--accent-cyan)]">
-              {statusNote()}
-            </div>
-          </Show>
-
           {/* Main Workspace */}
-          <div class="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+          <div class="flex-1 min-h-0 flex overflow-hidden">
             <Show when={activeTab() === 'preview'}>{renderPreviewPane()}</Show>
-            <Show when={activeTab() === 'code'}>{renderCodePane()}</Show>
+            <Show when={activeTab() === 'code'}>{renderCodeEditor()}</Show>
             <Show when={activeTab() === 'split'}>
-              <div class="flex-1 min-h-0 min-w-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)] overflow-hidden">
-                <div class="min-h-0 min-w-0 flex flex-col overflow-hidden">{renderCodePane()}</div>
-                <div class="min-h-0 min-w-0 flex flex-col overflow-hidden">{renderPreviewPane()}</div>
+              <div class="flex-1 min-h-0 grid grid-cols-2 divide-x divide-[var(--line-1)] overflow-hidden">
+                {renderCodeEditor()}
+                {renderPreviewPane()}
               </div>
             </Show>
             <Show when={activeTab() === 'diff'}>{renderDiffPane()}</Show>
           </div>
 
-          {/* Inline "Refine in Omnia" Prompt Bar */}
-          <div class="p-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col gap-2 min-w-0">
-            <div class="flex items-center gap-1 overflow-x-auto pb-0.5">
-              <Sparkles class="w-3.5 h-3.5 text-[var(--accent-amber)] shrink-0" />
-              <For each={REFINE_PRESETS}>
-                {(preset) => (
-                  <button
-                    type="button"
-                    onClick={() => handleRefineSubmit(preset.prompt)}
-                    class="px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-accent)] text-[10.5px] text-[var(--ink-secondary)] shrink-0 cursor-pointer"
-                  >
-                    {preset.label}
-                  </button>
-                )}
-              </For>
-            </div>
-            <div class="flex items-center gap-1.5 min-w-0">
-              <input
-                data-testid="canvas-refine-input"
-                type="text"
-                value={refineInput()}
-                onInput={(e) => setRefineInput(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleRefineSubmit();
+          {/* Inline Refine Input */}
+          <Show when={props.onAskRefine}>
+            <div class="p-3 border-t border-[var(--line-1)] bg-[var(--surface-1)] shrink-0">
+              <div class="flex items-center gap-2 rounded-[var(--r-3)] bg-[var(--surface-2)] border border-[var(--line-2)] shadow-[inset_0_1px_0_var(--highlight)] px-3 py-1.5 transition-colors focus-within:border-[var(--accent-line)] focus-within:shadow-[inset_0_1px_0_var(--highlight),0_0_0_1px_var(--accent-line)]">
+                <input
+                  type="text"
+                  value={refineInput()}
+                  onCompositionStart={() => setIsComposing(true)}
+                  onCompositionEnd={() => setIsComposing(false)}
+                  onInput={(e) => setRefineInput(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.isComposing || isComposing() || e.keyCode === 229 || e.key === 'Process') return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleRefineSubmit();
+                    }
+                  }}
+                  placeholder={
+                    isVi()
+                      ? 'Tinh chỉnh tạo phẩm này (vd: thu gọn khoảng cách, thêm biểu đồ)...'
+                      : 'Refine this artifact (e.g. tighten spacing, add dark chart)...'
                   }
-                }}
-                placeholder="Refine in Omnia (e.g., add dark mode toggle, optimize query, fix layout)..."
-                class="flex-1 min-w-0 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)] outline-none focus:border-[var(--border-accent)]"
-              />
-              <button
-                type="button"
-                data-testid="canvas-refine-submit"
-                disabled={!refineInput().trim()}
-                onClick={() => handleRefineSubmit()}
-                class="omnia-btn omnia-btn-primary text-[11.5px] shrink-0"
-              >
-                <Send class="w-3.5 h-3.5" />
-                <span>Refine</span>
-              </button>
+                  class="flex-1 min-w-0 bg-transparent border-0 text-[12.5px] text-[var(--text-1)] placeholder:text-[var(--text-3)] outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!refineInput().trim()}
+                  onClick={handleRefineSubmit}
+                  class="btn btn--primary btn--icon btn--sm !rounded-full shrink-0"
+                  aria-label={isVi() ? 'Gửi yêu cầu tinh chỉnh' : 'Send refinement'}
+                >
+                  <ArrowUp class="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
+          </Show>
         </aside>
       )}
     </Show>

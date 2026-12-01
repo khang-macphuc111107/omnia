@@ -1,0 +1,4 @@
+interface:
+  display_name: "Proactive Continuous Evolution"
+  short_description: ">-."
+  default_prompt: "Use $proactive-continuous-evolution to apply Proactive Continuous Evolution standards and workflows."

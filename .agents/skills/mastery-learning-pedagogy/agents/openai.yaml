@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mastery Learning Pedagogy"
+  short_description: ">-."
+  default_prompt: "Use $mastery-learning-pedagogy to apply Mastery Learning Pedagogy standards and workflows."

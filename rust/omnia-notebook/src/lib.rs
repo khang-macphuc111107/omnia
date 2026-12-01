@@ -16,6 +16,7 @@ pub mod interactions;
 pub mod llm_client;
 pub mod policy;
 pub mod preview;
+pub mod remote;
 pub mod share_import;
 pub mod source_library;
 pub mod store;
@@ -928,6 +929,26 @@ impl NotebookEngine {
         let _ = self.handoff.mark_completed(ticket_id)?;
         self.circuit_breaker
             .reset_after_handoff(&self.handoff, ticket_id)
+    }
+
+    /// Push this local Atelier notebook (sources / packaged repo / Whisper transcripts)
+    /// to a remote Google NotebookLM notebook via the 6-tier `UploadHealer` ladder.
+    pub async fn push_to_remote_notebook(
+        &self,
+        remote: &remote::RemoteNotebookClient,
+        req: remote::PushSyncRequest,
+    ) -> Result<remote::PushSyncReport, NotebookError> {
+        remote::push_local_notebook_to_remote(self, remote, req).await
+    }
+
+    /// Pull a remote Google NotebookLM notebook into local Atelier SQLite FTS5 using
+    /// tombstone-safe reconciliation so deleted sources are never resurrected.
+    pub async fn pull_from_remote_notebook(
+        &self,
+        remote: &remote::RemoteNotebookClient,
+        req: remote::PullSyncRequest,
+    ) -> Result<remote::PullSyncReport, NotebookError> {
+        remote::pull_remote_notebook_to_local(self, remote, req).await
     }
 }
 

@@ -2198,14 +2198,13 @@ impl DownloadEngine {
                                                 1024,
                                             )
                                             .await?;
-                                        if key_bytes.len() != 16 {
-                                            return Err(DownloaderError::InvalidInput(format!(
-                                                "HLS AES-128 key must be 16 bytes, got {}",
-                                                key_bytes.len()
-                                            )));
-                                        }
-                                        let mut arr = [0u8; 16];
-                                        arr.copy_from_slice(&key_bytes);
+                                        let arr: [u8; 16] =
+                                            key_bytes.as_slice().try_into().map_err(|_| {
+                                                DownloaderError::InvalidInput(format!(
+                                                    "HLS AES-128 key must be 16 bytes, got {}",
+                                                    key_bytes.len()
+                                                ))
+                                            })?;
                                         kcache_item.lock().await.insert(key_uri.clone(), arr);
                                         arr
                                     }
@@ -3068,7 +3067,13 @@ mod stream_tests {
 
     #[tokio::test]
     async fn engine_executes_hls_aes128_cbc_and_dash_mpd_end_to_end() {
-        let key: [u8; 16] = *b"OmniaDummyHlsKey";
+        let seed_nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_le_bytes();
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(seed_nanos);
+        let key: [u8; 16] = digest[..16].try_into().unwrap();
         let plain0 = b"SegmentZeroPayload_123456";
         let plain1 = b"SegmentOnePayload_ABCDEF";
         let iv0 = hls_sequence_iv(10);

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Live Task Process Monitoring"
+  short_description: ">-."
+  default_prompt: "Use $live-task-process-monitoring to apply Live Task Process Monitoring standards and workflows."

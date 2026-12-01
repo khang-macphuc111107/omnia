@@ -314,6 +314,7 @@ enum DrawerTab {
     Swarm,
     Memory,
     Research,
+    Notebook,
     Lifecycle,
     Rewind,
 }
@@ -328,7 +329,8 @@ impl DrawerTab {
             Self::Cache => Self::Swarm,
             Self::Swarm => Self::Memory,
             Self::Memory => Self::Research,
-            Self::Research => Self::Lifecycle,
+            Self::Research => Self::Notebook,
+            Self::Notebook => Self::Lifecycle,
             Self::Lifecycle => Self::Rewind,
             Self::Rewind => Self::Closed,
         }
@@ -344,6 +346,7 @@ impl DrawerTab {
             Self::Swarm => "Swarm & Graph",
             Self::Memory => "Memory & Playbook",
             Self::Research => "Research & Deep Think",
+            Self::Notebook => "NotebookLM & Atelier",
             Self::Lifecycle => "12-Artifact Lifecycle",
             Self::Rewind => "Rewind Preview",
         }
@@ -639,7 +642,12 @@ const SLASH_DEFS: &[SlashDef] = &[
     SlashDef {
         cmd: "/bridge",
         usage: "/bridge",
-        desc: "Probe Tri-Target (Omnia <-> agy-fast <-> Antigravity) parity score & 12-row matrix",
+        desc: "Probe Tri-Target (Omnia <-> agy-fast <-> Antigravity) parity score & 13-row matrix",
+    },
+    SlashDef {
+        cmd: "/notebook",
+        usage: "/notebook [status|doctor|search <q>|select <id>|quota|profile]",
+        desc: "Google NotebookLM & Atelier Fusion: shared registry.json, profile & Studio bridge",
     },
     SlashDef {
         cmd: "/verify",
@@ -995,6 +1003,7 @@ struct TuiAppState {
     last_router_summary: Vec<String>,
     last_rewind_summary: Vec<String>,
     last_research_summary: Vec<String>,
+    last_notebook_summary: Vec<String>,
     last_lifecycle_summary: Vec<String>,
     skill_registry: Option<SkillRegistry>,
     focus_mode: TuiFocusMode,
@@ -2387,6 +2396,16 @@ fn build_drawer_lines(state: &TuiAppState) -> Vec<String> {
                 state.last_research_summary.clone()
             }
         }
+        DrawerTab::Notebook => {
+            if state.last_notebook_summary.is_empty() {
+                vec![
+                    "=== NotebookLM & Atelier Fusion ===".into(),
+                    "Run /notebook [status|doctor|search <q>|select <id>|quota|profile].".into(),
+                ]
+            } else {
+                state.last_notebook_summary.clone()
+            }
+        }
         DrawerTab::Lifecycle => {
             if state.last_lifecycle_summary.is_empty() {
                 vec![
@@ -2425,7 +2444,7 @@ fn handle_slash_command(
             );
             state.push_line(
                 TranscriptEntryKind::System,
-                "Steer #18-23: /research /sources /rag /think | /arena /persona /focus /fork | /goal /spec /blueprint /plan /todo /progress /dod /handoff /learn /lessons /skills",
+                "Steer #18-23: /research /notebook /sources /rag /think | /arena /persona /focus /fork | /goal /spec /blueprint /plan /todo /progress /dod /handoff /learn /lessons /skills",
             );
             state.push_line(
                 TranscriptEntryKind::System,
@@ -2576,6 +2595,7 @@ fn handle_slash_command(
                 state.engine = Some(eng);
                 state.skill_registry = None;
                 state.last_research_summary.clear();
+                state.last_notebook_summary.clear();
                 state.last_lifecycle_summary.clear();
                 state.push_line(TranscriptEntryKind::System, format!("Workspace -> {}", state.workspace.display()));
             } else {
@@ -3383,6 +3403,14 @@ fn handle_slash_command(
             state.drawer_tab = DrawerTab::Status;
             let lines = execute_bridge_command(&state.workspace);
             state.drawer_lines = lines.clone();
+            for l in lines.into_iter().take(24) {
+                state.push_line(TranscriptEntryKind::System, l);
+            }
+        }
+        "/notebook" => {
+            state.drawer_tab = DrawerTab::Notebook;
+            let lines = execute_notebook_command(arg);
+            state.last_notebook_summary = lines.clone();
             for l in lines.into_iter().take(24) {
                 state.push_line(TranscriptEntryKind::System, l);
             }
@@ -5492,51 +5520,68 @@ fn execute_design_audit_command(workspace: &Path, arg: &str) -> Vec<String> {
 }
 
 fn execute_bridge_command(workspace: &Path) -> Vec<String> {
-    let rep = omnia_workspace_ops::tri_target_bridge::probe_tri_target_bridge(workspace);
+    let rep = crate::notebook_cli::probe_enriched_tri_target_bridge(workspace, None);
     let mut out = vec![
         format!(
-            "=== Tri-Target Bridge [{}] | Parity: {}/100 ===",
-            rep.status, rep.parity_score
+            "=== Tri-Target Bridge [{}] | Parity: {}/100 | Unified MCP: {} ===",
+            rep["status"].as_str().unwrap_or("ok"),
+            rep["parityScore"].as_u64().unwrap_or(0),
+            rep["unifiedMcpToolsCount"].as_u64().unwrap_or(28)
         ),
         format!(
             "  Omnia       : {} skills | {} MCP | profile={} (swarm={}) | lessons={}",
-            rep.omnia.workspace_skills_count,
-            rep.omnia.mcp_tools_count,
-            rep.omnia.user_profile_present,
-            rep.omnia.max_concurrent_swarm,
-            rep.omnia.global_lessons_count
+            rep["omnia"]["workspaceSkillsCount"].as_u64().unwrap_or(0),
+            rep["omnia"]["mcpToolsCount"].as_u64().unwrap_or(16),
+            rep["omnia"]["userProfilePresent"].as_bool().unwrap_or(false),
+            rep["omnia"]["maxConcurrentSwarm"].as_u64().unwrap_or(0),
+            rep["omnia"]["globalLessonsCount"].as_u64().unwrap_or(0)
         ),
         format!(
             "  agy-fast    : installed={} v{} | hooks={} | lazy={} ({} MCP) | vault={}",
-            rep.agy_fast.installed,
-            rep.agy_fast.version.as_deref().unwrap_or("-"),
-            rep.agy_fast.hooks_count,
-            rep.agy_fast.mcp_lazy_mode,
-            rep.agy_fast.mcp_tools_parity_count,
-            rep.agy_fast.omni_vault_skills_count
+            rep["agyFast"]["installed"].as_bool().unwrap_or(false),
+            rep["agyFast"]["version"].as_str().unwrap_or("-"),
+            rep["agyFast"]["hooksCount"].as_u64().unwrap_or(0),
+            rep["agyFast"]["mcpLazyMode"].as_bool().unwrap_or(false),
+            rep["agyFast"]["mcpToolsParityCount"].as_u64().unwrap_or(0),
+            rep["agyFast"]["omniVaultSkillsCount"].as_u64().unwrap_or(0)
         ),
         format!(
             "  Antigravity : cli={} | mcp={} | plugins={}/{} | globalSkills={}",
-            rep.antigravity.agy_cli_on_path,
-            rep.antigravity.global_mcp_servers.len(),
-            rep.antigravity.plugins_enabled,
-            rep.antigravity.plugins_total,
-            rep.antigravity.global_skills_count
+            rep["antigravity"]["agyCliOnPath"].as_bool().unwrap_or(false),
+            rep["antigravity"]["globalMcpServers"].as_array().map_or(0, Vec::len),
+            rep["antigravity"]["pluginsEnabled"].as_u64().unwrap_or(0),
+            rep["antigravity"]["pluginsTotal"].as_u64().unwrap_or(0),
+            rep["antigravity"]["globalSkillsCount"].as_u64().unwrap_or(0)
         ),
     ];
-    for row in &rep.parity_matrix {
-        out.push(format!(
-            "  {:<28} O:{} F:{} A:{}",
-            truncate_chars(&row.capability, 28),
-            if row.omnia { "Y" } else { "-" },
-            if row.agy_fast { "Y" } else { "-" },
-            if row.antigravity { "Y" } else { "-" }
-        ));
+    if let Some(rows) = rep["parityMatrix"].as_array() {
+        for row in rows {
+            out.push(format!(
+                "  {:<28} O:{} F:{} A:{}",
+                truncate_chars(row["capability"].as_str().unwrap_or("-"), 28),
+                if row["omnia"].as_bool().unwrap_or(false) { "Y" } else { "-" },
+                if row["agyFast"].as_bool().unwrap_or(false) { "Y" } else { "-" },
+                if row["antigravity"].as_bool().unwrap_or(false) { "Y" } else { "-" }
+            ));
+        }
     }
-    for gap in rep.gaps.iter().take(4) {
-        out.push(format!("  Gap : {}", truncate_chars(gap, 84)));
+    if let Some(gaps) = rep["gaps"].as_array() {
+        for gap in gaps.iter().take(4) {
+            if let Some(g) = gap.as_str() {
+                out.push(format!("  Gap : {}", truncate_chars(g, 84)));
+            }
+        }
     }
     out
+}
+
+fn execute_notebook_command(arg: &str) -> Vec<String> {
+    crate::notebook_cli::format_notebook_tui_lines(arg, None)
+}
+
+#[cfg(test)]
+fn execute_notebook_command_in_home(arg: &str, home: &Path) -> Vec<String> {
+    crate::notebook_cli::format_notebook_tui_lines(arg, Some(home))
 }
 
 fn execute_verify_command(workspace: &Path, arg: &str) -> Vec<String> {
@@ -6103,6 +6148,10 @@ fn refresh_research_drawer(state: &mut TuiAppState) {
     }
 }
 
+fn refresh_notebook_drawer(state: &mut TuiAppState) {
+    state.last_notebook_summary = execute_notebook_command("status");
+}
+
 fn refresh_lifecycle_drawer(state: &mut TuiAppState) {
     let ws = state.workspace.clone();
     match open_artifact_os(&ws) {
@@ -6288,6 +6337,7 @@ pub async fn run_interactive_tui(opts: TuiLaunchOptions) -> Result<()> {
         last_router_summary: Vec::new(),
         last_rewind_summary: Vec::new(),
         last_research_summary: Vec::new(),
+        last_notebook_summary: Vec::new(),
         last_lifecycle_summary: Vec::new(),
         skill_registry: None,
         focus_mode: init_focus,
@@ -6705,6 +6755,10 @@ pub async fn run_interactive_tui(opts: TuiLaunchOptions) -> Result<()> {
                                     && state.last_research_summary.is_empty()
                                 {
                                     refresh_research_drawer(&mut state);
+                                } else if state.drawer_tab == DrawerTab::Notebook
+                                    && state.last_notebook_summary.is_empty()
+                                {
+                                    refresh_notebook_drawer(&mut state);
                                 } else if state.drawer_tab == DrawerTab::Lifecycle
                                     && state.last_lifecycle_summary.is_empty()
                                 {
@@ -7157,10 +7211,10 @@ mod tests {
             assert!(cmds.contains(&req), "missing Steer #18-20 slash command {req}");
         }
 
-        // Verify full 10-state F4 drawer cycle including Research and Lifecycle.
+        // Verify full 11-state F4 drawer cycle including Research, Notebook, and Lifecycle.
         let mut tab = DrawerTab::Closed;
         let mut visited = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..11 {
             tab = tab.next();
             visited.push(tab);
         }
@@ -7174,12 +7228,14 @@ mod tests {
                 DrawerTab::Swarm,
                 DrawerTab::Memory,
                 DrawerTab::Research,
+                DrawerTab::Notebook,
                 DrawerTab::Lifecycle,
                 DrawerTab::Rewind,
                 DrawerTab::Closed,
             ]
         );
         assert_eq!(DrawerTab::Research.title(), "Research & Deep Think");
+        assert_eq!(DrawerTab::Notebook.title(), "NotebookLM & Atelier");
         assert_eq!(DrawerTab::Lifecycle.title(), "12-Artifact Lifecycle");
 
         for theme in [
@@ -7734,6 +7790,7 @@ mod tests {
             last_router_summary: Vec::new(),
             last_rewind_summary: Vec::new(),
             last_research_summary: Vec::new(),
+            last_notebook_summary: Vec::new(),
             last_lifecycle_summary: Vec::new(),
             skill_registry: None,
             focus_mode: TuiFocusMode::Code,
@@ -7935,5 +7992,46 @@ mod tests {
         assert!(hyd_lines.iter().any(|l| l.contains("CTX-TUI-01")));
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn v560_tui_notebook_command_and_drawer_work_hermetically() {
+        let cmds: Vec<&str> = SLASH_DEFS.iter().map(|d| d.cmd).collect();
+        assert!(cmds.contains(&"/notebook"), "missing /notebook slash command");
+
+        let home = env::temp_dir().join(format!(
+            "omnia_tui_v560_nb_{}_{}",
+            std::process::id(),
+            &omnia_core::uuid_v4()[..8]
+        ));
+        fs::create_dir_all(&home).unwrap();
+
+        let add = crate::notebook_cli::execute_notebook_action(
+            &crate::notebook_cli::NotebookActionRequest {
+                action: "registry_upsert".into(),
+                data: json!({
+                    "name": "TUI Fusion Notebook",
+                    "aliases": ["tui-nb"],
+                    "topics": ["ratatui", "notebooklm"]
+                }),
+                ..Default::default()
+            },
+            Some(&home),
+        );
+        assert!(!add.is_error);
+
+        let lines = execute_notebook_command_in_home("status", &home);
+        assert!(lines.iter().any(|l| l.contains("NotebookLM & Atelier Fusion")));
+        assert!(lines.iter().any(|l| l.contains("TUI Fusion Notebook")));
+        assert!(lines.iter().any(|l| l.contains("Studio Bridge")));
+        assert!(lines.iter().any(|l| l.contains("Profile")));
+
+        let search_lines = execute_notebook_command_in_home("search ratatui", &home);
+        assert!(search_lines.iter().any(|l| l.contains("TUI Fusion Notebook")));
+
+        let doctor_lines = execute_notebook_command_in_home("doctor", &home);
+        assert!(doctor_lines.iter().any(|l| l.contains("NotebookLM Doctor [healthy]")));
+
+        let _ = fs::remove_dir_all(&home);
     }
 }

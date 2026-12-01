@@ -1,0 +1,327 @@
+{
+  "$schema": "omnia.notebooklm.contract_manifest.v1",
+  "schema_version": 1,
+  "contract_version": "2026.11.30-wave1-locked-r2",
+  "contract_doc": "D:/Omnia/docs/workspace/OMNINOTEBOOK_FUSION_CONTRACT.md",
+  "fixtures_dir": "D:/Omnia/rust/omnia-notebook/tests/fixtures/notebooklm_wire",
+  "fixtures": [
+    {
+      "file": "rpc_catalog_38.json",
+      "bytes": 28393,
+      "sha256": "74c7eacb3daef342c259ad319a5a0f7c74833cfd990ea276dbe2a4b0b66bc787",
+      "coverage": "45 active unique batchexecute RPC IDs (51 constants, >=38 required) + 8 supplemental observed IDs, Personal & Enterprise routes, Oct 2026 CLIENT_CONTEXT, 14-RPC _REPLAY_SAFE_READ_RPCS allowlist, dual-use/non-replayable flags, 43 official file extensions"
+    },
+    {
+      "file": "batchexecute_envelopes.json",
+      "bytes": 13610,
+      "sha256": "a67ae4399bc4ab60ecb790ae608daddbbed732af9a69f8f1eddab4ccbd2d1a69",
+      "coverage": "Anti-XSSI )]}' + exact length-prefixed wrb.fr frames for list/get/summary/source-text+table-flatten/source-guide/ASU5Oe/EylDcb/ozz5Z, gRPC codes 3/5/7/8/16, RPCDriftError, malformed chunk resilience, af.httprm session rotation"
+    },
+    {
+      "file": "streamed_query_chunks.json",
+      "bytes": 30447,
+      "sha256": "e77acfc370b85437e547186329fecaf0a6bef2a93658557565cd084110fe6448",
+      "coverage": "GenerateFreeFormStreamed 9-slot consumer + 3-slot enterprise requests, multi-chunk type=2 thinking vs type=1 answer (incl. short answer #214), 1-based citations (source_id, chunk_id, cited_text, cited_table), turn-1 server_conv_id != client_conv_id regression, khqZz reversal, AI provenance"
+    },
+    {
+      "file": "studio_all_11.json",
+      "bytes": 42076,
+      "sha256": "a1c23c4f531d044b340344f04894282f217f6771b7b91d4cc03302ba9939a4d7",
+      "coverage": "All 11 Studio types R7cb6c/gArtLc payloads, type-4 disambiguation (row[9][1][0]: 1=flashcards, 2=quiz, 4=mind_map), studioDownloadUrl incl. audio -dv & slide PDF/PPTX (row[16][3..4]), KmcKPe slide revise, v9rmvd/rc3d8d/Rytqqe interactive report elements & 8 field masks"
+    },
+    {
+      "file": "auth_security_and_gates.json",
+      "bytes": 18917,
+      "sha256": "f0a082a50fc8f1a99047cc8c0f375bb9865ff593c4c8cd0fd999137df8c089ff",
+      "coverage": "Host-scoped OSID disambiguation, media CDN OSID strip & never-send-.google.com-to-.googleusercontent.com, Set-Cookie '=' preservation, HTML SNlM0e/FdrFJe/cfb2h extraction rejecting FdrFJe as CSRF, GHSA-92q4 path containment (~/Downloads/omnia-notebooklm) & symlink/junction rejection, single+bulk URL scheme rejection, all 14 confirm=true gates (adds share_public, label_delete; strict JSON boolean true), encrypted CredMan envelope (omnia:notebooklm:dek:<profile> + AAD; fields version/cipher/profile/revision/iv/ciphertext/mac/updated_at) & O_CREAT|O_EXCL import guards"
+    }
+  ],
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "title": "Complete Wire RPC Catalog & 14-RPC Replay Safety",
+      "fixture": "rpc_catalog_38.json",
+      "verification": "Rust unit/acceptance tests load rpc_catalog_38.json, verify >=38 (all 45 active) RPC IDs, Personal & Enterprise URL builders, Oct 2026 CLIENT_CONTEXT, rpc_overrides.json hot-patching, and exact 14-RPC _REPLAY_SAFE_READ_RPCS allowlist failing closed on ozz5Z, cFji9, agX4Bc, ASU5Oe, Rytqqe, LBwxtb, and unknown IDs."
+    },
+    {
+      "id": "AC-2",
+      "title": "batchexecute Envelope Framing, Table Flattening, gRPC Errors, Drift & Session Rotation",
+      "fixture": "batchexecute_envelopes.json",
+      "verification": "Parser strips )]}', decodes length-prefixed wrb.fr frames, flattens paragraph runs and table rows (' | '), maps gRPC 3/5/7/8/16 + UserDisplayableError, raises RPCDriftError with NOTEBOOKLM_RPC_OVERRIDES hint on rotated IDs, ignores malformed trailing lengths without panic, and updates f.sid from af.httprm."
+    },
+    {
+      "id": "AC-3",
+      "title": "GenerateFreeFormStreamed Separation, Citations, Tables & Turn-1 Conv-ID Regression",
+      "fixture": "streamed_query_chunks.json",
+      "verification": "Streaming parser separates type=2 thinking from type=1 answer (short type=1 beats longer type=2), maps 1-based citations (source_id, chunk_id, cited_text, cited_table), handles turn-1 server_conv_id != client_conv_id with empty initial cache without KeyError/panic, reverses khqZz turns, and attaches _provenance."
+    },
+    {
+      "id": "AC-4",
+      "title": "All 11 Studio Types, Type-4 Disambiguation, Slide Revise & Interactive Reports",
+      "fixture": "studio_all_11.json",
+      "verification": "Parsers handle all 11 Studio types, split flashcards/quiz/mind_map via row[9][1][0], resolve studioDownloadUrl per type incl. audio -dv and slide PDF row[16][3] + PPTX row[16][4] (rejecting non-https and string-in-list), build KmcKPe 0-based slide revision params, render interactive_report markdown/sections/elements, build all 8 rc3d8d masks, and raise KickoffOutcomeUnknownError without replaying Rytqqe."
+    },
+    {
+      "id": "AC-5",
+      "title": "Host-Scoped Cookies, Set-Cookie '=' Integrity, Strict SNlM0e & Encrypted CredMan SSOT",
+      "fixture": "auth_security_and_gates.json",
+      "verification": "Cookie matcher prefers notebook.google.com over .google.com regardless of order, drops other hosts' OSID, strips OSID on media CDNs, never sends .google.com cookies to .googleusercontent.com, parses Set-Cookie via split_once('=') without truncating '=', extracts CSRF strictly from SNlM0e (rejecting FdrFJe and ?format=), and stores encrypted profiles/<profile>/credentials.enc (fields version, cipher=aes-256-cbc-hmac-sha256, profile, revision, iv, ciphertext, mac, updated_at) via Windows CredMan DEK (omnia:notebooklm:dek:<profile>) + AAD {version}:{revision}:{profile} with CAS revision and 0 plaintext cookie files."
+    },
+    {
+      "id": "AC-6",
+      "title": "GHSA-92q4 Path Containment, Bulk URL Scheme Guard, Import Guards & Exhaustive confirm=true Gates",
+      "fixture": "auth_security_and_gates.json",
+      "verification": "Download validator confines MCP writes to download root, rejects traversal/symlinks/junctions/.ssh/.gemini/.codex/.agents/.git/.zshenv/.netrc and mismatched audio extensions (.mp3); URL validator rejects file://, javascript:, data:, ftp: on BOTH single and bulk source adds before any RPC; O_CREAT|O_EXCL SHA-256 import_guards/ prevents replay; all 14 destructive/studio/batch/pipeline/share/share_public/label_delete/cleanup gates block with 0 RPC calls unless confirm is the strict JSON boolean true (string \"true\"/\"1\"/\"yes\" rejected; pipeline run never bypassed by destructive:false/studio:false)."
+    },
+    {
+      "id": "AC-7",
+      "title": "Pure-Rust omnia-notebook::remote Zero-Unsafe Offline Build",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "omnia-notebook::remote compiles with #![forbid(unsafe_code)], 0 new workspace crates, passes cargo clippy --workspace --offline --locked and cargo test -p omnia-notebook --offline --locked including remote_tests.rs."
+    },
+    {
+      "id": "AC-8",
+      "title": "Omnia Studio /api/v5/notebooklm/* HTTP Routes & Security Parity",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "All locked /api/v5/notebooklm/* routes dispatch in omnia-studio (405 on wrong method, loopback Host/Origin enforced, redacted responses without local path or secret leaks) covering auth doctor, registry, CRUD, sources, query, ASU5Oe search, research, studio, downloads, usage, sync, batch, pipeline, and rpc-overrides."
+    },
+    {
+      "id": "AC-9",
+      "title": "Omnia CLI, TUI, Agent & 16th MCP Tool omnia_notebook (<= 800 B)",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "omnia notebook CLI & TUI /notebook operational; omnia --mcp exposes 16 tools with omnia_notebook serialized schema <= 800 B (0 oneOf, < 15.5 KB responses) plus MCP Resources notebooklm://{registry,profiles,notebook/{id}}; omnia-agent omnia_notebook_query wired to real NotebookStore + ASU5Oe."
+    },
+    {
+      "id": "AC-10",
+      "title": "Omnia UI-v5 Atelier Cloud Fusion",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "ui-v5 AtelierView.tsx & client.ts integrate Cloud Sync, Deep Research, 4-Lane Auth Doctor, and EylDcb quota pill over /api/v5/notebooklm/* while preserving all pre-existing dirty ui-v5/ edits and passing production build."
+    },
+    {
+      "id": "AC-11",
+      "title": "agy-fast v0.29.0 notebook_studio (<= 850 B, 0 Eager Tokens) & Firewalls",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "agy-fast adds native/src/notebook_studio.rs + 12th lazy MCP tool notebook_studio (<= 850 B, 0 eager tokens, 8400 B cap), dual-path execution (Omnia Studio loopback fast path + standalone registry/DNS-pinned fallback), research_vault [S###] + canvas_studio notebook_dossier integration, 3 secret-path firewalls blocking credentials.enc/.notebooklm-mcp*, CLI/WebUI /api/v1/notebook/*/TUI telemetry, and atomic node scripts/install.mjs update preserving dirty super_engine.rs."
+    },
+    {
+      "id": "AC-12",
+      "title": "4-Host Bilingual Skill Parity, 28-Tool Bridge & 3x Cleanroom Verification",
+      "fixture": "CONTRACT_MANIFEST.json",
+      "verification": "Clean-room EN+VN notebooklm-studio skill and updated tri-target-unified-bridge (28 unified MCP tools = 16 Omnia + 12 agy-fast lazy, 13-row matrix, 27 global Antigravity / 31 canonical Omnia workspace skills) mirrored byte-identically to all 4 host skill roots; validate_skills.py --strict-all-skills passes (0 drift on owned skills), audit.py --secret-scope all passes (0 secrets), live 28-tool MCP checks pass, and 3x distinct-reviewer cleanroom audits record 0 findings."
+    }
+  ],
+  "ssot_storage": {
+    "root_dir": "<HOME>/.omnia/notebooklm",
+    "test_env_home_override": "OMNIA_NOTEBOOKLM_HOME",
+    "files": {
+      "registry.json": {
+        "schema_version": 1,
+        "canonical_writer": "snake_case; every target (omnia-notebook, omnia-cli, omnia-studio, agy-fast) MUST write exactly this shape and read leniently",
+        "required_fields": ["version", "last_modified", "entries"],
+        "optional_fields": ["active_id"],
+        "version_value": "1.0.0",
+        "read_aliases": {"active_notebook_id": "active_id", "notebooks": "entries", "activeId": "active_id", "schemaVersion": "version", "updatedAt": "last_modified"},
+        "entry_required_fields": ["id", "url", "name", "added_at", "last_used"],
+        "entry_defaulted_fields": {"description": "", "topics": [], "use_cases": [], "tags": [], "aliases": [], "account_profile": "default", "use_count": 0},
+        "entry_optional_fields": ["remote_id", "local_notebook_id", "sync_watermark"],
+        "timestamps": "RFC 3339 strings",
+        "cross_target_roundtrip_required": true
+      },
+      "rpc_overrides.json": {
+        "schema_version": 1,
+        "canonical_writer_fields": ["version", "updated_at", "build_label_override", "overrides"],
+        "read_aliases": {"rpcs": "overrides", "bl": "build_label_override"},
+        "value_charset": "[A-Za-z0-9_.-]+",
+        "reject_collision_with_other_or_destructive_rpc_ids": true,
+        "env_injected_overrides_never_persisted_to_disk": true,
+        "notes": "Maps RPC_* constant names (e.g. RPC_LIST_NOTEBOOKS) to replacement 6-char IDs; unknown keys ignored with warning."
+      },
+      "profiles/<profile>/meta.json": {
+        "schema_version": 1,
+        "required_fields": ["profile", "updated_at"],
+        "optional_fields": ["email", "build_label", "base_host", "browser_backend", "last_validated"],
+        "forbidden_fields": ["cookies", "csrf_token", "session_id", "dek", "mac", "iv", "ciphertext"]
+      },
+      "profiles/<profile>/credentials.enc": {
+        "schema_version": 1,
+        "required_fields": ["version", "cipher", "profile", "revision", "iv", "ciphertext", "mac", "updated_at"],
+        "version_value": 1,
+        "cipher": "aes-256-cbc-hmac-sha256",
+        "binary_encoding": "base64",
+        "dek_target_pattern": "omnia:notebooklm:dek:<profile>",
+        "aad_format": "{version}:{revision}:{profile}",
+        "secret_payload_fields_inside_ciphertext": ["cookies", "csrf_token", "session_id", "extracted_at_ms"],
+        "max_bytes": 1048576
+      },
+      "import_guards/<sha256>.json": {
+        "schema_version": 1,
+        "required_fields": ["state", "timestamp", "profile", "notebook_id", "task_id"],
+        "valid_states": ["pending", "confirmed"]
+      }
+    }
+  },
+  "http_routes": {
+    "prefix": "/api/v5/notebooklm",
+    "security": {
+      "loopback_only": true,
+      "enforce_host_and_origin_port_parity": true,
+      "strip_local_path_fields": true,
+      "redact_secrets": true,
+      "wrong_method_status": 405,
+      "confirm_must_be_json_boolean_true": true,
+      "request_key_style": "camelCase primary with snake_case aliases accepted on every route",
+      "tool_profile_narrow_only": true,
+      "slide_revise_requires_explicit_slide_index_gte_1": true
+    },
+    "error_envelope": {
+      "schema": {"ok": false, "error": {"code": "string", "message": "string", "hint": "string|null", "retryable": "boolean"}}
+    },
+    "auth_replay_forensics_lanes": ["saved_http", "post_rotate_http", "fresh_cdp_http", "inpage_cdp_fetch"],
+    "trust_provenance_envelope": {"origin": "notebooklm", "trustLevel": "untrusted_external_rag", "aiGenerated": true},
+    "routes": [
+      {"method": "GET",      "path": "/api/v5/notebooklm/status",                "tier": "core_ui_v5", "confirm_required": false, "request": null, "response_keys": ["ok", "configured", "authenticated", "baseHost", "activeProfile", "profiles", "registryCount", "quota", "circuitBreaker"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/registry",              "tier": "core_ui_v5", "confirm_required": false, "request": {"query": ["query?", "tag?"]}, "response_keys": ["ok", "entries", "activeId", "aliases"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/registry",              "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["action (add|update|remove|select|search)", "id?", "remoteId?", "localNotebookId?", "url?", "name?", "description?", "topics?", "tags?", "alias?", "query?"]}, "response_keys": ["ok", "entries", "entry", "activeId"]},
+      {"method": "POST|GET", "path": "/api/v5/notebooklm/auth/doctor",           "tier": "core_ui_v5", "confirm_required": false, "request": {"body_or_query": ["profile?", "live?"]}, "response_keys": ["ok", "lanes", "diagnosis", "recommendedTransport"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/auth/login",            "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["profile?", "browser?"]}, "response_keys": ["ok", "status", "ticket", "authenticated", "reason"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sync/pull",             "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["remoteNotebookId", "localNotebookId?", "ingestVault?", "profile?"]}, "response_keys": ["ok", "localNotebookId", "pulledSources", "syncWatermark"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sync/push",             "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["localNotebookId", "remoteNotebookId?", "title?", "profile?"]}, "response_keys": ["ok", "remoteNotebookId", "pushedSources", "syncWatermark"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/research/start",        "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["notebookId", "query", "source (web|drive)", "mode (fast|deep)", "profile?"]}, "response_keys": ["ok", "taskId", "reportId", "source", "mode"]},
+      {"method": "POST|GET", "path": "/api/v5/notebooklm/research/status",       "tier": "core_ui_v5", "confirm_required": false, "request": {"body_or_query": ["notebookId", "taskId?", "query?", "profile?"]}, "response_keys": ["ok", "status", "taskId", "sources", "summary", "report"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/research/import",       "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["notebookId", "taskId", "citedOnly?", "sourceIndices?", "profile?"]}, "response_keys": ["ok", "importState", "importedCount", "sources"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/create",         "tier": "core_ui_v5", "confirm_required": true,  "request": {"body": ["notebookId", "kind", "options?", "sourceIds?", "confirm", "profile?"]}, "response_keys": ["ok", "status", "artifactId", "kind", "artifactStatus"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/ask",                   "tier": "core_ui_v5", "confirm_required": false, "request": {"body": ["notebookId", "query", "sourceIds?", "conversationId?", "newConversation?", "timeoutSec?", "profile?"]}, "response_keys": ["ok", "answer", "conversationId", "turnNumber", "isFollowUp", "sourcesUsed", "citations", "references", "provenance", "_provenance"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/query",                 "tier": "alias_of_ask", "confirm_required": false, "request": {"body": ["notebook_id", "query", "source_ids?", "conversation_id?", "new_conversation?", "timeout_sec?", "profile?"]}, "response_keys": ["ok", "answer", "conversation_id", "turn_number", "is_follow_up", "sources_used", "citations", "references", "provenance", "_provenance"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/auth/import",           "tier": "extended", "confirm_required": false, "request": {"body": ["profile?", "format", "payload", "base_host?", "email?", "force?"]}, "response_keys": ["ok", "profile", "cookie_count", "revision", "storage_mode"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/auth/refresh",          "tier": "extended", "confirm_required": false, "request": {"body": ["profile?", "rotate_cookies?"]}, "response_keys": ["ok", "profile", "has_csrf", "has_session_id", "build_label", "revision"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/profiles",              "tier": "extended", "confirm_required": false, "request": null, "response_keys": ["ok", "active_profile", "profiles"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/profiles/select",       "tier": "extended", "confirm_required": false, "request": {"body": ["profile"]}, "response_keys": ["ok", "active_profile"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/profiles/delete",       "tier": "extended", "confirm_required": true,  "request": {"body": ["profile", "confirm"]}, "response_keys": ["ok", "deleted_profile"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/registry/upsert",       "tier": "extended", "confirm_required": false, "request": {"body": ["id?", "remote_id?", "url", "name", "description", "topics", "tags?", "alias?"]}, "response_keys": ["ok", "entry"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/registry/select",       "tier": "extended", "confirm_required": false, "request": {"body": ["id_or_alias"]}, "response_keys": ["ok", "active_notebook_id", "entry"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/registry/delete",       "tier": "extended", "confirm_required": false, "request": {"body": ["id_or_alias"]}, "response_keys": ["ok", "removed_id"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/notebooks",             "tier": "extended", "confirm_required": false, "request": {"query": ["profile?", "max_results?"]}, "response_keys": ["ok", "notebooks", "count"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/notebooks/get",         "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "profile?"]}, "response_keys": ["ok", "notebook", "sources"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/notebooks/describe",    "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "profile?"]}, "response_keys": ["ok", "summary", "suggested_topics"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notebooks/create",      "tier": "extended", "confirm_required": false, "request": {"body": ["title?", "profile?"]}, "response_keys": ["ok", "notebook_id", "notebook"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notebooks/rename",      "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "new_title", "profile?"]}, "response_keys": ["ok", "notebook_id", "title"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notebooks/delete",      "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "confirm", "profile?"]}, "response_keys": ["ok", "deleted_notebook_id"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources/add",           "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "source_type", "url?", "urls?", "text?", "title?", "document_id?", "doc_type?", "file_path?", "wait?", "profile?"]}, "response_keys": ["ok", "added_count", "results"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/sources/content",       "tier": "extended", "confirm_required": false, "request": {"query": ["source_id", "notebook_id?", "profile?"]}, "response_keys": ["ok", "source_id", "title", "source_type", "url", "char_count", "content"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/sources/describe",      "tier": "extended", "confirm_required": false, "request": {"query": ["source_id", "profile?"]}, "response_keys": ["ok", "summary", "keywords"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources/rename",        "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "source_id", "new_title", "profile?"]}, "response_keys": ["ok", "source_id", "title"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources/delete",        "tier": "extended", "confirm_required": true,  "request": {"body": ["source_id?", "source_ids?", "confirm", "profile?"]}, "response_keys": ["ok", "deleted_count"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/sources/drive",         "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "skip_freshness?", "profile?"]}, "response_keys": ["ok", "drive_sources", "other_sources", "stale_count"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources/sync-drive",    "tier": "extended", "confirm_required": true,  "request": {"body": ["source_ids", "confirm", "profile?"]}, "response_keys": ["ok", "synced_count", "results"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources/search",        "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "query", "source_ids?", "max_results?", "snippet_chars?", "profile?"]}, "response_keys": ["ok", "read_only", "selection_policy", "returned_passages", "results"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/chat/history",          "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "conversation_id?", "limit?", "profile?"]}, "response_keys": ["ok", "conversation_id", "turns"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/chat/configure",        "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "goal", "custom_prompt?", "response_length?", "profile?"]}, "response_keys": ["ok", "notebook_id", "goal", "response_length"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/chat/delete",           "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "conversation_id?", "confirm", "profile?"]}, "response_keys": ["ok", "deleted"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/studio/status",         "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "artifact_id?", "include_details?", "limit?", "offset?", "profile?"]}, "response_keys": ["ok", "summary", "artifacts", "pagination"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/rename",         "tier": "extended", "confirm_required": false, "request": {"body": ["artifact_id", "new_title", "profile?"]}, "response_keys": ["ok", "artifact_id", "new_title"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/delete",         "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "artifact_id", "confirm", "profile?"]}, "response_keys": ["ok", "deleted_artifact_id"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/revise",         "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "artifact_id", "slide_instructions", "confirm", "profile?"]}, "response_keys": ["ok", "artifact_id", "original_artifact_id", "status"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/studio/report/elements","tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "artifact_id", "include_content?", "profile?"]}, "response_keys": ["ok", "parse_status", "elements", "sections"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/report/generate","tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "artifact_id", "plan", "language?", "confirm", "profile?"]}, "response_keys": ["ok", "status", "outcomes"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/download",       "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "artifact_type", "output_path", "artifact_id?", "output_format?", "slide_deck_format?", "profile?"]}, "response_keys": ["ok", "artifact_type", "saved_filename", "bytes"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/notes",                 "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "profile?"]}, "response_keys": ["ok", "notes", "mind_maps"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notes/create",          "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "title", "content", "profile?"]}, "response_keys": ["ok", "note"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notes/update",          "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "note_id", "title?", "content?", "profile?"]}, "response_keys": ["ok", "note"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/notes/delete",          "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "note_id", "confirm", "profile?"]}, "response_keys": ["ok", "deleted_note_id"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/labels",                "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "profile?"]}, "response_keys": ["ok", "labels"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/labels/mutate",         "tier": "extended", "confirm_required": "conditional (op=delete)", "request": {"body": ["notebook_id", "op", "label_id?", "name?", "emoji?", "source_id?", "label_ids?", "confirm?", "profile?"]}, "response_keys": ["ok", "labels"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/share/status",          "tier": "extended", "confirm_required": false, "request": {"query": ["notebook_id", "profile?"]}, "response_keys": ["ok", "is_public", "access_level", "collaborators", "public_link"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/share/public",          "tier": "extended", "confirm_required": "conditional (is_public=true)", "request": {"body": ["notebook_id", "is_public", "confirm?", "profile?"]}, "response_keys": ["ok", "is_public", "public_link"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/share/invite",          "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "email", "role?", "notify?", "message?", "profile?"]}, "response_keys": ["ok", "invited"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/share/batch",           "tier": "extended", "confirm_required": true,  "request": {"body": ["notebook_id", "recipients", "confirm", "notify?", "message?", "profile?"]}, "response_keys": ["ok", "invited_count", "recipients"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/export",                "tier": "extended", "confirm_required": false, "request": {"body": ["notebook_id", "artifact_id", "export_type", "title?", "profile?"]}, "response_keys": ["ok", "status", "url"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/usage",                 "tier": "extended", "confirm_required": false, "request": {"query": ["profile?"]}, "response_keys": ["ok", "tier", "windows"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/batch",                 "tier": "extended", "confirm_required": "conditional (delete|studio)", "request": {"body": ["action", "notebook_ids?", "tags?", "query?", "source_url?", "titles?", "artifact_type?", "confirm?", "profile?"]}, "response_keys": ["ok", "action", "results"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/pipeline",              "tier": "extended", "confirm_required": "always true for op=run (never bypassed by destructive:false or studio:false)", "request": {"body": ["action", "notebook_id?", "pipeline_name?", "input_url?", "steps?", "confirm?", "profile?"]}, "response_keys": ["ok", "action", "results"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/cleanup",               "tier": "extended", "confirm_required": true,  "request": {"body": ["confirm", "preserve_library?"]}, "response_keys": ["ok", "status", "deleted_count"]},
+      {"method": "GET",      "path": "/api/v5/notebooklm/rpc-overrides",         "tier": "extended", "confirm_required": false, "request": null, "response_keys": ["ok", "build_label_override", "overrides"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/rpc-overrides",         "tier": "extended", "confirm_required": false, "request": {"body": ["build_label_override?", "overrides"]}, "response_keys": ["ok", "applied_count", "ignored_keys"]},
+      {"method": "POST",     "path": "/api/v5/notebooklm/action",                "tier": "generic_dispatcher", "confirm_required": "conditional (per action gate)", "request": {"body": ["action", "profile? (minimal|standard|full tool-profile or account slug)", "toolProfile?", "confirm?", "<action-specific camelCase or snake_case fields>"]}, "response_keys": ["ok", "<action-specific>", "_provenance"], "notes": "Consolidated 1-call dispatcher shared by omnia_notebook MCP, omnia CLI and agy-fast; unknown action => 400, action blocked by ToolProfile => 403; caller may only NARROW the NOTEBOOKLM_PROFILE tool profile, never escalate."},
+      {"method": "POST",     "path": "/api/v5/notebooklm/auth/save-tokens",      "tier": "alias", "confirm_required": false, "request": {"body": ["profile?", "format", "payload", "baseHost?", "email?", "force?"]}, "response_keys": ["ok", "profile", "cookie_count", "revision", "storage_mode"], "notes": "Alias of /auth/import."},
+      {"method": "GET|POST", "path": "/api/v5/notebooklm/notebooks",             "tier": "alias", "confirm_required": "conditional (action=delete)", "request": {"body_or_query": ["action? (list|get|describe|create|rename|delete)", "notebookId?", "title?", "confirm?", "profile?"]}, "response_keys": ["ok", "notebooks", "notebook"], "notes": "POST is the multiplexed form of /notebooks/{get,describe,create,rename,delete}."},
+      {"method": "POST",     "path": "/api/v5/notebooklm/sources",               "tier": "alias", "confirm_required": "conditional (action=delete|sync_drive)", "request": {"body": ["action? (get|add|content|describe|rename|delete|sync_drive|search)", "notebookId", "confirm?", "profile?"]}, "response_keys": ["ok", "sources"], "notes": "Multiplexed form of /sources/*."},
+      {"method": "GET|POST", "path": "/api/v5/notebooklm/studio/status",         "tier": "extended", "confirm_required": false, "request": {"body_or_query": ["notebookId", "artifactId?", "includeDetails?", "limit?", "offset?", "profile?"]}, "response_keys": ["ok", "summary", "artifacts", "pagination"], "notes": "POST accepted in addition to the GET form listed above."},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/interactive",    "tier": "extended", "confirm_required": "conditional (generate=true)", "request": {"body": ["notebookId", "artifactId", "action? (elements|generate)", "plan?", "confirm?", "profile?"]}, "response_keys": ["ok", "parseStatus", "elements", "outcomes"], "notes": "Interactive-report inspect/generate multiplexer; generate is gated like /studio/report/generate."},
+      {"method": "POST",     "path": "/api/v5/notebooklm/studio/export",         "tier": "alias", "confirm_required": false, "request": {"body": ["notebookId", "artifactId", "exportType", "title?", "profile?"]}, "response_keys": ["ok", "status", "url"], "notes": "Alias of /export."},
+      {"method": "GET",      "path": "/api/v5/notebooklm/quota",                 "tier": "alias", "confirm_required": false, "request": {"query": ["profile?"]}, "response_keys": ["ok", "tier", "windows"], "notes": "Alias of /usage."}
+    ]
+  },
+  "mcp_contracts": {
+    "omnia_notebook": {
+      "target": "omnia --mcp (16th tool)",
+      "max_schema_bytes": 800,
+      "actual_schema_bytes": 541,
+      "max_response_bytes": 15500,
+      "one_of_forbidden": true,
+      "schema": {
+        "name": "omnia_notebook",
+        "description": "Google NotebookLM & Omnia Atelier: auth/doctor, registry, notebooks, sources, query/chat, search(ASU5Oe), research, studio(11 types), download, notes/labels, share, usage, batch, pipeline, sync. Set confirm=true for destructive/studio ops.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string"},
+            "notebook_id": {"type": "string"},
+            "profile": {"type": "string"},
+            "query": {"type": "string"},
+            "confirm": {"type": "boolean"},
+            "data": {"type": "object"},
+            "cwd": {"type": "string"}
+          },
+          "required": ["action"]
+        }
+      },
+      "resources": [
+        {"uri": "notebooklm://registry", "mimeType": "application/json", "description": "Curated local NotebookLM library, aliases, tags, and sync watermarks"},
+        {"uri": "notebooklm://profiles", "mimeType": "application/json", "description": "Non-secret profile metadata (never exposes cookies or CSRF tokens)"},
+        {"uri": "notebooklm://notebook/{id}", "mimeType": "application/json", "description": "Merged local Atelier + remote NotebookLM metadata and source inventory"}
+      ]
+    },
+    "notebook_studio": {
+      "target": "agy-fast_fast (12th lazy tool, 0 eager tokens)",
+      "schema_note": "notebook_id/query are NOT top-level properties; pass them in data. profile is the ToolProfile enum (minimal|standard|full); the account profile slug travels in data.profile.",
+      "max_schema_bytes": 850,
+      "actual_schema_bytes": 703,
+      "max_response_bytes": 8400,
+      "eager_tokens": 0,
+      "one_of_forbidden": true,
+      "dual_path_execution": {
+        "fast_path": "Loopback HTTP bridge over TcpStream to Omnia Studio /api/v5/notebooklm/* (strict 127.0.0.1/::1 Host/Origin)",
+        "standalone_fallback": "In-process <HOME>/.omnia/notebooklm/ registry/alias/profile-meta/quota-cache/vault-import/dossier/doctor + omnia notebook --json or honest studio_or_omnia_required/auth_required receipt when Omnia Studio is offline"
+      },
+      "resources": [
+        {"uri": "agy://notebook/library", "mimeType": "application/json", "description": "Curated shared NotebookLM library registry"}
+      ],
+      "webui_routes": [
+        "GET /api/v1/notebook/status",
+        "GET /api/v1/notebook/registry",
+        "POST /api/v1/notebook/action"
+      ],
+      "trust_provenance": {"origin": "notebooklm", "trustLevel": "untrusted_external_rag", "aiGenerated": true},
+      "integrations": [
+        "research_vault [S###] citation ingestion (action=import_to_vault / sync_vault)",
+        "canvas_studio notebook_dossier visual rendering (action=dossier, zero-CDN default-src 'none' CSP)",
+        "3 secret-path firewalls (hooks_extra.rs::is_forbidden_gemini_secret_path, canvas_ui.rs::is_sensitive_path, os_design.rs::is_forbidden_design_path) blocking .omnia/notebooklm/profiles/, credentials.enc, .notebooklm-mcp-cli/**, .notebooklm-mcp/auth.json"
+      ],
+      "schema": {
+        "name": "notebook_studio",
+        "description": "OmniNotebook LM Fusion: shared registry/aliases, EylDcb quota, Ask/Sources/Research/Studio, vault [S###] import, dossier & doctor. Opts in data; confirm:true for destructive/quota ops. 8400B.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {"type": "string", "description": "status|doctor|quota|profiles|registry_*|alias_*|rpc_*|ask|sources|studio*|research*|sync_*|import_to_vault|render_dossier|auth_*|*_delete|source_sync_drive|batch_*|pipeline_run_destructive|share_batch|cleanup_data"},
+            "cwd": {"type": "string"},
+            "confirm": {"type": "boolean"},
+            "profile": {"type": "string", "enum": ["minimal", "standard", "full"]},
+            "data": {"type": "object"}
+          },
+          "required": ["action"]
+        }
+      }
+    }
+  }
+}

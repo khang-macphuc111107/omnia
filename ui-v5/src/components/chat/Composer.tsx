@@ -1,30 +1,39 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import katex from 'katex';
+import 'katex/contrib/mhchem';
 import {
-  BookMarked,
+  AtSign,
+  Bold,
   Brain,
+  Check,
+  ChevronDown,
+  Code,
   Cpu,
   Database,
-  Download,
+  Eye,
   FilePlus2,
-  GitBranch,
   Globe,
+  Heading,
+  Italic,
+  List,
+  ListChecks,
   ListOrdered,
-  MessageCircle,
-  MessageSquareQuote,
-  Mic,
-  MicOff,
   Paperclip,
   Plus,
+  Quote,
+  Search,
   Send,
   Sigma,
-  Slash,
   Sparkles,
   Square,
-  Swords,
+  Table,
+  Terminal,
+  Underline,
+  Upload,
   X,
-  Zap,
 } from 'lucide-solid';
 import { api } from '@/api/client';
+import { fmtBytes, langPref } from '@/i18n';
 import {
   abortActiveStream,
   activePersona,
@@ -35,22 +44,19 @@ import {
   composerCaret,
   composerDraft,
   enqueueAdditiveSteer,
-  exportActiveSession,
   flashNotice,
   focusMode,
   handleSlashCommand,
+  health,
   isStreaming,
   modelCatalog,
   modelConfig,
   modelPickerTriggerSeq,
-  openQuoteBtw,
   openWorkbench,
   pendingPasteChoice,
+  privacyMask,
   ragScope,
-  refreshResearchSources,
   researchMode,
-  researchProgress,
-  researchSources,
   selectStudioPersona,
   sendComposerMessage,
   setAgentRunMode,
@@ -60,223 +66,544 @@ import {
   setFocusMode,
   setPendingPasteChoice,
   setRagScope,
-  setResearchDrawerOpen,
   setResearchMode,
   setSteerDrawerOpen,
   setThinkMode,
-  steerQueue,
   studioPersonas,
   thinkMode,
   updateDualModelConfig,
+  workspaceTree,
 } from '@/state/studio';
-import type { AgentRunMode, AttachmentItem, EffortLevel, FocusMode, RagScope, ResearchMode, ThinkMode } from '@/types';
+import type {
+  AgentRunMode,
+  AttachmentItem,
+  ComposerTemplate,
+  EffortLevel,
+  FocusMode,
+  ModelConfigEntry,
+  RagScope,
+  ResearchMode,
+  ThinkMode,
+} from '@/types';
 import { detectEncryptedArchive, sha256Hex } from '@/utils/crypto';
-import { LATEX_15_TEMPLATES } from '@/utils/markdown';
+import {
+  LATEX_15_TEMPLATES,
+  renderRichMarkdown,
+  renderSemanticMathFallback,
+} from '@/utils/markdown';
+import { maskText } from '@/utils/privacy';
 
-const SLASH_COMMANDS = [
-  { cmd: '/super-plan', desc: 'Unified Planning + Spec-Oracle + Full Hydration (autoProceed: off)', immediate: false },
-  { cmd: '/super-run', desc: 'Unified Autonomous Goal + Swarm 32-Cap + Boost + Learn (autoProceed: full, YOLO)', immediate: false },
-  { cmd: '/auto-proceed', desc: 'Get or set AutoProceedPolicy: off | standard | full', immediate: false },
-  { cmd: '/boost', desc: 'High-Parallelism Boost (Deep Research + Deep Think + Swarm 32-Cap /super-run)', immediate: false },
-  { cmd: '/arena', desc: 'Open AI Studio & Multi-Model Parallel Arena (Gems, Elo, Get Code)', immediate: true },
-  { cmd: '/canvas', desc: 'Open Live Interactive Artifacts Canvas & Preview Drawer', immediate: true },
-  { cmd: '/focus', desc: 'Switch focus mode: solo | web | academic | code | rag | deep', immediate: false },
-  { cmd: '/persona', desc: 'Activate an Omnia Gem / Persona (or /persona clear)', immediate: false },
-  { cmd: '/research', desc: 'Run Deep Research & open Sources Ledger (Web + Academic)', immediate: false },
-  { cmd: '/sources', desc: 'Open Sources (Searched, Viewed & Extracted) Drawer', immediate: true },
-  { cmd: '/rag', desc: 'Open Persistent Local+Global RAG & Knowledge Vault', immediate: true },
-  { cmd: '/think', desc: 'Open Deep Think Falsification & Red-Team Lab', immediate: true },
-  { cmd: '/goal', desc: 'Open Mission Lifecycle OS (Goal / Spec / Blueprint / Plan)', immediate: true },
-  { cmd: '/todo', desc: 'Open Mission Lifecycle Todo & DoD Gate Matrix', immediate: true },
-  { cmd: '/dod', desc: 'Inspect Definition of Done (DoD) acceptance gates', immediate: true },
-  { cmd: '/handoff', desc: 'Write cross-session Mission Handoff receipt', immediate: true },
-  { cmd: '/learn', desc: 'Capture Auto-Learn lesson or Crystallize to Skill', immediate: true },
-  { cmd: '/skills', desc: 'Open 1,001-Skill Vault & Bilingual VN-EN DAG Composer', immediate: true },
-  { cmd: '/rewind', desc: 'Preview atomic BLAKE3 checkpoint diff before rewinding', immediate: true },
-  { cmd: '/fork', desc: 'Fork active SQLite session from current turn', immediate: true },
-  { cmd: '/compact', desc: 'Trigger Lakeview anchored context compaction', immediate: true },
-  { cmd: '/model', desc: 'Configure Main & Subagent model + 5-level effort', immediate: true },
-  { cmd: '/btw', desc: 'Open interactive /btw side-thread drawer (or type btw: ...)', immediate: true },
-  { cmd: '/steer', desc: 'Open Additive Steer Queue Drawer (token_budget: NULL)', immediate: true },
-  { cmd: '/swarm', desc: 'Inspect active Peer-Mesh swarm & Graphify graph', immediate: true },
-  { cmd: '/obs', desc: 'Open Lab-Grade AI Telemetry & Observatory', immediate: true },
-  { cmd: '/speedtest', desc: 'Run on-demand Speedtest & Bufferbloat probe', immediate: true },
-  { cmd: '/privacy', desc: 'Toggle Global Privacy Mask (P)', immediate: true },
-  { cmd: '/export', desc: 'Export Observatory diagnostic JSON', immediate: true },
-  { cmd: '/clear', desc: 'Clear current draft & attachment staging', immediate: true },
-];
-
-const FOCUS_PILLS: Array<{ id: FocusMode | 'arena'; label: string; title: string }> = [
-  { id: 'solo', label: 'SOLO YOLO', title: 'Full-freedom SOLO YOLO agent mode (default)' },
-  { id: 'web', label: 'Perplexity Web', title: 'Live web search + cited answer engine with related follow-ups' },
-  { id: 'academic', label: 'Academic', title: 'arXiv / OpenAlex / PubMed academic synthesis' },
-  { id: 'deep', label: 'Deep Research', title: 'Multi-step Deep Research + Local & Global RAG synthesis' },
-  { id: 'code', label: 'Deep Think', title: 'High-effort multi-hypothesis engineering & falsification' },
-  { id: 'arena', label: 'Arena', title: 'Open Multi-Model Parallel Arena & Parameter Lab' },
-];
-
-type AutoProceedLevel = 'off' | 'standard' | 'full';
-
-interface SuperRunBannerState {
-  mode: 'super-plan' | 'super-run';
-  runId: string;
-  goal: string;
-  phase: string;
-  autoProceed: AutoProceedLevel;
-  goalPersistence: boolean;
-  approvalMode: string;
-  boost: boolean;
-  auditStreak: number;
-  status: string;
+interface SlashCommandEntry {
+  cmd: string;
+  desc: string;
+  immediate: boolean;
 }
 
-function normalizeProceedPolicy(value: unknown, fallback: AutoProceedLevel = 'standard'): AutoProceedLevel {
-  const s = String(value ?? '').trim().toLowerCase();
-  if (s === 'off' || s === 'standard' || s === 'full') return s;
-  return fallback;
+const SLASH_COMMANDS: SlashCommandEntry[] = [
+  { cmd: '/super-plan', desc: 'Interactive planning + Spec-Oracle hydration', immediate: false },
+  { cmd: '/super-run', desc: 'Autonomous Goal + Swarm 32-Cap + YOLO run', immediate: false },
+  { cmd: '/model', desc: 'Select model or set active model spec', immediate: true },
+  { cmd: '/effort', desc: 'Set reasoning effort: low | medium | high | xhigh | max', immediate: false },
+  { cmd: '/mode', desc: 'Switch execution mode: solo | builder | chat', immediate: false },
+  { cmd: '/focus', desc: 'Switch focus: solo | web | academic | code | rag | deep', immediate: false },
+  { cmd: '/think', desc: 'Open Deep Think falsification & red-team lab', immediate: true },
+  { cmd: '/research', desc: 'Run Deep Research & open Sources Ledger', immediate: false },
+  { cmd: '/arena', desc: 'Open AI Studio Multi-Model Parallel Arena', immediate: true },
+  { cmd: '/atelier', desc: 'Open Atelier Notebook & Research Studio', immediate: true },
+  { cmd: '/swarm', desc: 'Open Peer-Mesh Swarm & Graphify explorer', immediate: true },
+  { cmd: '/net', desc: 'Open network health & diagnostics', immediate: true },
+  { cmd: '/speedtest', desc: 'Run on-demand speedtest & bufferbloat probe', immediate: true },
+  { cmd: '/inspect', desc: 'Inspect binary, AST, or static artifact payload', immediate: false },
+  { cmd: '/calc', desc: 'Deterministic scientific, VRAM & KV-cache math', immediate: false },
+  { cmd: '/verify', desc: 'Run 7-gate deterministic verifiers', immediate: true },
+  { cmd: '/learn', desc: 'Capture Auto-Learn lesson or open Lifecycle', immediate: true },
+  { cmd: '/compact', desc: 'Compact active session context', immediate: true },
+  { cmd: '/rewind', desc: 'Preview checkpoint diff before rewinding', immediate: true },
+  { cmd: '/export', desc: 'Export session transcript (json | markdown | diagnostic)', immediate: true },
+  { cmd: '/clear', desc: 'Clear current draft and staged attachments', immediate: true },
+  { cmd: '/btw', desc: 'Open Quote & BTW side-thread drawer', immediate: true },
+  { cmd: '/steer', desc: 'Queue additive steer without dropping tasks', immediate: false },
+  { cmd: '/canvas', desc: 'Toggle Artifact Canvas drawer', immediate: true },
+  { cmd: '/rag', desc: 'Open Local + Global Knowledge Vault', immediate: true },
+  { cmd: '/memory', desc: 'Inspect Ebbinghaus & LSM memory blocks', immediate: true },
+  { cmd: '/bridge', desc: 'Inspect Tri-Target bridge & MCP parity', immediate: true },
+  { cmd: '/design', desc: 'Run WCAG 2.2 token design audit', immediate: true },
+  { cmd: '/os', desc: 'Probe OS, GPU & desktop readiness', immediate: true },
+  { cmd: '/router', desc: 'Inspect DynamicProviderRouter & circuit breakers', immediate: true },
+  { cmd: '/theme', desc: 'Switch theme: obsidian | titanium | alabaster | blueprint', immediate: false },
+  { cmd: '/help', desc: 'Open command palette & shortcuts', immediate: true },
+];
+
+const AT_MENTIONS: Array<{ token: string; desc: string }> = [
+  { token: '@file', desc: 'Reference or attach a workspace file' },
+  { token: '@symbol', desc: 'Reference a function, struct, or AST symbol' },
+  { token: '@doc', desc: 'Reference a design doc, spec, or RFC' },
+  { token: '@web', desc: 'Ground with live web search citations' },
+  { token: '@skill', desc: 'Invoke a registered Omnia/Antigravity skill' },
+  { token: '@thread', desc: 'Reference another session thread' },
+];
+
+const EFFORT_STOPS: Array<{ id: EffortLevel; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'XHigh' },
+  { id: 'max', label: 'Max' },
+];
+
+const RUN_MODES: Array<{ id: AgentRunMode; label: string }> = [
+  { id: 'solo', label: 'SOLO' },
+  { id: 'builder', label: 'Builder' },
+  { id: 'chat', label: 'Chat' },
+];
+
+const FOCUS_OPTIONS: Array<{ id: FocusMode; labelEn: string; labelVi: string }> = [
+  { id: 'solo', labelEn: 'SOLO', labelVi: 'SOLO' },
+  { id: 'web', labelEn: 'Web', labelVi: 'Web' },
+  { id: 'academic', labelEn: 'Academic', labelVi: 'Học thuật' },
+  { id: 'code', labelEn: 'Code', labelVi: 'Mã nguồn' },
+  { id: 'rag', labelEn: 'RAG', labelVi: 'RAG' },
+  { id: 'deep', labelEn: 'Deep', labelVi: 'Sâu' },
+];
+
+const VI_TEMPLATE_TITLES: Record<string, string> = {
+  'math-euler': 'Đồng nhất thức Euler',
+  'math-gaussian': 'Tích phân Gauss',
+  'math-series': 'Chuỗi Basel',
+  'math-matrix': 'Ma trận vuông 2×2',
+  'math-bayes': 'Định lý Bayes',
+  'phys-schrodinger': 'Phương trình Schrödinger',
+  'phys-maxwell': 'Cảm ứng Maxwell–Faraday',
+  'phys-ampere': 'Định luật Ampère–Maxwell',
+  'phys-lorentz': 'Hệ số Lorentz',
+  'phys-planck': 'Năng lượng photon Planck',
+  'chem-haber': 'Cân bằng Haber–Bosch',
+  'chem-nernst': 'Phương trình Nernst',
+  'chem-gibbs': 'Năng lượng tự do Gibbs',
+  'chem-acid': 'Phân li axit (Ka)',
+  'chem-arrhenius': 'Phương trình Arrhenius',
+};
+
+const CATEGORY_VI: Record<string, string> = {
+  All: 'Tất cả',
+  Math: 'Toán',
+  Physics: 'Vật lý',
+  Chemistry: 'Hoá học',
+};
+
+function foldVietnamese(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
 }
 
-async function fetchSuperJson(
-  url: string,
-  init?: RequestInit,
-): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: number; message: string }> {
+function renderFormulaPreview(latex: string): string {
   try {
-    const res = await fetch(url, {
-      ...init,
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        ...(init?.headers ?? {}),
-      },
-    });
-    const text = await res.text();
-    let parsed: Record<string, unknown> = {};
-    if (text.trim()) {
-      try {
-        const raw = JSON.parse(text);
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-          parsed = raw as Record<string, unknown>;
-        }
-      } catch {
-        parsed = { raw: text };
+    if (typeof katex?.renderToString === 'function') {
+      const rendered = katex.renderToString(latex, {
+        displayMode: false,
+        throwOnError: true,
+        strict: false,
+        trust: false,
+      });
+      if (rendered && !rendered.includes('katex-error')) {
+        return rendered;
       }
     }
-    if (!res.ok) {
-      const msg = String(parsed.message ?? parsed.error ?? `HTTP ${res.status}`);
-      return { ok: false, status: res.status, message: msg };
-    }
-    return { ok: true, data: parsed };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Network error',
-    };
+  } catch {
+    // fallback below
   }
+  return renderSemanticMathFallback(latex, false);
 }
 
-export function Composer() {
+interface EditorState {
+  value: string;
+  start: number;
+  end: number;
+}
+
+function clampEditorState(state: EditorState): EditorState {
+  const len = state.value.length;
+  const start = Math.max(0, Math.min(state.start, len));
+  const end = Math.max(start, Math.min(state.end, len));
+  return { value: state.value, start, end };
+}
+
+function wrapInlineSelection(state: EditorState, open: string, close = open): EditorState {
+  const { value, start, end } = clampEditorState(state);
+  const selected = value.slice(start, end);
+  if (
+    value.slice(Math.max(0, start - open.length), start) === open &&
+    value.slice(end, end + close.length) === close
+  ) {
+    const next = value.slice(0, start - open.length) + selected + value.slice(end + close.length);
+    return { value: next, start: start - open.length, end: end - open.length };
+  }
+  if (selected.length >= open.length + close.length && selected.startsWith(open) && selected.endsWith(close)) {
+    const inner = selected.slice(open.length, selected.length - close.length);
+    return { value: value.slice(0, start) + inner + value.slice(end), start, end: start + inner.length };
+  }
+  const next = value.slice(0, start) + open + selected + close + value.slice(end);
+  return { value: next, start: start + open.length, end: start + open.length + selected.length };
+}
+
+const LINE_PREFIXES = {
+  heading: /^#{1,6}[ \t]+/,
+  bullet: /^[ \t]*[-*+][ \t]+(?!\[[ xX]\][ \t])/,
+  numbered: /^[ \t]*\d{1,9}[.)][ \t]+/,
+  task: /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]+/,
+  quote: /^[ \t]*>[ \t]?/,
+};
+
+function toggleLinePrefixSelection(
+  state: EditorState,
+  kind: 'heading' | 'bullet' | 'numbered' | 'task' | 'quote',
+): EditorState {
+  const { value, start, end } = clampEditorState(state);
+  const from = value.lastIndexOf('\n', start - 1) + 1;
+  const probe = end > start && value[end - 1] === '\n' ? end - 1 : end;
+  let to = value.indexOf('\n', probe);
+  if (to < 0) to = value.length;
+
+  const lines = value.slice(from, to).split('\n');
+  const single = lines.length === 1;
+  const touched = lines.filter((line) => single || line.trim() !== '');
+  const pattern = LINE_PREFIXES[kind];
+
+  let result: string[];
+  if (kind === 'heading') {
+    result = lines.map((line) => {
+      if (!single && line.trim() === '') return line;
+      const match = /^(#{1,6})[ \t]+/.exec(line);
+      if (!match) return `## ${line}`;
+      const level = match[1].length;
+      if (level >= 3) return line.slice(match[0].length);
+      return `${'#'.repeat(level + 1)} ${line.slice(match[0].length)}`;
+    });
+  } else {
+    const allHave = touched.length > 0 && touched.every((line) => pattern.test(line));
+    let number = 0;
+    result = lines.map((line) => {
+      if (!single && line.trim() === '') return line;
+      if (allHave) return line.replace(pattern, '');
+      const bare =
+        kind === 'bullet' || kind === 'numbered' || kind === 'task'
+          ? line.replace(LINE_PREFIXES.task, '').replace(LINE_PREFIXES.bullet, '').replace(LINE_PREFIXES.numbered, '')
+          : line.replace(pattern, '');
+      number += 1;
+      if (kind === 'bullet') return `- ${bare}`;
+      if (kind === 'numbered') return `${number}. ${bare}`;
+      if (kind === 'task') return `- [ ] ${bare}`;
+      return `> ${bare}`;
+    });
+  }
+
+  const replaced = result.join('\n');
+  const next = value.slice(0, from) + replaced + value.slice(to);
+  if (start === end) {
+    const caret = from + replaced.length;
+    return { value: next, start: caret, end: caret };
+  }
+  return { value: next, start: from, end: from + replaced.length };
+}
+
+function insertBlockSelection(state: EditorState, block: string): EditorState {
+  const { value, start, end } = clampEditorState(state);
+  const before = value.slice(0, start);
+  const after = value.slice(end);
+  const lead = before === '' || before.endsWith('\n') ? '' : '\n';
+  const trail = after === '' || after.startsWith('\n') ? '' : '\n';
+  const inserted = `${lead}${block}${trail}`;
+  const caret = start + lead.length + block.length;
+  return { value: before + inserted + after, start: caret, end: caret };
+}
+
+function describeModel(m: ModelConfigEntry): string {
+  const ctx = m.contextWindow
+    ? m.contextWindow >= 1_000_000
+      ? `${(m.contextWindow / 1_000_000).toFixed(0)}M context window`
+      : `${Math.round(m.contextWindow / 1000)}K context`
+    : 'Standard context';
+  const lower = m.name.toLowerCase();
+  if (lower.includes('opus') || lower.includes('carbon')) return `${ctx} · Most capable for ambitious work`;
+  if (lower.includes('sonnet')) return `${ctx} · Balanced speed & precision`;
+  if (lower.includes('flash') || lower.includes('luna')) return `${ctx} · Fast everyday iteration`;
+  if (lower.includes('sol')) return `${ctx} · Deep reasoning & code synthesis`;
+  return `${ctx} · ${m.provider}`;
+}
+
+type FormatKind =
+  | 'heading'
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'code'
+  | 'bullet'
+  | 'numbered'
+  | 'task'
+  | 'table'
+  | 'quote';
+
+export function Composer(props: { centered?: boolean; compact?: boolean } = {}) {
+  let rootRef: HTMLDivElement | undefined;
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
-  let whisperAudioInputRef: HTMLInputElement | undefined;
-  let recognitionRef: { stop: () => void } | null = null;
-  let mediaRecorderRef: MediaRecorder | null = null;
-  let mediaStreamRef: MediaStream | null = null;
-  let recordedChunks: Blob[] = [];
+  let tplSearchRef: HTMLInputElement | undefined;
 
   const [isComposing, setIsComposing] = createSignal(false);
-  const [latexOpen, setLatexOpen] = createSignal(false);
-  const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+  const [previewOn, setPreviewOn] = createSignal(false);
+  const [formulaPopoverOpen, setFormulaPopoverOpen] = createSignal(false);
+  const [latexCat, setLatexCat] = createSignal<'All' | 'Math' | 'Physics' | 'Chemistry'>('All');
+  const [latexQuery, setLatexQuery] = createSignal('');
+  const [plusOpen, setPlusOpen] = createSignal(false);
+  const [modelPopoverOpen, setModelPopoverOpen] = createSignal(false);
+  const [modelScope, setModelScope] = createSignal<'main' | 'subagent'>('main');
+  const [attachPlacement, setAttachPlacement] = createSignal<'tray' | 'inline'>('tray');
+  const [dragActive, setDragActive] = createSignal(false);
   const [slashIndex, setSlashIndex] = createSignal(0);
-  const [attachMode, setAttachMode] = createSignal<'tray' | 'inline'>('tray');
-  const [listening, setListening] = createSignal(false);
-  const [voiceEngine, setVoiceEngine] = createSignal<'browser' | 'whisper'>('browser');
-  const [whisperBusy, setWhisperBusy] = createSignal(false);
-  const [composerLane, setComposerLane] = createSignal<'default' | 'queue' | 'steer' | 'btw' | 'discuss'>('default');
-  const [activeSuperRun, setActiveSuperRun] = createSignal<SuperRunBannerState | null>(null);
-  const [superBusy, setSuperBusy] = createSignal(false);
-  const [autoProceedPolicy, setAutoProceedPolicy] = createSignal<AutoProceedLevel>('standard');
+  const [mentionIndex, setMentionIndex] = createSignal(0);
+
+  const isVi = () => langPref() === 'vi';
+
+  const closeAllPopovers = () => {
+    setFormulaPopoverOpen(false);
+    setPlusOpen(false);
+    setModelPopoverOpen(false);
+  };
+
+  const autoResizeTextarea = () => {
+    if (!textareaRef) return;
+    textareaRef.style.height = 'auto';
+    const maxH = typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.34) : 260;
+    const next = Math.max(68, Math.min(Math.max(140, maxH), textareaRef.scrollHeight + 2));
+    textareaRef.style.height = `${next}px`;
+  };
+
+  createEffect(() => {
+    composerDraft();
+    queueMicrotask(autoResizeTextarea);
+  });
+
+  createEffect(() => {
+    if (modelPickerTriggerSeq() > 0) {
+      setFormulaPopoverOpen(false);
+      setPlusOpen(false);
+      setModelPopoverOpen(true);
+    }
+  });
 
   onMount(() => {
-    void (async () => {
-      const res = await fetchSuperJson('/api/v5/super/status');
-      if (!res.ok) return;
-      const d = res.data;
-      const policy = normalizeProceedPolicy(d.autoProceed ?? d.auto_proceed ?? d.policy, 'standard');
-      setAutoProceedPolicy(policy);
-      const rawMode = String(d.mode ?? '').toLowerCase();
-      const rawStatus = String(d.status ?? d.phase ?? '').toLowerCase();
-      const isCancelledOrIdle =
-        d.active === false ||
-        !rawMode ||
-        rawMode === 'idle' ||
-        rawMode === 'none' ||
-        rawStatus === 'idle' ||
-        rawStatus === 'cancelled' ||
-        rawStatus === 'completed';
-      if (!isCancelledOrIdle && (rawMode.includes('plan') || rawMode.includes('run'))) {
-        const mode: 'super-plan' | 'super-run' = rawMode.includes('plan') ? 'super-plan' : 'super-run';
-        setActiveSuperRun({
-          mode,
-          runId: String(d.runId ?? d.run_id ?? `${mode}-live`),
-          goal: String(d.activeGoal ?? d.active_goal ?? d.goal ?? ''),
-          phase: String(d.phase ?? 'active'),
-          autoProceed: policy,
-          goalPersistence: Boolean(d.goalPersistence ?? d.goal_persistence ?? mode === 'super-run'),
-          approvalMode: String(d.approvalMode ?? d.approval_mode ?? (mode === 'super-run' ? 'yolo' : 'interactive')),
-          boost: Boolean(d.boost),
-          auditStreak: Number(d.auditStreak ?? d.audit_streak ?? 0) || 0,
-          status: String(d.status ?? 'active'),
-        });
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef && !rootRef.contains(e.target as Node)) {
+        closeAllPopovers();
       }
-    })();
-  });
-
-  onCleanup(() => {
-    try {
-      recognitionRef?.stop();
-    } catch {
-      // ignore speech cleanup errors
-    }
-    try {
-      if (mediaRecorderRef && mediaRecorderRef.state !== 'inactive') {
-        mediaRecorderRef.stop();
+    };
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && (formulaPopoverOpen() || plusOpen() || modelPopoverOpen())) {
+        closeAllPopovers();
       }
-      mediaStreamRef?.getTracks().forEach((t) => t.stop());
-    } catch {
-      // ignore media recorder cleanup errors
-    }
+    };
+    const onOpenFormulas = () => {
+      setPlusOpen(false);
+      setModelPopoverOpen(false);
+      setFormulaPopoverOpen(true);
+      requestAnimationFrame(() => tplSearchRef?.focus());
+    };
+    const onTriggerAttach = () => {
+      fileInputRef?.click();
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onDocKey);
+    window.addEventListener('omnia:open-formula-popover', onOpenFormulas);
+    window.addEventListener('omnia:trigger-attach', onTriggerAttach);
+    onCleanup(() => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onDocKey);
+      window.removeEventListener('omnia:open-formula-popover', onOpenFormulas);
+      window.removeEventListener('omnia:trigger-attach', onTriggerAttach);
+    });
   });
 
-  let lastModelTrigger = modelPickerTriggerSeq();
-  createEffect(() => {
-    const seq = modelPickerTriggerSeq();
-    if (seq > lastModelTrigger) {
-      lastModelTrigger = seq;
-      setModelPickerOpen(true);
-    }
-  });
-
-  const slashMatches = createMemo(() => {
-    const val = composerDraft();
-    if (!val.startsWith('/')) return [];
-    const q = val.split(/\s+/)[0].toLowerCase();
-    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
-  });
-
-  const insertAtCaret = (snippet: string) => {
+  // Slash command filtering
+  const activeSlashQuery = createMemo(() => {
     const draft = composerDraft();
-    const pos = textareaRef ? textareaRef.selectionStart : composerCaret();
-    const next = draft.slice(0, pos) + snippet + draft.slice(pos);
-    setComposerDraft(next);
-    const nextPos = pos + snippet.length;
-    setComposerCaret(nextPos);
+    if (!draft.startsWith('/')) return null;
+    if (/\s/.test(draft)) return null;
+    return draft.toLowerCase();
+  });
+
+  const filteredSlashCommands = createMemo(() => {
+    const q = activeSlashQuery();
+    if (q === null) return [];
+    if (q === '/') return SLASH_COMMANDS;
+    return SLASH_COMMANDS.filter(
+      (c) => c.cmd.startsWith(q) || c.desc.toLowerCase().includes(q.slice(1)),
+    );
+  });
+
+  // @Mention filtering
+  const activeAtToken = createMemo(() => {
+    const draft = composerDraft();
+    const caret = Math.min(composerCaret(), draft.length);
+    const before = draft.slice(0, caret);
+    const match = /(^|\s)(@[a-zA-Z0-9_./-]*)$/.exec(before);
+    if (!match) return null;
+    const token = match[2];
+    const start = caret - token.length;
+    return { token, lower: token.toLowerCase(), start, end: caret };
+  });
+
+  const filteredMentions = createMemo(() => {
+    const tok = activeAtToken();
+    if (!tok) return [];
+    const base = AT_MENTIONS.filter(
+      (m) => m.token.startsWith(tok.lower) || m.desc.toLowerCase().includes(tok.lower.slice(1)),
+    ).map((m) => ({
+      insert: `${m.token} `,
+      label: m.token,
+      desc: m.desc,
+    }));
+    const fileQuery = tok.lower.replace(/^@file:?/, '').replace(/^@/, '');
+    const files = workspaceTree
+      .filter((entry) => entry.kind === 'file' && (!fileQuery || entry.relativePath.toLowerCase().includes(fileQuery)))
+      .slice(0, 5)
+      .map((entry) => ({
+        insert: `@file:${entry.relativePath} `,
+        label: entry.relativePath,
+        desc: fmtBytes(entry.bytes),
+      }));
+    return [...base, ...files];
+  });
+
+  const activeModelEntry = createMemo(() => {
+    const spec = modelScope() === 'main' ? modelConfig.mainModel : modelConfig.subagentModel;
+    return modelCatalog.find((m) => m.spec === spec) ?? modelCatalog[0];
+  });
+
+  const activeEffort = () => (modelScope() === 'main' ? modelConfig.mainEffort : modelConfig.subagentEffort);
+
+  const readinessState = createMemo(() => {
+    if (!health.ok && !health.studioOnline) {
+      return {
+        label: isVi() ? 'Studio Ngoại tuyến' : 'Studio Offline',
+        color: 'var(--warn)',
+      };
+    }
+    if (health.runtimeReachable) {
+      return {
+        label: isVi() ? 'Runtime Sẵn sàng' : 'Runtime Ready',
+        color: 'var(--ok)',
+      };
+    }
+    if (health.providerConfigured) {
+      return {
+        label: isVi() ? 'Studio Sẵn sàng · Key OK' : 'Studio Ready · Key OK',
+        color: 'var(--ok)',
+      };
+    }
+    return {
+      label: isVi() ? 'Studio Sẵn sàng' : 'Studio Ready',
+      color: 'var(--accent)',
+    };
+  });
+
+  const templateCategoryCounts = createMemo(() => {
+    const counts: Record<'All' | 'Math' | 'Physics' | 'Chemistry', number> = {
+      All: LATEX_15_TEMPLATES.length,
+      Math: 0,
+      Physics: 0,
+      Chemistry: 0,
+    };
+    for (const tpl of LATEX_15_TEMPLATES) {
+      counts[tpl.category] += 1;
+    }
+    return counts;
+  });
+
+  const filteredLatexTemplates = createMemo(() => {
+    const cat = latexCat();
+    const words = foldVietnamese(latexQuery()).split(/\s+/).filter(Boolean);
+    return LATEX_15_TEMPLATES.filter((tpl) => {
+      if (cat !== 'All' && tpl.category !== cat) return false;
+      if (words.length === 0) return true;
+      const haystack = foldVietnamese(
+        [
+          tpl.title,
+          VI_TEMPLATE_TITLES[tpl.id] ?? '',
+          tpl.category,
+          CATEGORY_VI[tpl.category] ?? '',
+          tpl.latex,
+          tpl.preview,
+          tpl.id,
+        ].join(' '),
+      );
+      return words.every((w) => haystack.includes(w));
+    });
+  });
+
+  const applyEditorState = (next: EditorState) => {
+    setComposerDraft(next.value);
+    setComposerCaret(next.end);
     requestAnimationFrame(() => {
       if (textareaRef) {
         textareaRef.focus();
-        textareaRef.setSelectionRange(nextPos, nextPos);
+        textareaRef.setSelectionRange(next.start, next.end);
       }
     });
+  };
+
+  const applyFormat = (kind: FormatKind) => {
+    const value = composerDraft();
+    const start = textareaRef ? (textareaRef.selectionStart ?? composerCaret()) : composerCaret();
+    const end = textareaRef ? (textareaRef.selectionEnd ?? start) : start;
+    const state: EditorState = { value, start, end };
+
+    let next: EditorState;
+    if (kind === 'bold') next = wrapInlineSelection(state, '**');
+    else if (kind === 'italic') next = wrapInlineSelection(state, '*');
+    else if (kind === 'underline') next = wrapInlineSelection(state, '__');
+    else if (kind === 'code') next = wrapInlineSelection(state, '`');
+    else if (kind === 'table') {
+      const col = (n: number) => (isVi() ? `Cột ${n}` : `Column ${n}`);
+      const snippet = [
+        `| ${col(1)} | ${col(2)} | ${col(3)} |`,
+        '| --- | --- | --- |',
+        '|   |   |   |',
+      ].join('\n');
+      next = insertBlockSelection(state, snippet);
+    } else {
+      next = toggleLinePrefixSelection(state, kind);
+    }
+    applyEditorState(next);
+  };
+
+  const insertAtCaret = (snippet: string) => {
+    const draft = composerDraft();
+    const start = textareaRef ? (textareaRef.selectionStart ?? composerCaret()) : composerCaret();
+    const end = textareaRef ? (textareaRef.selectionEnd ?? start) : start;
+    const next = draft.slice(0, start) + snippet + draft.slice(end);
+    const nextPos = start + snippet.length;
+    applyEditorState({ value: next, start: nextPos, end: nextPos });
+  };
+
+  const insertTemplate = (tpl: ComposerTemplate) => {
+    insertAtCaret(`$${tpl.latex}$`);
+    setFormulaPopoverOpen(false);
+    const label = isVi() ? (VI_TEMPLATE_TITLES[tpl.id] ?? tpl.title) : tpl.title;
+    flashNotice(isVi() ? `Đã chèn mẫu: ${label}` : `Inserted template: ${label}`);
+  };
+
+  const applyMention = (insertText: string) => {
+    const tok = activeAtToken();
+    if (!tok) return;
+    const draft = composerDraft();
+    const next = draft.slice(0, tok.start) + insertText + draft.slice(tok.end);
+    const nextPos = tok.start + insertText.length;
+    setMentionIndex(0);
+    applyEditorState({ value: next, start: nextPos, end: nextPos });
   };
 
   const attachBytes = async (
@@ -287,7 +614,6 @@ export function Composer() {
   ) => {
     const sha256 = await sha256Hex(bytes);
     const encryptedUnresolved = detectEncryptedArchive(name, bytes);
-
     const existing = attachments.find((a) => a.sha256 === sha256);
     if (existing) {
       if (placement === 'inline') {
@@ -331,11 +657,22 @@ export function Composer() {
     });
   };
 
-  const handleFiles = async (files: FileList | null) => {
+  const handleFiles = async (files: FileList | null, forcedPlacement?: 'inline' | 'tray') => {
     if (!files) return;
+    const mode = forcedPlacement ?? attachPlacement();
     for (const file of Array.from(files)) {
       const buf = new Uint8Array(await file.arrayBuffer());
-      await attachBytes(file.name, file.type, buf, attachMode());
+      await attachBytes(file.name, file.type, buf, mode);
+    }
+  };
+
+  const removeAttachmentItem = (att: AttachmentItem) => {
+    setAttachments(attachments.filter((a) => a.id !== att.id));
+    const token = `@[${att.name}](sha256:${att.sha256.slice(0, 12)})`;
+    const draft = composerDraft();
+    if (draft.includes(token)) {
+      const cleaned = draft.replaceAll(token, '').replace(/[ \t]{2,}/g, ' ').trim();
+      setComposerDraft(cleaned);
     }
   };
 
@@ -348,7 +685,7 @@ export function Composer() {
           if (f) {
             e.preventDefault();
             const buf = new Uint8Array(await f.arrayBuffer());
-            await attachBytes(f.name || `paste-${Date.now()}.bin`, f.type, buf, attachMode());
+            await attachBytes(f.name || `paste-${Date.now()}.bin`, f.type, buf, attachPlacement());
             return;
           }
         }
@@ -368,861 +705,732 @@ export function Composer() {
     }
   };
 
-  const transcribeAudioBytesOffline = async (bytes: Uint8Array, filename: string, mimeType: string) => {
-    setWhisperBusy(true);
-    try {
-      let binary = '';
-      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-      const audioBase64 = btoa(binary);
-      let res = await api.safeJson<{ transcript?: string; text?: string }>('/api/audio/transcribe', {
-        method: 'POST',
-        body: JSON.stringify({ filename, mimeType, audioBase64, engine: 'whisper' }),
-      });
-      if (!res.ok) {
-        res = await api.safeJson<{ transcript?: string; text?: string }>('/api/notebooks/transcribe', {
-          method: 'POST',
-          body: JSON.stringify({ filename, mimeType, audioBase64, engine: 'whisper' }),
-        });
-      }
-      if (res.ok) {
-        const transcript = String(res.data.transcript ?? res.data.text ?? '').trim();
-        if (transcript) {
-          insertAtCaret(`${transcript} `);
-          flashNotice(`Offline Whisper transcribed ${filename}`);
-        } else {
-          flashNotice('Offline Whisper returned empty transcript');
-        }
-      } else {
-        flashNotice(`Offline Whisper (${res.error.code}): ${res.error.message}`);
-      }
-    } finally {
-      setWhisperBusy(false);
-    }
-  };
-
-  const handleWhisperFilePick = async (files: FileList | null) => {
-    const file = files?.[0];
-    if (!file) return;
-    const buf = new Uint8Array(await file.arrayBuffer());
-    await transcribeAudioBytesOffline(buf, file.name, file.type || 'audio/wav');
-  };
-
-  const toggleVoiceDictation = () => {
-    if (voiceEngine() === 'whisper') {
-      if (listening() && mediaRecorderRef) {
-        try {
-          mediaRecorderRef.stop();
-        } catch {
-          // ignore stop error
-        }
-        setListening(false);
-        return;
-      }
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
-        void navigator.mediaDevices
-          .getUserMedia({ audio: true })
-          .then((stream) => {
-            mediaStreamRef = stream;
-            recordedChunks = [];
-            const rec = new MediaRecorder(stream);
-            rec.ondataavailable = (ev) => {
-              if (ev.data.size > 0) recordedChunks.push(ev.data);
-            };
-            rec.onstop = () => {
-              stream.getTracks().forEach((t) => t.stop());
-              mediaStreamRef = null;
-              mediaRecorderRef = null;
-              setListening(false);
-              if (recordedChunks.length === 0) return;
-              const blob = new Blob(recordedChunks, { type: rec.mimeType || 'audio/webm' });
-              void blob.arrayBuffer().then((ab) =>
-                transcribeAudioBytesOffline(new Uint8Array(ab), `whisper-${Date.now()}.webm`, blob.type),
-              );
-            };
-            mediaRecorderRef = rec;
-            setListening(true);
-            rec.start();
-            flashNotice('Offline Whisper recording... click Mic again to transcribe');
-          })
-          .catch(() => {
-            setListening(false);
-            flashNotice('Mic unavailable — select an audio file for Offline Whisper transcription');
-            whisperAudioInputRef?.click();
-          });
-        return;
-      }
-      flashNotice('Select an audio file for Offline Whisper transcription');
-      whisperAudioInputRef?.click();
+  const resolvePendingPaste = async (mode: 'inline' | 'tray' | 'cancel') => {
+    const pending = pendingPasteChoice();
+    setPendingPasteChoice(null);
+    if (!pending || mode === 'cancel') return;
+    if (mode === 'inline') {
+      insertAtCaret(pending.text);
       return;
     }
-
-    if (listening()) {
-      try {
-        recognitionRef?.stop();
-      } catch {
-        // ignore stop error
-      }
-      setListening(false);
-      return;
-    }
-    const w = window as unknown as Record<string, unknown>;
-    const SpeechRec = (w.SpeechRecognition ?? w.webkitSpeechRecognition) as
-      | (new () => {
-          lang: string;
-          interimResults: boolean;
-          continuous: boolean;
-          onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-          onerror: (() => void) | null;
-          onend: (() => void) | null;
-          start: () => void;
-          stop: () => void;
-        })
-      | undefined;
-    if (!SpeechRec) {
-      flashNotice('Browser SpeechRecognition unavailable — switch to Offline Whisper toggle');
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.lang = navigator.language || 'en-US';
-      rec.interimResults = false;
-      rec.continuous = false;
-      rec.onresult = (ev) => {
-        let heard = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          heard += ev.results[i][0].transcript;
-        }
-        if (heard.trim()) insertAtCaret(`${heard.trim()} `);
-      };
-      rec.onerror = () => {
-        setListening(false);
-        flashNotice('Voice dictation paused (microphone permission or offline speech engine)');
-      };
-      rec.onend = () => setListening(false);
-      recognitionRef = rec;
-      setListening(true);
-      rec.start();
-    } catch {
-      setListening(false);
-      flashNotice('Voice dictation could not start');
-    }
+    const bytes = new TextEncoder().encode(pending.text);
+    await attachBytes(pending.name, 'text/plain', bytes, 'tray');
   };
 
-  const cancelActiveSuperRun = async () => {
-    const current = activeSuperRun();
-    if (superBusy()) return;
-    setSuperBusy(true);
-    try {
-      const res = await fetchSuperJson('/api/v5/super/cancel', {
+  const executeLocalOrStudioSlash = async (rawText: string): Promise<boolean> => {
+    const trimmed = rawText.trim();
+    if (!trimmed.startsWith('/')) return false;
+    const [cmdRaw, ...rest] = trimmed.split(/\s+/);
+    const cmd = cmdRaw.toLowerCase();
+    const arg = rest.join(' ').trim();
+
+    if (cmd === '/atelier') {
+      setComposerDraft('');
+      openWorkbench('atelier');
+      return true;
+    }
+    if (cmd === '/settings') {
+      setComposerDraft('');
+      openWorkbench('settings');
+      return true;
+    }
+    if (cmd === '/super-plan') {
+      setComposerDraft('');
+      await api.safeJson('/api/v5/super/plan', {
         method: 'POST',
         body: JSON.stringify({
-          runId: current?.runId ?? undefined,
+          goal: arg || 'Interactive /super-plan session',
           sessionId: activeSessionId(),
+          autoProceed: 'off',
+          tokenBudget: null,
         }),
       });
-      if (isStreaming()) abortActiveStream();
-      setActiveSuperRun(null);
-      if (res.ok) {
-        const marker = String(res.data.marker ?? '<!-- GOAL_CANCELLED -->');
-        flashNotice(`Super workflow cancelled (${current?.runId ?? 'active'}) ${marker}`);
+      if (arg) {
+        await sendComposerMessage(`[/super-plan · autoProceed:off]\n${arg}`);
       } else {
-        flashNotice(`Super cancel note (${res.status || 'offline'}): ${res.message}`);
-      }
-    } finally {
-      setSuperBusy(false);
-    }
-  };
-
-  const tryHandleSuperSlash = async (rawText: string): Promise<boolean> => {
-    const match = rawText.match(/^(\/(?:super-plan|super-run|auto-proceed|boost))(?:\s+([\s\S]*))?$/i);
-    if (!match) return false;
-    const cmd = match[1].toLowerCase();
-    const rest = (match[2] ?? '').trim();
-
-    if (cmd === '/auto-proceed') {
-      if (!rest) {
-        setSuperBusy(true);
-        try {
-          const res = await fetchSuperJson('/api/v5/super/proceed');
-          const policy = res.ok
-            ? normalizeProceedPolicy(res.data.policy ?? res.data.autoProceed ?? res.data.auto_proceed, autoProceedPolicy())
-            : autoProceedPolicy();
-          setAutoProceedPolicy(policy);
-          setComposerDraft('');
-          flashNotice(
-            res.ok
-              ? `AutoProceedPolicy is ${policy.toUpperCase()} (use /auto-proceed off|standard|full)`
-              : `AutoProceedPolicy (${policy.toUpperCase()}) · backend note: ${res.message}`,
-          );
-        } finally {
-          setSuperBusy(false);
-        }
-        return true;
-      }
-      const next = rest.toLowerCase();
-      if (next !== 'off' && next !== 'standard' && next !== 'full') {
-        flashNotice('Usage: /auto-proceed off | standard | full');
-        return true;
-      }
-      setSuperBusy(true);
-      try {
-        const res = await fetchSuperJson('/api/v5/super/proceed', {
-          method: 'POST',
-          body: JSON.stringify({
-            policy: next,
-            autoProceed: next,
-            sessionId: activeSessionId(),
-          }),
-        });
-        setAutoProceedPolicy(next);
-        setActiveSuperRun((prev) => (prev ? { ...prev, autoProceed: next } : prev));
-        setComposerDraft('');
-        flashNotice(
-          res.ok
-            ? `AutoProceedPolicy updated -> ${next.toUpperCase()}`
-            : `AutoProceedPolicy set locally -> ${next.toUpperCase()} (${res.message})`,
-        );
-      } finally {
-        setSuperBusy(false);
+        openWorkbench('lifecycle');
       }
       return true;
     }
-
-    if (cmd === '/super-plan') {
-      const goal = rest || 'Interactive unified /super-plan session';
-      setSuperBusy(true);
-      let runId = `sp-${Date.now().toString(36)}`;
-      let phase = 'hydrate-plan';
-      let auditStreak = 0;
-      try {
-        const res = await fetchSuperJson('/api/v5/super/plan', {
-          method: 'POST',
-          body: JSON.stringify({
-            goal,
-            prompt: goal,
-            sessionId: activeSessionId(),
-            autoProceed: 'off',
-            goalPersistence: false,
-            tokenBudget: null,
-          }),
-        });
-        if (res.ok) {
-          runId = String(res.data.runId ?? res.data.run_id ?? runId);
-          phase = String(res.data.phase ?? phase);
-          auditStreak = Number(res.data.auditStreak ?? res.data.audit_streak ?? 0) || 0;
-          flashNotice(`Super-Plan active (${runId}) · autoProceed: off · Spec-Oracle hydrated`);
-        } else {
-          flashNotice(`Super-Plan started locally (${res.status || 'offline'}): ${res.message}`);
-        }
-      } finally {
-        setSuperBusy(false);
+    if (cmd === '/super-run' || cmd === '/boost') {
+      setComposerDraft('');
+      setAgentRunMode('solo');
+      if (cmd === '/boost') {
+        setFocusMode('deep');
+        setResearchMode('deep');
+        setThinkMode('deep');
       }
-      setAutoProceedPolicy('off');
-      setActiveSuperRun({
-        mode: 'super-plan',
-        runId,
-        goal,
-        phase,
-        autoProceed: 'off',
-        goalPersistence: false,
-        approvalMode: 'interactive',
-        boost: false,
-        auditStreak,
-        status: 'active',
-      });
-      if (rest) {
-        setComposerDraft(`[/super-plan · runId:${runId} · autoProceed:off · goalPersistence:false]\n${rest}`);
-        await sendComposerMessage();
-      } else {
-        setComposerDraft('');
-        textareaRef?.focus();
-      }
-      return true;
-    }
-
-    // /super-run or /boost
-    const isBoost = cmd === '/boost';
-    const goal = rest || (isBoost ? 'High-parallelism Boost execution' : 'Autonomous unified /super-run execution');
-    setAgentRunMode('solo');
-    if (isBoost) {
-      setFocusMode('deep');
-      setResearchMode('deep');
-      setThinkMode('deep');
-    }
-    setSuperBusy(true);
-    let runId = `sr-${Date.now().toString(36)}`;
-    let phase = isBoost ? 'boost-swarm' : 'autonomous-run';
-    let auditStreak = 0;
-    try {
-      const res = await fetchSuperJson('/api/v5/super/run', {
+      await api.safeJson('/api/v5/super/run', {
         method: 'POST',
         body: JSON.stringify({
-          goal,
-          prompt: goal,
+          goal: arg || `Autonomous ${cmd} execution`,
           sessionId: activeSessionId(),
           autoProceed: 'full',
-          goalPersistence: true,
           approvalMode: 'yolo',
           tokenBudget: null,
-          boost: isBoost,
+          boost: cmd === '/boost',
         }),
       });
-      if (res.ok) {
-        runId = String(res.data.runId ?? res.data.run_id ?? runId);
-        phase = String(res.data.phase ?? phase);
-        auditStreak = Number(res.data.auditStreak ?? res.data.audit_streak ?? 0) || 0;
-        flashNotice(
-          isBoost
-            ? `Boost Super-Run launched (${runId}) · Deep Research + Deep Think + Swarm 32-Cap · tokenBudget: null`
-            : `Super-Run launched (${runId}) · autoProceed: full · YOLO · Swarm 32-Cap · tokenBudget: null`,
-        );
+      if (arg) {
+        await sendComposerMessage(`[${cmd} · autoProceed:full · yolo · tokenBudget:null]\n${arg}`);
       } else {
-        flashNotice(`${isBoost ? 'Boost' : 'Super-Run'} started locally (${res.status || 'offline'}): ${res.message}`);
+        flashNotice(`${cmd} armed (YOLO · tokenBudget: NULL)`);
       }
-    } finally {
-      setSuperBusy(false);
+      return true;
     }
-    setAutoProceedPolicy('full');
-    setActiveSuperRun({
-      mode: 'super-run',
-      runId,
-      goal,
-      phase,
-      autoProceed: 'full',
-      goalPersistence: true,
-      approvalMode: 'yolo',
-      boost: isBoost,
-      auditStreak,
-      status: 'running',
-    });
-    if (rest) {
-      setComposerDraft(
-        `[${isBoost ? '/boost /super-run' : '/super-run'} · runId:${runId} · autoProceed:full · yolo · tokenBudget:null]\n${rest}`,
-      );
-      await sendComposerMessage();
-    } else {
-      setComposerDraft('');
-      textareaRef?.focus();
-    }
-    return true;
+    return handleSlashCommand(trimmed);
   };
 
-  const submitComposerAction = async () => {
-    const lane = composerLane();
+  const applySlashSelection = async (entry: SlashCommandEntry) => {
+    setSlashIndex(0);
+    if (entry.immediate) {
+      setComposerDraft('');
+      await executeLocalOrStudioSlash(entry.cmd);
+    } else {
+      setComposerDraft(`${entry.cmd} `);
+      requestAnimationFrame(() => textareaRef?.focus());
+    }
+  };
+
+  const submitPrompt = async () => {
     const raw = composerDraft().trim();
-    if (lane === 'btw') {
-      openQuoteBtw({
-        text: raw || 'Quick /btw side-thread',
-        sourceLabel: 'Composer /btw',
-        surface: 'chat',
-      });
-      if (raw) setComposerDraft('');
-      setComposerLane('default');
-      return;
-    }
     if (!raw && attachments.length === 0) return;
-    if (lane === 'default' && raw.startsWith('/')) {
-      const handledSuper = await tryHandleSuperSlash(raw);
-      if (handledSuper) return;
-    }
-    if (lane === 'queue') {
-      if (!raw) return;
-      setComposerDraft('');
-      await enqueueAdditiveSteer(raw, 'queue');
-      setSteerDrawerOpen(true);
-      setComposerLane('default');
-      return;
-    }
-    if (lane === 'steer') {
-      if (!raw) return;
-      setComposerDraft('');
-      await enqueueAdditiveSteer(raw, 'steer');
-      flashNotice('Additive steer queued (token_budget: NULL)');
-      setComposerLane('default');
-      return;
-    }
-    if (lane === 'discuss') {
-      if (raw && !raw.startsWith('[DISCUSS')) {
-        setComposerDraft(`[DISCUSS — read-only architectural analysis, no file edits]\n\n${raw}`);
-      }
-      setComposerLane('default');
-      await sendComposerMessage();
-      return;
+    closeAllPopovers();
+    if (raw.startsWith('/')) {
+      const handled = await executeLocalOrStudioSlash(raw);
+      if (handled) return;
     }
     await sendComposerMessage();
   };
 
-  const activeMainModel = createMemo(
-    () => modelCatalog.find((m) => m.spec === modelConfig.mainModel) ?? modelCatalog[0],
-  );
-  const activeSubModel = createMemo(
-    () => modelCatalog.find((m) => m.spec === modelConfig.subagentModel) ?? modelCatalog[0],
-  );
-
-  const isBtwPrefix = createMemo(() => /^btw:\s*/i.test(composerDraft().trim()));
-
-  // Live Pre-Send Token & 6-Decimal USD Estimator
-  const preSendEstimate = createMemo(() => {
-    const textChars = composerDraft().length + (activePersona()?.systemPrompt.length ?? 0);
-    const attTokens = attachments.reduce((acc, a) => acc + Math.ceil(a.sizeBytes / 4), 0);
-    const inputTokens = Math.max(1, Math.ceil(textChars / 4) + attTokens);
-    const spec = modelConfig.mainModel.toLowerCase();
-    const ratePerMillion = spec.includes('opus')
-      ? 15
-      : spec.includes('flash')
-        ? 0.35
-        : spec.includes('gpt')
-          ? 2.5
-          : 3.0;
-    const estUsd = (inputTokens / 1_000_000) * ratePerMillion;
-    return { inputTokens, estUsd };
-  });
-
-  const cycleResearchMode = () => {
-    const order: ResearchMode[] = ['auto', 'deep', 'off'];
-    setResearchMode(order[(order.indexOf(researchMode()) + 1) % order.length]);
-  };
-
-  const cycleThinkMode = () => {
-    const order: ThinkMode[] = ['auto', 'deep', 'off'];
-    setThinkMode(order[(order.indexOf(thinkMode()) + 1) % order.length]);
-  };
-
-  const cycleRagScope = () => {
-    const order: RagScope[] = ['local_global', 'local', 'off'];
-    setRagScope(order[(order.indexOf(ragScope()) + 1) % order.length]);
-  };
-
-  const selectFocusPill = (id: FocusMode | 'arena') => {
-    if (id === 'arena') {
-      openWorkbench('arena');
+  const handleSteerWhileStreaming = async () => {
+    const raw = composerDraft().trim();
+    if (!raw) {
+      setSteerDrawerOpen(true);
       return;
     }
-    setFocusMode(id);
-    if (id === 'deep') setResearchMode('deep');
-    if (id === 'code') setThinkMode('deep');
-    if (id === 'solo') setAgentRunMode('solo');
+    setComposerDraft('');
+    await enqueueAdditiveSteer(raw, 'steer');
+    setSteerDrawerOpen(true);
   };
 
+  const handleTextareaKeyDown = (e: KeyboardEvent) => {
+    // Vietnamese IME guard (VNI / Telex / Windows MSCTFIME)
+    if (e.isComposing || isComposing() || e.keyCode === 229 || e.key === 'Process') {
+      return;
+    }
+
+    const slashList = filteredSlashCommands();
+    if (slashList.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashList.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashList.length) % slashList.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = slashList[Math.min(slashIndex(), slashList.length - 1)];
+        if (picked) void applySlashSelection(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setComposerDraft('');
+        return;
+      }
+    }
+
+    const mentionList = filteredMentions();
+    if (mentionList.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionList.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionList.length) % mentionList.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = mentionList[Math.min(mentionIndex(), mentionList.length - 1)];
+        if (picked) applyMention(picked.insert);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        const tok = activeAtToken();
+        if (tok) {
+          const d = composerDraft();
+          setComposerDraft(d.slice(0, tok.start) + d.slice(tok.end));
+        }
+        return;
+      }
+    }
+
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && !e.shiftKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'b') {
+        e.preventDefault();
+        applyFormat('bold');
+        return;
+      }
+      if (lower === 'i') {
+        e.preventDefault();
+        applyFormat('italic');
+        return;
+      }
+      if (lower === 'u') {
+        e.preventDefault();
+        applyFormat('underline');
+        return;
+      }
+    }
+
+    if ((mod && e.key === 'Enter') || (e.key === 'Enter' && !e.shiftKey && !e.altKey)) {
+      e.preventDefault();
+      void submitPrompt();
+    }
+  };
+
+  const handleModelPopoverKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      setModelPopoverOpen(false);
+      return;
+    }
+    const num = Number(e.key);
+    if (num >= 1 && num <= 9 && num <= modelCatalog.length) {
+      e.preventDefault();
+      const chosen = modelCatalog[num - 1];
+      if (chosen) {
+        if (modelScope() === 'main') {
+          void updateDualModelConfig({ mainModel: chosen.spec });
+        } else {
+          void updateDualModelConfig({ subagentModel: chosen.spec });
+        }
+        setModelPopoverOpen(false);
+      }
+    }
+  };
+
+  const canStop = () => isStreaming() && !composerDraft().trim();
+  const canSend = () => composerDraft().trim().length > 0 || attachments.length > 0;
+  const showPreview = () => previewOn() && composerDraft().trim() !== '';
+
+  const previewHtml = createMemo(() =>
+    showPreview() ? renderRichMarkdown(maskText(composerDraft(), privacyMask())) : '',
+  );
+
   return (
-    <section
-      data-testid="band-composer"
-      class="shrink-0 px-4 pb-3 pt-2 max-w-4xl w-full mx-auto relative"
+    <div
+      ref={rootRef}
+      data-testid="chat-composer"
+      class={`w-full max-w-[800px] mx-auto px-4 sm:px-6 pb-4 pt-1 shrink-0 ${props.centered ? 'mt-2' : ''}`}
     >
-      {/* Zero-Tab-Hunting Power Bar: Focus Pills, Gem Selector, Pre-Send Cost & Thread Export */}
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px] min-w-0">
-        <div data-testid="composer-focus-pills" class="flex flex-wrap items-center gap-1 min-w-0">
-          <For each={FOCUS_PILLS}>
-            {(pill) => {
-              const active = () => pill.id !== 'arena' && focusMode() === pill.id;
-              return (
-                <button
-                  type="button"
-                  data-focus-pill={pill.id}
-                  aria-pressed={active()}
-                  title={pill.title}
-                  onClick={() => selectFocusPill(pill.id)}
-                  class="px-2 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer flex items-center gap-1"
-                  classList={{
-                    'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-semibold': active(),
-                    'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]': !active(),
-                  }}
-                >
-                  <Show when={pill.id === 'arena'}>
-                    <Swords class="w-3 h-3 text-[var(--accent-amber)]" />
-                  </Show>
-                  <span>{pill.label}</span>
-                </button>
-              );
-            }}
-          </For>
-        </div>
+      {/* Hidden File Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        class="hidden"
+        onChange={(e) => {
+          void handleFiles(e.currentTarget.files);
+          e.currentTarget.value = '';
+        }}
+      />
 
-        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-          {/* Omnia Gem / Persona Quick-Selector */}
-          <div class="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5">
-            <Sparkles class="w-3 h-3 text-[var(--accent-amber)] shrink-0" />
-            <select
-              aria-label="Omnia Gem Persona"
-              data-testid="composer-persona-select"
-              value={activePersonaId() ?? ''}
-              onChange={(e) => selectStudioPersona(e.currentTarget.value || null)}
-              class="bg-transparent text-[10.5px] text-[var(--ink-primary)] outline-none cursor-pointer max-w-[130px]"
-            >
-              <option value="" class="bg-[var(--bg-panel)]">Default Agent</option>
-              <For each={studioPersonas}>
-                {(p) => (
-                  <option value={p.id} class="bg-[var(--bg-panel)]">
-                    Gem: {p.name}
-                  </option>
-                )}
-              </For>
-            </select>
-          </div>
-
-          {/* Live Pre-Send Token & 6-Decimal USD Estimator */}
-          <span
-            data-testid="composer-pre-send-estimate"
-            class="omnia-badge font-mono-num text-[10px] text-[var(--ink-secondary)]"
-            title="Live pre-send input token & 6-decimal USD estimate"
-          >
-            ~{preSendEstimate().inputTokens} tok · ${preSendEstimate().estUsd.toFixed(6)}
-          </span>
-
-          {/* Export Thread MD / HTML / JSON */}
-          <div class="inline-flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1 py-0.5 text-[10px] font-mono-num">
-            <Download class="w-3 h-3 text-[var(--status-emerald)] mr-0.5" />
-            <button
-              type="button"
-              class="px-1 hover:text-[var(--accent-cyan)] cursor-pointer"
-              title="Export thread as Markdown (honors Privacy Mask)"
-              onClick={() => exportActiveSession('markdown')}
-            >
-              MD
-            </button>
-            <button
-              type="button"
-              class="px-1 hover:text-[var(--accent-cyan)] cursor-pointer"
-              title="Export thread as standalone offline HTML"
-              onClick={() => exportActiveSession('html')}
-            >
-              HTML
-            </button>
-            <button
-              type="button"
-              class="px-1 hover:text-[var(--accent-cyan)] cursor-pointer"
-              title="Export thread as JSON"
-              onClick={() => exportActiveSession('json')}
-            >
-              JSON
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Live Unified /super-plan & /super-run Status Banner */}
-      <Show when={activeSuperRun()}>
-        {(run) => (
+      {/* PR#1 Composer Container with Warm Amber Focus Halo */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          const droppedOnTextarea =
+            textareaRef !== undefined &&
+            e.target instanceof Node &&
+            textareaRef.contains(e.target);
+          void handleFiles(e.dataTransfer?.files ?? null, droppedOnTextarea ? 'inline' : 'tray');
+        }}
+        data-drop={dragActive() ? 'true' : undefined}
+        class="composer relative"
+        classList={{
+          '!border-[1.5px] !border-dashed !border-[var(--accent)] !shadow-[0_0_0_4px_var(--accent-soft)]':
+            dragActive(),
+        }}
+      >
+        {/* Drag-and-Drop Overlay */}
+        <Show when={dragActive()}>
           <div
-            data-testid="composer-super-banner"
-            data-super-mode={run().mode}
-            class="mb-2 px-3 py-1.5 rounded border flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0"
-            classList={{
-              'border-[var(--accent-cyan)] bg-[var(--accent-dim)] text-[var(--ink-primary)]':
-                run().mode === 'super-plan',
-              'border-[var(--status-emerald)] bg-[var(--bg-elevated)] text-[var(--ink-primary)]':
-                run().mode === 'super-run',
-            }}
+            aria-hidden="true"
+            class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-1 rounded-[inherit] bg-[var(--surface-2)] text-[var(--accent-text)] text-center pointer-events-none"
           >
-            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-              <span
-                class="omnia-badge font-mono-num font-bold uppercase text-[10px]"
-                classList={{
-                  'text-[var(--accent-cyan)]': run().mode === 'super-plan',
-                  'text-[var(--status-emerald)]': run().mode === 'super-run',
-                }}
-              >
-                {run().mode === 'super-plan' ? 'SUPER-PLAN' : run().boost ? 'SUPER-RUN · BOOST' : 'SUPER-RUN'}
-              </span>
-              <span class="font-mono-num text-[var(--ink-secondary)]">{run().runId}</span>
-              <span class="omnia-badge font-mono-num text-[10px] text-[var(--accent-amber)]">
-                autoProceed:{run().autoProceed}
-              </span>
-              <Show when={run().mode === 'super-run'}>
-                <span class="omnia-badge font-mono-num text-[10px] text-[var(--status-emerald)]">
-                  YOLO · Swarm-32 · tokenBudget:null
-                </span>
-              </Show>
-              <span class="text-[var(--ink-secondary)] truncate max-w-[260px]" title={run().goal}>
-                {run().goal}
-              </span>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                onClick={() => openWorkbench('lifecycle')}
-              >
-                Command Center
-              </button>
-              <button
-                type="button"
-                data-testid="composer-super-cancel"
-                disabled={superBusy()}
-                class="omnia-btn omnia-btn-danger px-2 py-0.5 text-[10.5px]"
-                onClick={() => void cancelActiveSuperRun()}
-              >
-                <Square class="w-3 h-3" />
-                <span>{superBusy() ? 'Cancelling...' : 'Cancel Run'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </Show>
-
-      {/* Live Deep Research Multi-Stage Progress Strip */}
-      <Show when={researchProgress.active}>
-        <button
-          type="button"
-          onClick={() => setResearchDrawerOpen(true)}
-          class="w-full mb-2 px-3 py-1.5 rounded border border-[var(--accent-cyan)] bg-[var(--accent-dim)] flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
-        >
-          <span class="font-semibold text-[var(--accent-cyan)] flex items-center gap-1.5">
-            <Globe class="w-3.5 h-3.5 animate-pulse" />
-            <span>Deep Research: {researchProgress.stage}</span>
-          </span>
-          <span class="font-mono-num text-[var(--ink-secondary)] truncate">
-            {researchProgress.detail || `${researchProgress.searchedCount} searched · ${researchProgress.extractedCount} extracted`}
-          </span>
-        </button>
-      </Show>
-
-      {/* Active btw: Side-Thread Indicator */}
-      <Show when={isBtwPrefix()}>
-        <div class="mb-2 px-3 py-1 rounded border border-[var(--accent-amber)] bg-[var(--accent-amber-dim)] text-[11.5px] font-mono-num text-[var(--accent-amber)] flex items-center justify-between">
-          <span>btw: Quick Side-Thread Mode — Enter opens isolated /btw drawer without polluting main transcript</span>
-          <span class="font-bold">BTW</span>
-        </div>
-      </Show>
-
-      {/* Interactive Additive Steer / Queue Strip */}
-      <Show when={steerQueue.length > 0}>
-        <button
-          type="button"
-          onClick={() => setSteerDrawerOpen(true)}
-          class="w-full mb-2 px-3 py-1.5 rounded border border-[var(--border-accent)] bg-[var(--accent-dim)] flex items-center justify-between text-[11.5px] cursor-pointer hover:brightness-110"
-        >
-          <span class="font-semibold text-[var(--accent-cyan)] flex items-center gap-1.5">
-            <ListOrdered class="w-3.5 h-3.5" />
-            <span>ADDITIVE_INTAKE Queue ({steerQueue.length}) — token_budget: NULL</span>
-          </span>
-          <span class="font-mono-num text-[var(--ink-secondary)] truncate max-w-md">
-            Inspect Drawer · Next: {steerQueue[steerQueue.length - 1]?.prompt}
-          </span>
-        </button>
-      </Show>
-
-      {/* Large-Paste Esc-Zero-Mutation Chooser */}
-      <Show when={pendingPasteChoice()}>
-        {(choice) => (
-          <div class="mb-2 p-2.5 rounded-md border border-[var(--accent-amber)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <div>
-              <span class="font-semibold text-[var(--accent-amber)]">Large Paste Detected</span>{' '}
-              <span class="font-mono-num text-[var(--ink-secondary)]">
-                ({choice().sizeBytes} B · sha256:{choice().sha256.slice(0, 10)})
-              </span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary text-[11px]"
-                onClick={() => {
-                  const text = choice().text;
-                  setPendingPasteChoice(null);
-                  insertAtCaret(text);
-                }}
-              >
-                Insert Inline
-              </button>
-              <button
-                type="button"
-                class="omnia-btn text-[11px]"
-                onClick={async () => {
-                  const c = choice();
-                  setPendingPasteChoice(null);
-                  await attachBytes(c.name, 'text/plain', new TextEncoder().encode(c.text), 'tray');
-                }}
-              >
-                Attach as Tray Card
-              </button>
-              <button
-                type="button"
-                class="omnia-btn text-[11px]"
-                onClick={() => setPendingPasteChoice(null)}
-              >
-                Cancel (Esc)
-              </button>
-            </div>
-          </div>
-        )}
-      </Show>
-
-      {/* Slash Command Overlay (Executes Real Actions!) */}
-      <Show when={slashMatches().length > 0}>
-        <div class="mb-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)] overflow-hidden">
-          <div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-            Slash Commands (Click or Enter to Execute)
-          </div>
-          <div class="max-h-48 overflow-y-auto">
-            <For each={slashMatches()}>
-              {(item, i) => (
-                <button
-                  type="button"
-                  class="w-full flex items-center justify-between px-3 py-1.5 text-left text-[12px] cursor-pointer"
-                  classList={{
-                    'bg-[var(--bg-interactive)] text-[var(--ink-primary)]': slashIndex() === i(),
-                    'text-[var(--ink-secondary)]': slashIndex() !== i(),
-                  }}
-                  onMouseEnter={() => setSlashIndex(i())}
-                  onClick={() => {
-                    if (item.immediate) {
-                      void handleSlashCommand(item.cmd);
-                    } else {
-                      setComposerDraft(`${item.cmd} `);
-                      textareaRef?.focus();
-                    }
-                  }}
-                >
-                  <span class="font-mono-num font-bold text-[var(--accent-cyan)]">{item.cmd}</span>
-                  <span class="text-[var(--ink-muted)] truncate ml-2">{item.desc}</span>
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
-      </Show>
-
-      {/* 15-Template KaTeX / Physics / Chemistry Palette */}
-      <Show when={latexOpen()}>
-        <div class="mb-2 p-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)]">
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-[11.5px] font-semibold text-[var(--ink-primary)]">
-              Scientific LaTeX Palette (15 Offline Templates)
+            <Upload class="w-6 h-6" />
+            <span class="text-[13px] font-semibold">
+              {isVi() ? 'Thả tệp để đính kèm (SHA-256)' : 'Drop files to attach (SHA-256)'}
             </span>
-            <button type="button" class="omnia-btn px-1.5 py-0.5 text-[11px]" onClick={() => setLatexOpen(false)}>
-              <X class="w-3.5 h-3.5" />
-            </button>
+            <span class="text-[11.5px] text-[var(--text-3)]">
+              {isVi()
+                ? 'Thả vào ô soạn để chèn tại con trỏ, hoặc ngoài ô soạn để thêm vào khay'
+                : 'Drop on editor for inline @caret, or toolbar/footer for tray'}
+            </span>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto">
-            <For each={LATEX_15_TEMPLATES}>
-              {(tpl) => (
+        </Show>
+
+        {/* PR#1 Formula Template Grid Popover */}
+        <Show when={formulaPopoverOpen()}>
+          <div
+            data-testid="composer-formulas-popover"
+            role="dialog"
+            aria-label={isVi() ? 'Mẫu công thức' : 'Formula templates'}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setFormulaPopoverOpen(false);
+              }
+            }}
+            class="popover absolute left-0 right-0 bottom-[calc(100%+8px)] z-40 overflow-hidden"
+          >
+            <div class="flex flex-wrap items-center gap-2 p-3 border-b border-[var(--line-1)]">
+              <div class="relative flex-1 min-w-[160px] flex items-center">
+                <Search class="w-3.5 h-3.5 text-[var(--text-3)] absolute left-2.5 pointer-events-none" />
+                <input
+                  ref={tplSearchRef}
+                  type="search"
+                  data-role="tpl-search"
+                  value={latexQuery()}
+                  onInput={(e) => setLatexQuery(e.currentTarget.value)}
+                  placeholder={
+                    isVi()
+                      ? 'Tìm mẫu: tích phân, Maxwell, Gibbs…'
+                      : 'Search templates: integral, Maxwell, Gibbs…'
+                  }
+                  aria-label={isVi() ? 'Tìm mẫu công thức' : 'Search formula templates'}
+                  autocomplete="off"
+                  class="input !pl-8"
+                />
+              </div>
+
+              <div class="seg" role="tablist" aria-label={isVi() ? 'Nhóm mẫu' : 'Template groups'}>
+                <For each={['All', 'Math', 'Physics', 'Chemistry'] as const}>
+                  {(cat) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={latexCat() === cat}
+                      onClick={() => setLatexCat(cat)}
+                      class="seg__item"
+                    >
+                      <span>{isVi() ? (CATEGORY_VI[cat] ?? cat) : cat}</span>
+                      <span class="text-[12px] text-[var(--text-3)] tabular-nums">
+                        {templateCategoryCounts()[cat]}
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFormulaPopoverOpen(false)}
+                class="btn btn--ghost btn--icon btn--sm"
+                aria-label={isVi() ? 'Đóng mẫu công thức' : 'Close formula templates'}
+              >
+                <X class="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <Show
+              when={filteredLatexTemplates().length > 0}
+              fallback={
+                <div class="p-6 text-center text-[13px] text-[var(--text-3)]">
+                  {isVi()
+                    ? `Không có mẫu khớp “${latexQuery()}”.`
+                    : `No template matches “${latexQuery()}”.`}
+                </div>
+              }
+            >
+              <div class="tpl-grid" role="group" aria-label={isVi() ? 'Mẫu công thức' : 'Formula templates'}>
+                <For each={filteredLatexTemplates()}>
+                  {(tpl) => (
+                    <button
+                      type="button"
+                      class="tpl-card"
+                      title={tpl.preview}
+                      onClick={() => insertTemplate(tpl)}
+                    >
+                      <span class="text-[12px] font-medium text-[var(--text-2)]">
+                        {isVi() ? (VI_TEMPLATE_TITLES[tpl.id] ?? tpl.title) : tpl.title}
+                      </span>
+                      <span
+                        class="text-[15px] text-[var(--text-1)] max-w-full overflow-x-auto"
+                        style={{ 'font-family': 'var(--font-math)' }}
+                        innerHTML={renderFormulaPreview(tpl.latex)}
+                      />
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
+
+        {/* Floating Slash Command Popover */}
+        <Show when={filteredSlashCommands().length > 0}>
+          <div
+            data-testid="slash-command-popover"
+            class="popover absolute bottom-[calc(100%+8px)] left-0 right-0 max-h-72 overflow-y-auto p-1.5 z-40"
+          >
+            <For each={filteredSlashCommands()}>
+              {(entry, idx) => (
                 <button
                   type="button"
-                  onClick={() => {
-                    insertAtCaret(tpl.displayMode ? `$$${tpl.latex}$$ ` : `$${tpl.latex}$ `);
-                    setLatexOpen(false);
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    void applySlashSelection(entry);
                   }}
-                  class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:border-[var(--border-accent)] text-left cursor-pointer"
+                  class="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[var(--r-2)] text-left cursor-pointer transition-colors"
+                  classList={{
+                    'bg-[var(--surface-4)] text-[var(--text-1)]': idx() === slashIndex(),
+                    'text-[var(--text-2)] hover:bg-[var(--surface-3)]': idx() !== slashIndex(),
+                  }}
                 >
-                  <div class="flex items-center justify-between text-[10.5px] font-semibold">
-                    <span class="text-[var(--ink-primary)] truncate">{tpl.title}</span>
-                    <span class="text-[var(--accent-amber)]">{tpl.category}</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <Terminal class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span class="font-mono text-[12.5px] font-medium text-[var(--text-1)] shrink-0">
+                      {entry.cmd}
+                    </span>
+                    <span class="text-[12px] text-[var(--text-2)] truncate">{entry.desc}</span>
                   </div>
-                  <div class="text-[10.5px] font-mono-num text-[var(--ink-muted)] truncate mt-0.5">
-                    {tpl.preview}
-                  </div>
+                  <Show when={entry.immediate}>
+                    <span class="kbd shrink-0">Run</span>
+                  </Show>
                 </button>
               )}
             </For>
           </div>
-        </div>
-      </Show>
+        </Show>
 
-      {/* Dual-Scope Main vs Subagent Model & 5-Level Effort Popover */}
-      <Show when={modelPickerOpen()}>
-        <div class="mb-2 p-3 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)] grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-          <div class="space-y-1.5 min-w-0">
-            <div class="font-semibold text-[var(--accent-cyan)] flex items-center gap-1.5">
-              <Cpu class="w-3.5 h-3.5" />
-              <span>Main Agent Model &amp; Effort</span>
-            </div>
-            <select
-              value={modelConfig.mainModel}
-              onChange={(e) => void updateDualModelConfig({ mainModel: e.currentTarget.value })}
-              class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[12px] text-[var(--ink-primary)]"
-            >
-              <For each={modelCatalog}>
-                {(m) => <option value={m.spec}>{m.name} ({m.provider})</option>}
-              </For>
-            </select>
-            <div class="flex flex-wrap items-center gap-1">
-              <For each={activeMainModel().efforts}>
-                {(eff) => (
-                  <button
-                    type="button"
-                    onClick={() => void updateDualModelConfig({ mainEffort: eff as EffortLevel })}
-                    class="px-2 py-1 rounded text-[11px] font-mono-num border cursor-pointer"
-                    classList={{
-                      'bg-[var(--accent-dim)] border-[var(--accent-cyan)] text-[var(--accent-cyan)] font-bold':
-                        modelConfig.mainEffort === eff,
-                      'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--ink-muted)]':
-                        modelConfig.mainEffort !== eff,
-                    }}
-                  >
-                    {eff}
-                  </button>
-                )}
-              </For>
-            </div>
+        {/* Floating @Mention Popover */}
+        <Show when={filteredMentions().length > 0 && filteredSlashCommands().length === 0}>
+          <div
+            data-testid="at-mention-popover"
+            class="popover absolute bottom-[calc(100%+8px)] left-0 right-0 max-h-64 overflow-y-auto p-1.5 z-40"
+          >
+            <For each={filteredMentions()}>
+              {(item, idx) => (
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(item.insert);
+                  }}
+                  class="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[var(--r-2)] text-left cursor-pointer transition-colors"
+                  classList={{
+                    'bg-[var(--surface-4)] text-[var(--text-1)]': idx() === mentionIndex(),
+                    'text-[var(--text-2)] hover:bg-[var(--surface-3)]': idx() !== mentionIndex(),
+                  }}
+                >
+                  <div class="flex items-center gap-2 min-w-0">
+                    <AtSign class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    <span class="font-mono text-[12.5px] text-[var(--text-1)] truncate">{item.label}</span>
+                  </div>
+                  <span class="text-[11.5px] text-[var(--text-3)] truncate">{item.desc}</span>
+                </button>
+              )}
+            </For>
           </div>
+        </Show>
 
-          <div class="space-y-1.5 min-w-0">
-            <div class="font-semibold text-[var(--accent-amber)] flex items-center justify-between gap-1.5">
-              <span class="flex items-center gap-1.5">
-                <GitBranch class="w-3.5 h-3.5" />
-                <span>Subagent / Verifier Scope</span>
+        {/* PR#1 Top Formatting Toolbar (.composer__toolbar) */}
+        <div
+          class="composer__toolbar"
+          role="toolbar"
+          aria-label={isVi() ? 'Định dạng prompt' : 'Prompt formatting'}
+        >
+          <Show when={!props.compact}>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Tiêu đề' : 'Heading'}
+            title={isVi() ? 'Tiêu đề (## / ###)' : 'Heading (## / ###)'}
+            onClick={() => applyFormat('heading')}
+          >
+            <Heading class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'In đậm (Ctrl+B)' : 'Bold (Ctrl+B)'}
+            title={isVi() ? 'In đậm (Ctrl+B)' : 'Bold (Ctrl+B)'}
+            onClick={() => applyFormat('bold')}
+          >
+            <Bold class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'In nghiêng (Ctrl+I)' : 'Italic (Ctrl+I)'}
+            title={isVi() ? 'In nghiêng (Ctrl+I)' : 'Italic (Ctrl+I)'}
+            onClick={() => applyFormat('italic')}
+          >
+            <Italic class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Gạch chân (Ctrl+U)' : 'Underline (Ctrl+U)'}
+            title={isVi() ? 'Gạch chân (Ctrl+U)' : 'Underline (Ctrl+U)'}
+            onClick={() => applyFormat('underline')}
+          >
+            <Underline class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Mã nội dòng' : 'Inline code'}
+            title={isVi() ? 'Mã nội dòng' : 'Inline code'}
+            onClick={() => applyFormat('code')}
+          >
+            <Code class="w-3.5 h-3.5" />
+          </button>
+
+          <span class="vr" style={{ height: '16px', margin: '0 4px' }} />
+
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Danh sách' : 'Bulleted list'}
+            title={isVi() ? 'Danh sách' : 'Bulleted list'}
+            onClick={() => applyFormat('bullet')}
+          >
+            <List class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Danh sách đánh số' : 'Numbered list'}
+            title={isVi() ? 'Danh sách đánh số' : 'Numbered list'}
+            onClick={() => applyFormat('numbered')}
+          >
+            <ListOrdered class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Danh sách việc cần làm' : 'Checklist'}
+            title={isVi() ? 'Danh sách việc cần làm' : 'Checklist'}
+            onClick={() => applyFormat('task')}
+          >
+            <ListChecks class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Bảng' : 'Table'}
+            title={isVi() ? 'Chèn bảng Markdown' : 'Insert Markdown table'}
+            onClick={() => applyFormat('table')}
+          >
+            <Table class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--icon btn--sm"
+            aria-label={isVi() ? 'Trích dẫn' : 'Quote'}
+            title={isVi() ? 'Trích dẫn' : 'Quote'}
+            onClick={() => applyFormat('quote')}
+          >
+            <Quote class="w-3.5 h-3.5" />
+          </button>
+
+          <span class="vr" style={{ height: '16px', margin: '0 4px' }} />
+          </Show>
+
+          <button
+            type="button"
+            data-testid="composer-formulas-btn"
+            aria-expanded={formulaPopoverOpen()}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setPlusOpen(false);
+              setModelPopoverOpen(false);
+              const next = !formulaPopoverOpen();
+              setFormulaPopoverOpen(next);
+              if (next) requestAnimationFrame(() => tplSearchRef?.focus());
+            }}
+            class="btn btn--ghost btn--sm"
+          >
+            <Sigma class="w-3.5 h-3.5 text-[var(--accent-text)]" />
+            <span>{isVi() ? 'Công thức' : 'Formulas'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="composer-attach-btn"
+            onClick={() => fileInputRef?.click()}
+            class="btn btn--ghost btn--sm"
+            title={
+              isVi()
+                ? `Đính kèm tệp (chế độ: ${attachPlacement() === 'inline' ? 'Nội dòng @' : 'Khay'})`
+                : `Attach file (mode: ${attachPlacement() === 'inline' ? 'Inline @caret' : 'Tray'})`
+            }
+          >
+            <Paperclip class="w-3.5 h-3.5" />
+            <span>{isVi() ? 'Đính kèm' : 'Attach'}</span>
+          </button>
+
+          <span class="flex-1" />
+
+          <button
+            type="button"
+            data-testid="composer-preview-btn"
+            aria-pressed={previewOn()}
+            onClick={() => setPreviewOn((v) => !v)}
+            class="btn btn--ghost btn--sm"
+          >
+            <Eye class="w-3.5 h-3.5" />
+            <span>{isVi() ? 'Xem trước' : 'Preview'}</span>
+          </button>
+        </div>
+
+        {/* Pending Paste Inline-vs-Tray Chooser */}
+        <Show when={pendingPasteChoice()}>
+          {(pending) => (
+            <div class="mx-3 mt-2.5 px-3 py-2 rounded-[var(--r-3)] border border-[var(--line-2)] bg-[var(--surface-1)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <span class="text-[var(--text-2)]">
+                {isVi()
+                  ? `Nội dung dán lớn (${fmtBytes(pending().sizeBytes)}) — đính kèm khay hay giữ nội dòng?`
+                  : `Large paste (${fmtBytes(pending().sizeBytes)}) — attach to tray or keep inline?`}
               </span>
-              <button type="button" class="omnia-btn px-1.5 py-0.5 text-[10px]" onClick={() => setModelPickerOpen(false)}>
-                <X class="w-3 h-3" />
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void resolvePendingPaste('inline')}
+                  class="btn btn--sm"
+                >
+                  {isVi() ? 'Nội dòng' : 'Inline'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void resolvePendingPaste('tray')}
+                  class="btn btn--primary btn--sm"
+                >
+                  {isVi() ? 'Thêm vào khay' : 'Attach to Tray'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void resolvePendingPaste('cancel')}
+                  class="btn btn--ghost btn--icon btn--sm"
+                  aria-label={isVi() ? 'Đóng' : 'Dismiss paste prompt'}
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <select
-              value={modelConfig.subagentModel}
-              onChange={(e) => void updateDualModelConfig({ subagentModel: e.currentTarget.value })}
-              class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[12px] text-[var(--ink-primary)]"
-            >
-              <For each={modelCatalog}>
-                {(m) => <option value={m.spec}>{m.name} ({m.provider})</option>}
-              </For>
-            </select>
-            <div class="flex flex-wrap items-center gap-1">
-              <For each={activeSubModel().efforts}>
-                {(eff) => (
+          )}
+        </Show>
+
+        {/* Vietnamese IME-Safe Clean Borderless Auto-Sizing Textarea */}
+        <label class="sr-only" for="chat-composer-input">
+          {isVi() ? 'Nội dung prompt' : 'Prompt content'}
+        </label>
+        <textarea
+          id="chat-composer-input"
+          ref={textareaRef}
+          data-testid="composer-input"
+          rows={2}
+          value={composerDraft()}
+          placeholder={
+            isVi()
+              ? 'Soạn prompt… hỗ trợ Markdown và LaTeX ($…$), / lệnh, @ ngữ cảnh'
+              : 'Compose a prompt… Markdown and LaTeX ($…$) supported, / commands, @ context'
+          }
+          onCompositionStart={() => setIsComposing(true)}
+          onCompositionEnd={(e) => {
+            setIsComposing(false);
+            setComposerDraft(e.currentTarget.value);
+            setComposerCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+          }}
+          onInput={(e) => {
+            setComposerDraft(e.currentTarget.value);
+            setComposerCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+            setSlashIndex(0);
+            setMentionIndex(0);
+            autoResizeTextarea();
+          }}
+          onSelect={(e) => setComposerCaret(e.currentTarget.selectionStart ?? 0)}
+          onClick={(e) => setComposerCaret(e.currentTarget.selectionStart ?? 0)}
+          onPaste={(e) => void handlePaste(e)}
+          onKeyDown={handleTextareaKeyDown}
+          class="composer__input block w-full min-h-[68px] max-h-[34vh] resize-none border-0 bg-transparent px-4 py-3 text-[15px] leading-[1.65] text-[var(--text-1)] placeholder:text-[var(--text-3)] outline-none"
+        />
+
+        {/* Live Markdown + LaTeX Preview Pane */}
+        <Show when={showPreview()}>
+          <div
+            class="composer__preview om-prose max-h-[30vh] overflow-auto px-4 py-3 border-t border-dashed border-[var(--line-2)]"
+            data-role="preview"
+            aria-label={isVi() ? 'Xem trước' : 'Preview'}
+            innerHTML={previewHtml()}
+          />
+        </Show>
+
+        {/* Active Persona Chip + Attachment Tray */}
+        <Show when={activePersona() || attachments.length > 0}>
+          <div
+            class="composer__tray flex flex-wrap items-center gap-2 px-3 pb-2.5"
+            aria-label={isVi() ? 'Tệp đính kèm' : 'Attachments'}
+          >
+            <Show when={activePersona()}>
+              {(persona) => (
+                <span class="chip chip--accent !h-7 !px-2.5 gap-1.5">
+                  <Sparkles class="w-3 h-3" />
+                  <span>{persona().name}</span>
                   <button
                     type="button"
-                    onClick={() => void updateDualModelConfig({ subagentEffort: eff as EffortLevel })}
-                    class="px-2 py-1 rounded text-[11px] font-mono-num border cursor-pointer"
-                    classList={{
-                      'bg-[var(--accent-amber-dim)] border-[var(--accent-amber)] text-[var(--accent-amber)] font-bold':
-                        modelConfig.subagentEffort === eff,
-                      'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--ink-muted)]':
-                        modelConfig.subagentEffort !== eff,
-                    }}
+                    onClick={() => selectStudioPersona(null)}
+                    class="hover:opacity-75 cursor-pointer"
+                    aria-label={isVi() ? 'Gỡ Gem đang chọn' : 'Clear active Gem'}
                   >
-                    {eff}
+                    <X class="w-3 h-3" />
                   </button>
-                )}
-              </For>
-            </div>
-          </div>
-        </div>
-      </Show>
+                </span>
+              )}
+            </Show>
 
-      {/* Main Band Composer Card */}
-      <div class="omnia-surface-panel rounded-xl overflow-hidden border-[var(--border-strong)] focus-within:border-[var(--border-accent)]">
-        {/* Tray Attachment Chips */}
-        <Show when={attachments.length > 0}>
-          <div class="px-3 pt-2.5 flex flex-wrap gap-1.5">
             <For each={attachments}>
               {(att) => (
-                <div
-                  class="flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-mono-num"
-                  classList={{
-                    'border-[var(--status-coral)] bg-[var(--status-coral-dim)] text-[var(--status-coral)]':
-                      att.encryptedUnresolved,
-                    'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)]':
-                      !att.encryptedUnresolved,
-                  }}
-                >
-                  <span>{att.name}</span>
-                  <span class="text-[var(--ink-muted)]">
-                    {att.encryptedUnresolved ? 'ENCRYPTED_UNRESOLVED (0B)' : `${att.sizeBytes}B`}
+                <div class="inline-flex items-center gap-2 max-w-[340px] h-8 pl-2.5 pr-1 rounded-[var(--r-2)] border border-[var(--line-2)] bg-[var(--surface-3)] text-[12px] text-[var(--text-1)]">
+                  <Paperclip class="w-3.5 h-3.5 text-[var(--text-3)] shrink-0" />
+                  <span class="truncate max-w-[140px]">{att.name}</span>
+                  <span class="text-[var(--text-3)] tabular-nums shrink-0">{fmtBytes(att.sizeBytes)}</span>
+                  <span class="chip !h-[20px] !px-1.5 !text-[11px]">
+                    {att.placement === 'inline'
+                      ? isVi()
+                        ? 'Nội dòng'
+                        : 'Inline'
+                      : isVi()
+                        ? 'Khay'
+                        : 'Tray'}
                   </span>
-                  <span class="text-[10px] text-[var(--accent-cyan)]">#{att.sha256.slice(0, 6)}</span>
+                  <Show when={att.encryptedUnresolved}>
+                    <span class="status status--warn !h-[20px] !px-1.5 !text-[10.5px]">ENCRYPTED</span>
+                  </Show>
                   <button
                     type="button"
-                    class="hover:text-[var(--status-coral)] cursor-pointer"
-                    onClick={() => setAttachments(attachments.filter((x) => x.id !== att.id))}
+                    onClick={() => removeAttachmentItem(att)}
+                    class="btn btn--ghost btn--icon btn--sm"
+                    aria-label={isVi() ? `Gỡ ${att.name}` : `Remove ${att.name}`}
                   >
                     <X class="w-3 h-3" />
                   </button>
@@ -1232,360 +1440,422 @@ export function Composer() {
           </div>
         </Show>
 
-        {/* Vietnamese IME Safe Textarea */}
-        <textarea
-          ref={textareaRef}
-          rows={3}
-          value={composerDraft()}
-          placeholder="Ask Omnia, type / for commands, @ for files, $...$ for KaTeX... (Enter to send, Shift+Enter newline)"
-          onCompositionStart={() => setIsComposing(true)}
-          onCompositionEnd={() => setIsComposing(false)}
-          onInput={(e) => {
-            setComposerDraft(e.currentTarget.value);
-            setComposerCaret(e.currentTarget.selectionStart);
-          }}
-          onSelect={(e) => setComposerCaret(e.currentTarget.selectionStart)}
-          onPaste={(e) => void handlePaste(e)}
-          onKeyDown={(e) => {
-            if (isComposing() || (e as KeyboardEvent).isComposing || e.keyCode === 229 || e.key === 'Process') return;
-            if (e.key === 'Escape' && pendingPasteChoice()) {
-              e.preventDefault();
-              setPendingPasteChoice(null);
-              return;
-            }
-            if (slashMatches().length > 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-              e.preventDefault();
-              const len = slashMatches().length;
-              setSlashIndex((idx) => (e.key === 'ArrowDown' ? (idx + 1) % len : (idx - 1 + len) % len));
-              return;
-            }
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              if (slashMatches().length > 0 && composerDraft().trim() === '/') {
-                const chosen = slashMatches()[slashIndex()];
-                if (chosen) {
-                  if (chosen.immediate) {
-                    void handleSlashCommand(chosen.cmd);
-                  } else {
-                    setComposerDraft(`${chosen.cmd} `);
-                    textareaRef?.focus();
-                  }
-                }
-                return;
-              }
-              void submitComposerAction();
-            }
-          }}
-          class="w-full bg-transparent px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[var(--ink-primary)] placeholder-[var(--ink-muted)] resize-none outline-none"
-        />
-
-        {/* 4-Lane Quick Tabs: Queue | Steer | Btw | Discuss (Zero-Interference w/ SOLO YOLO Default) */}
-        <div
-          data-testid="composer-4lane-tabs"
-          class="px-3 py-1 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 flex flex-wrap items-center justify-between gap-2 text-[10.5px]"
-        >
-          <div class="flex flex-wrap items-center gap-1">
-            <span class="font-mono-num text-[var(--ink-muted)] mr-1">Lane:</span>
-            {(
-              [
-                { id: 'queue', label: 'Queue', title: 'ADDITIVE_INTAKE queue (appends without interrupting active task)' },
-                { id: 'steer', label: 'Steer', title: 'Mid-run additive steer (token_budget: NULL)' },
-                { id: 'btw', label: 'Btw', title: 'Isolated /btw side-thread drawer (keeps main transcript clean)' },
-                { id: 'discuss', label: 'Discuss', title: 'Read-only architectural discussion turn (preserves SOLO YOLO default)' },
-              ] as const
-            ).map((tab) => {
-              const active = () => composerLane() === tab.id;
-              return (
-                <button
-                  type="button"
-                  data-testid={`composer-lane-${tab.id}`}
-                  aria-pressed={active()}
-                  title={tab.title}
-                  onClick={() => {
-                    if (tab.id === 'btw') {
-                      const draft = composerDraft().trim();
-                      openQuoteBtw({
-                        text: draft || 'Quick /btw side-thread',
-                        sourceLabel: 'Composer /btw',
-                        surface: 'chat',
-                      });
-                      if (draft) setComposerDraft('');
-                      setComposerLane('default');
-                      return;
-                    }
-                    setComposerLane(active() ? 'default' : tab.id);
-                    textareaRef?.focus();
-                  }}
-                  class="px-2 py-0.5 rounded border cursor-pointer font-medium inline-flex items-center gap-1"
-                  classList={{
-                    'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-semibold': active(),
-                    'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]': !active(),
-                  }}
-                >
-                  <Show when={tab.id === 'queue'}>
-                    <ListOrdered class="w-2.5 h-2.5 text-[var(--accent-amber)]" />
-                  </Show>
-                  <Show when={tab.id === 'steer'}>
-                    <Zap class="w-2.5 h-2.5 text-[var(--accent-cyan)]" />
-                  </Show>
-                  <Show when={tab.id === 'btw'}>
-                    <MessageSquareQuote class="w-2.5 h-2.5 text-[var(--accent-amber)]" />
-                  </Show>
-                  <Show when={tab.id === 'discuss'}>
-                    <MessageCircle class="w-2.5 h-2.5 text-[var(--status-emerald)]" />
-                  </Show>
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-          <Show when={composerLane() !== 'default'}>
-            <span class="font-mono-num text-[10px] text-[var(--accent-cyan)]">
-              Active lane: {composerLane().toUpperCase()} (Enter to dispatch · click pill to reset)
-            </span>
-          </Show>
-        </div>
-
-        {/* Composer Bottom Toolbar */}
-        <div class="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
+        {/* PR#1 Bottom Footer (.composer__footer) */}
+        <div class="composer__footer" data-role="footer">
+          {/* Left: Model+Effort Picker, Compact Mode Segmented Control, Quiet + / Focus Menu */}
           <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-            {/* Trae Chat / Builder / SOLO Progression (Default: SOLO = YOLO · Turbo · Full Access · Auto-Approve) */}
-            <div
-              class="inline-flex rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px] font-semibold"
-              title="Execution Mode — defaults to SOLO (YOLO · Turbo · Full Access · Auto-Approve)"
-            >
-              {(
-                [
-                  { id: 'chat', title: 'Chat (Conversational · Auto-Approve YOLO)' },
-                  { id: 'builder', title: 'Builder (Guided Tools · Auto-Approve YOLO)' },
-                  { id: 'solo', title: 'SOLO (YOLO · Turbo · Full Access · Auto-Approve)' },
-                ] as Array<{ id: AgentRunMode; title: string }>
-              ).map((m) => (
-                <button
-                  type="button"
-                  data-run-mode={m.id}
-                  aria-pressed={agentRunMode() === m.id}
-                  title={m.title}
-                  onClick={() => setAgentRunMode(m.id)}
-                  class="px-2 py-0.5 rounded cursor-pointer uppercase"
-                  classList={{
-                    'bg-[var(--bg-elevated)] text-[var(--accent-cyan)]': agentRunMode() === m.id,
-                    'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]': agentRunMode() !== m.id,
-                  }}
+            {/* Model + 5-Stop Effort Selector */}
+            <div class="relative">
+              <button
+                type="button"
+                data-testid="composer-model-btn"
+                aria-expanded={modelPopoverOpen()}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setFormulaPopoverOpen(false);
+                  setPlusOpen(false);
+                  setModelPopoverOpen((v) => !v);
+                }}
+                class="btn btn--ghost btn--sm"
+              >
+                <Cpu class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span class="truncate max-w-[150px] text-[var(--text-1)] font-medium">
+                  {activeModelEntry()?.name ?? modelConfig.mainModel}
+                </span>
+                <span class="text-[var(--text-3)] capitalize">{activeEffort()}</span>
+                <ChevronDown class="w-3.5 h-3.5 text-[var(--text-3)] shrink-0" />
+              </button>
+
+              <Show when={modelPopoverOpen()}>
+                <div
+                  data-testid="composer-model-effort-popover"
+                  role="dialog"
+                  aria-label={isVi() ? 'Chọn mô hình và mức suy luận' : 'Model and reasoning effort'}
+                  tabIndex={-1}
+                  onKeyDown={handleModelPopoverKeyDown}
+                  class="popover absolute bottom-[calc(100%+76px)] left-0 w-[360px] max-w-[92vw] p-2.5 z-40 space-y-2.5 outline-none"
                 >
-                  {m.id}
-                </button>
-              ))}
+                  {/* Scope Switcher (Main vs Subagent) */}
+                  <div class="flex items-center justify-between gap-2 px-1">
+                    <span class="text-[12px] font-medium text-[var(--text-2)]">
+                      {isVi()
+                        ? `Mô hình · ${modelScope() === 'main' ? 'phiên chính' : 'tác nhân phụ'}`
+                        : `Model · ${modelScope() === 'main' ? 'this session' : 'subagents'}`}
+                    </span>
+                    <div class="seg">
+                      <button
+                        type="button"
+                        aria-pressed={modelScope() === 'main'}
+                        onClick={() => setModelScope('main')}
+                        class="seg__item !h-6 !px-2 text-[11px]"
+                      >
+                        {isVi() ? 'Chính' : 'Main'}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={modelScope() === 'subagent'}
+                        onClick={() => setModelScope('subagent')}
+                        class="seg__item !h-6 !px-2 text-[11px]"
+                      >
+                        {isVi() ? 'Phụ' : 'Subagent'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* PR#1 Warm Amber 5-Stop Effort Track */}
+                  <div
+                    class="om-effort-track"
+                    role="group"
+                    aria-label={isVi() ? 'Mức độ suy luận' : 'Reasoning effort'}
+                  >
+                    <For each={EFFORT_STOPS}>
+                      {(stop) => (
+                        <button
+                          type="button"
+                          aria-pressed={activeEffort() === stop.id}
+                          onClick={() => {
+                            if (modelScope() === 'main') {
+                              void updateDualModelConfig({ mainEffort: stop.id });
+                            } else {
+                              void updateDualModelConfig({ subagentEffort: stop.id });
+                            }
+                          }}
+                          class="om-effort-stop"
+                        >
+                          {stop.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+
+                  {/* Claude / OpenAI / Gemini Model Catalog */}
+                  <div class="max-h-64 overflow-y-auto divide-y divide-[var(--line-1)]">
+                    <For each={modelCatalog}>
+                      {(entry, idx) => {
+                        const selected = () =>
+                          (modelScope() === 'main' ? modelConfig.mainModel : modelConfig.subagentModel) === entry.spec;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (modelScope() === 'main') {
+                                void updateDualModelConfig({ mainModel: entry.spec });
+                              } else {
+                                void updateDualModelConfig({ subagentModel: entry.spec });
+                              }
+                              setModelPopoverOpen(false);
+                            }}
+                            class="w-full flex items-start justify-between gap-2 px-2.5 py-2 text-left rounded-[var(--r-2)] hover:bg-[var(--surface-3)] cursor-pointer transition-colors"
+                          >
+                            <div class="min-w-0">
+                              <div class="text-[13px] font-medium text-[var(--text-1)] truncate">
+                                {entry.name}
+                              </div>
+                              <div class="text-[11.5px] text-[var(--text-2)] truncate">
+                                {describeModel(entry)}
+                              </div>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0 pt-0.5">
+                              <Show
+                                when={selected()}
+                                fallback={
+                                  <Show when={idx() < 9}>
+                                    <span class="kbd">{idx() + 1}</span>
+                                  </Show>
+                                }
+                              >
+                                <Check class="w-4 h-4 text-[var(--accent-text)]" />
+                              </Show>
+                            </div>
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </div>
+              </Show>
             </div>
 
-            {/* Dual-Scope Model & Effort Trigger */}
-            <button
-              type="button"
-              data-testid="dual-model-trigger"
-              onClick={() => setModelPickerOpen(!modelPickerOpen())}
-              class="omnia-btn text-[11px]"
-              title="Main & Subagent Model + 5-Level Effort"
-            >
-              <Cpu class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-              <span class="max-w-[140px] truncate">{activeMainModel().name}</span>
-              <span class="font-mono-num text-[var(--accent-amber)] uppercase">{modelConfig.mainEffort}</span>
-            </button>
+            {/* Compact Agent Mode Segmented Control (SOLO | Builder | Chat) */}
+            <div class="seg" role="group" aria-label={isVi() ? 'Chế độ Agent' : 'Agent mode'}>
+              <For each={RUN_MODES}>
+                {(mode) => (
+                  <button
+                    type="button"
+                    data-run-mode={mode.id}
+                    aria-pressed={agentRunMode() === mode.id}
+                    onClick={() => setAgentRunMode(mode.id)}
+                    class="seg__item !h-[22px] !px-2 text-[11.5px]"
+                  >
+                    {mode.label}
+                  </button>
+                )}
+              </For>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setLatexOpen(!latexOpen())}
-              class="omnia-btn text-[11px]"
-              title="15 Offline LaTeX Templates"
-            >
-              <Sigma class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
-              <span class="hidden sm:inline">LaTeX</span>
-            </button>
+            {/* Quiet + / Focus, Research, Deep Think & Personas Popover */}
+            <div class="relative">
+              <button
+                type="button"
+                data-testid="composer-plus-btn"
+                aria-expanded={plusOpen()}
+                aria-haspopup="dialog"
+                aria-label={isVi() ? 'Chế độ tập trung, nghiên cứu & Gem' : 'Focus, Research, Think & Personas'}
+                title={isVi() ? 'Tùy chọn tập trung, nghiên cứu & Gem' : 'Focus, Research, Think & Personas'}
+                onClick={() => {
+                  setFormulaPopoverOpen(false);
+                  setModelPopoverOpen(false);
+                  setPlusOpen((v) => !v);
+                }}
+                class="btn btn--ghost btn--icon btn--sm"
+              >
+                <Plus class="w-3.5 h-3.5" />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setComposerDraft('/');
-                textareaRef?.focus();
-              }}
-              class="omnia-btn text-[11px]"
-              title="Slash Commands"
-            >
-              <Slash class="w-3.5 h-3.5" />
-            </button>
+              <Show when={plusOpen()}>
+                <div
+                  data-testid="composer-plus-popover"
+                  role="dialog"
+                  aria-label={isVi() ? 'Tùy chọn phiên' : 'Session options'}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPlusOpen(false);
+                    }
+                  }}
+                  class="popover absolute bottom-[calc(100%+8px)] left-0 w-[336px] max-w-[92vw] p-3 z-40 space-y-3"
+                >
+                  {/* Focus Mode Grid */}
+                  <div class="space-y-1.5">
+                    <div class="text-[11.5px] font-semibold text-[var(--text-3)]">
+                      {isVi() ? 'Chế độ tập trung (Focus)' : 'Focus Mode'}
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                      <For each={FOCUS_OPTIONS}>
+                        {(opt) => (
+                          <button
+                            type="button"
+                            aria-pressed={focusMode() === opt.id}
+                            onClick={() => setFocusMode(opt.id)}
+                            class="btn btn--sm !h-6 !px-2"
+                            classList={{
+                              '!border-[var(--accent-line)] !bg-[var(--accent-soft)] !text-[var(--accent-text)]':
+                                focusMode() === opt.id,
+                            }}
+                          >
+                            {isVi() ? opt.labelVi : opt.labelEn}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              class="hidden"
-              onChange={(e) => void handleFiles(e.currentTarget.files)}
-            />
-            <button
-              type="button"
-              class="omnia-btn text-[11px]"
-              onClick={() => fileInputRef?.click()}
-              title="Attach files (SHA-256 deduplicated)"
-            >
-              <Paperclip class="w-3.5 h-3.5" />
-              <span class="hidden md:inline">{attachMode() === 'inline' ? 'Inline' : 'Tray'}</span>
-            </button>
-            <button
-              type="button"
-              class="omnia-btn px-1.5 py-1 text-[10px]"
-              onClick={() => setAttachMode(attachMode() === 'tray' ? 'inline' : 'tray')}
-              title="Toggle Attachment Mode (Tray vs Inline-at-Caret)"
-            >
-              {attachMode() === 'tray' ? <Plus class="w-3 h-3" /> : <FilePlus2 class="w-3 h-3" />}
-            </button>
+                  {/* Deep Research / Deep Think / RAG Scope */}
+                  <div class="pt-2 border-t border-[var(--line-1)] space-y-2">
+                    <div class="flex items-center justify-between gap-2 text-[12px]">
+                      <span class="flex items-center gap-1.5 text-[var(--text-2)]">
+                        <Globe class="w-3.5 h-3.5 text-[var(--text-3)]" />
+                        <span>Deep Research</span>
+                      </span>
+                      <select
+                        value={researchMode()}
+                        onChange={(e) => setResearchMode(e.currentTarget.value as ResearchMode)}
+                        class="select !h-6 !w-auto !px-2 text-[11.5px]"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="deep">Deep</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
 
-            {/* Voice Dictation (SpeechRecognition + Offline Whisper Toggle) */}
-            <input
-              ref={whisperAudioInputRef}
-              type="file"
-              accept="audio/*"
-              class="hidden"
-              onChange={(e) => void handleWhisperFilePick(e.currentTarget.files)}
-            />
-            <button
-              type="button"
-              data-testid="composer-voice-btn"
-              disabled={whisperBusy()}
-              onClick={toggleVoiceDictation}
-              class="omnia-btn px-2 py-1 text-[10.5px]"
-              classList={{
-                'border-[var(--status-coral)] text-[var(--status-coral)] bg-[var(--status-coral-dim)]': listening(),
-              }}
-              title={
-                voiceEngine() === 'whisper'
-                  ? 'Offline Whisper Voice Transcription (record or pick audio file)'
-                  : 'Voice Dictation (browser SpeechRecognition)'
-              }
-            >
-              {listening() ? <MicOff class="w-3.5 h-3.5" /> : <Mic class="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              data-testid="composer-whisper-toggle"
-              aria-pressed={voiceEngine() === 'whisper'}
-              onClick={() => {
-                const next = voiceEngine() === 'browser' ? 'whisper' : 'browser';
-                setVoiceEngine(next);
-                flashNotice(next === 'whisper' ? 'Voice engine: Offline Whisper' : 'Voice engine: Browser Speech');
-              }}
-              class="omnia-btn px-1.5 py-1 text-[10px] font-mono-num"
-              classList={{
-                'border-[var(--accent-cyan)] text-[var(--accent-cyan)] bg-[var(--accent-dim)]':
-                  voiceEngine() === 'whisper',
-              }}
-              title="Toggle Voice Engine: Browser SpeechRecognition vs Offline Whisper"
-            >
-              {whisperBusy() ? 'Whisper...' : voiceEngine() === 'whisper' ? 'Whisper' : 'Speech'}
-            </button>
+                    <div class="flex items-center justify-between gap-2 text-[12px]">
+                      <span class="flex items-center gap-1.5 text-[var(--text-2)]">
+                        <Brain class="w-3.5 h-3.5 text-[var(--text-3)]" />
+                        <span>Deep Think</span>
+                      </span>
+                      <select
+                        value={thinkMode()}
+                        onChange={(e) => setThinkMode(e.currentTarget.value as ThinkMode)}
+                        class="select !h-6 !w-auto !px-2 text-[11.5px]"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="deep">Deep</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
 
-            {/* Default-ON Adaptive Intelligence Toggles: Research, Deep Think, Persistent RAG & Sources */}
-            <button
-              type="button"
-              data-testid="toggle-research-mode"
-              onClick={cycleResearchMode}
-              class="omnia-btn px-2 py-1 text-[10.5px] font-mono-num"
-              classList={{
-                'border-[var(--accent-cyan)] text-[var(--accent-cyan)] bg-[var(--accent-dim)]': researchMode() !== 'off',
-              }}
-              title="Default-ON Adaptive Deep Research (click to cycle: Auto -> Deep -> Off)"
-            >
-              <Globe class="w-3 h-3" />
-              <span>Res:{researchMode() === 'auto' ? 'Auto' : researchMode() === 'deep' ? 'Deep' : 'Off'}</span>
-            </button>
+                    <div class="flex items-center justify-between gap-2 text-[12px]">
+                      <span class="flex items-center gap-1.5 text-[var(--text-2)]">
+                        <Database class="w-3.5 h-3.5 text-[var(--text-3)]" />
+                        <span>RAG Scope</span>
+                      </span>
+                      <select
+                        value={ragScope()}
+                        onChange={(e) => setRagScope(e.currentTarget.value as RagScope)}
+                        class="select !h-6 !w-auto !px-2 text-[11.5px]"
+                      >
+                        <option value="local_global">Local + Global</option>
+                        <option value="local">Local Only</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
+                  </div>
 
-            <button
-              type="button"
-              data-testid="toggle-think-mode"
-              onClick={cycleThinkMode}
-              class="omnia-btn px-2 py-1 text-[10.5px] font-mono-num"
-              classList={{
-                'border-[var(--accent-amber)] text-[var(--accent-amber)] bg-[var(--accent-amber-dim)]': thinkMode() !== 'off',
-              }}
-              title="Default-ON Adaptive Deep Think (click to cycle: Auto -> Deep -> Off)"
-            >
-              <Brain class="w-3 h-3" />
-              <span>Think:{thinkMode() === 'auto' ? 'Auto' : thinkMode() === 'deep' ? 'Deep' : 'Off'}</span>
-            </button>
+                  {/* Gem / Persona Picker */}
+                  <div class="pt-2 border-t border-[var(--line-1)] space-y-1">
+                    <div class="flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-3)]">
+                      <span>{isVi() ? 'Nhân cách Gem' : 'Personas / Gems'}</span>
+                      <Show when={activePersonaId()}>
+                        <button
+                          type="button"
+                          onClick={() => selectStudioPersona(null)}
+                          class="text-[var(--accent-text)] hover:underline cursor-pointer font-normal"
+                        >
+                          {isVi() ? 'Xóa chọn' : 'Clear'}
+                        </button>
+                      </Show>
+                    </div>
+                    <div class="max-h-36 overflow-y-auto space-y-0.5">
+                      <For each={studioPersonas}>
+                        {(p) => (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              selectStudioPersona(p.id);
+                              setPlusOpen(false);
+                            }}
+                            class="w-full flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-2)] text-left hover:bg-[var(--surface-3)] cursor-pointer transition-colors"
+                          >
+                            <div class="min-w-0">
+                              <div class="text-[12px] font-medium text-[var(--text-1)] truncate">
+                                {p.name}
+                              </div>
+                              <div class="text-[11px] text-[var(--text-3)] truncate">{p.description}</div>
+                            </div>
+                            <Show when={activePersonaId() === p.id}>
+                              <Check class="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                            </Show>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
 
-            <button
-              type="button"
-              data-testid="toggle-rag-scope"
-              onClick={cycleRagScope}
-              class="omnia-btn px-2 py-1 text-[10.5px] font-mono-num"
-              classList={{
-                'border-[var(--status-emerald)] text-[var(--status-emerald)]': ragScope() !== 'off',
-              }}
-              title="Default-ON Persistent RAG Scope (Local+Global -> Local -> Off)"
-            >
-              <Database class="w-3 h-3" />
-              <span>RAG:{ragScope() === 'local_global' ? 'L+G' : ragScope() === 'local' ? 'Loc' : 'Off'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="composer-sources-btn"
-              onClick={() => {
-                setResearchDrawerOpen(true);
-                void refreshResearchSources();
-              }}
-              class="omnia-btn px-2 py-1 text-[10.5px] font-mono-num"
-              title="Open Sources (Searched, Viewed & Extracted) Drawer"
-            >
-              <BookMarked class="w-3 h-3 text-[var(--accent-cyan)]" />
-              <span>Sources{researchSources.length > 0 ? ` (${researchSources.length})` : ''}</span>
-            </button>
+                  {/* Attachment Placement & Additive Steer */}
+                  <div class="pt-2 border-t border-[var(--line-1)] flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        fileInputRef?.click();
+                      }}
+                      class="btn btn--sm flex-1 justify-start"
+                    >
+                      <FilePlus2 class="w-3.5 h-3.5" />
+                      <span>{isVi() ? 'Đính kèm tệp' : 'Attach file'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAttachPlacement((p) => (p === 'tray' ? 'inline' : 'tray'))}
+                      class="btn btn--sm"
+                      title={isVi() ? 'Đổi chế độ đặt tệp: Khay / Nội dòng @' : 'Toggle Tray vs Inline @caret'}
+                    >
+                      {attachPlacement() === 'inline'
+                        ? isVi()
+                          ? 'Nội dòng @'
+                          : 'Inline @'
+                        : isVi()
+                          ? 'Khay'
+                          : 'Tray'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        const draft = composerDraft().trim();
+                        if (draft) {
+                          setComposerDraft('');
+                          void enqueueAdditiveSteer(draft, 'queue');
+                        }
+                        setSteerDrawerOpen(true);
+                      }}
+                      class="btn btn--sm"
+                      title={isVi() ? 'Thêm vào hàng đợi Steer' : 'Queue additive steer'}
+                    >
+                      <ListOrdered class="w-3.5 h-3.5" />
+                      <span>Steer</span>
+                    </button>
+                  </div>
+                </div>
+              </Show>
+            </div>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
-            <Show when={composerDraft().trim().length > 0 && !isStreaming()}>
+          {/* Right: Quiet Readiness Status + Warm Amber Primary Send / Stop Button */}
+          <div class="flex items-center gap-2 shrink-0 ml-auto">
+            <Show when={!props.compact}>
+              <div class="hidden 2xl:inline-flex items-center gap-2 text-[12px] text-[var(--text-3)]">
+                <span>Markdown · LaTeX</span>
+                <span class="vr" style={{ height: '12px' }} />
+              </div>
               <button
                 type="button"
-                class="omnia-btn text-[11.5px]"
-                title="Enqueue as ADDITIVE_INTAKE without interrupting active goal"
-                onClick={async () => {
-                  const text = composerDraft().trim();
-                  if (!text) return;
-                  setComposerDraft('');
-                  await enqueueAdditiveSteer(text, 'queue');
-                  setSteerDrawerOpen(true);
-                }}
+                onClick={() => openWorkbench('settings')}
+                class="hidden lg:inline-flex items-center gap-1.5 text-[12px] text-[var(--text-2)] hover:text-[var(--text-1)] cursor-pointer transition-colors"
+                title={isVi() ? 'Mở chẩn đoán Studio & Runtime' : 'Open Studio & Runtime diagnostics'}
               >
-                <ListOrdered class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
-                <span class="hidden sm:inline">Queue</span>
+                <span
+                  class="dot"
+                  style={{ 'background-color': readinessState().color }}
+                />
+                <span>{readinessState().label}</span>
               </button>
             </Show>
-            <Show when={isStreaming()}>
+
+            <Show when={isStreaming() && composerDraft().trim().length > 0}>
               <button
                 type="button"
-                class="omnia-btn omnia-btn-danger text-[11.5px]"
-                onClick={abortActiveStream}
+                onClick={() => void handleSteerWhileStreaming()}
+                class="btn btn--ghost btn--sm"
+                title={isVi() ? 'Xếp hàng chỉ dẫn bổ sung' : 'Queue additive steer without stopping current turn'}
               >
-                <Square class="w-3.5 h-3.5" />
-                <span>Stop</span>
+                {isVi() ? 'Điều hướng' : 'Steer'}
               </button>
             </Show>
-            <button
-              type="button"
-              data-testid="composer-send"
-              class="omnia-btn omnia-btn-primary text-[12px]"
-              onClick={() => void submitComposerAction()}
+
+            <Show
+              when={canStop()}
+              fallback={
+                <button
+                  type="button"
+                  data-testid="composer-send-btn"
+                  disabled={!canSend()}
+                  onClick={() => void submitPrompt()}
+                  title={isVi() ? 'Gửi (Enter hoặc Ctrl+Enter)' : 'Send (Enter or Ctrl+Enter)'}
+                  class={props.compact ? 'btn btn--primary btn--sm' : 'btn btn--primary'}
+                >
+                  <Send class="w-3.5 h-3.5" />
+                  <span>{isVi() ? 'Gửi' : 'Send'}</span>
+                  <Show when={!props.compact}>
+                    <span class="kbd">Ctrl ↵</span>
+                  </Show>
+                </button>
+              }
             >
-              {isStreaming() || composerLane() === 'steer' ? <Zap class="w-3.5 h-3.5" /> : <Send class="w-3.5 h-3.5" />}
-              <span>
-                {composerLane() !== 'default'
-                  ? composerLane().charAt(0).toUpperCase() + composerLane().slice(1)
-                  : isStreaming()
-                    ? 'Steer'
-                    : 'Send'}
-              </span>
-            </button>
+              <button
+                type="button"
+                data-testid="composer-stop-btn"
+                onClick={() => abortActiveStream()}
+                title={isVi() ? 'Dừng tạo phản hồi' : 'Stop generation'}
+                class={props.compact ? 'btn btn--danger btn--sm' : 'btn btn--danger'}
+              >
+                <Square class="w-3.5 h-3.5 fill-current" />
+                <span>{isVi() ? 'Dừng' : 'Stop'}</span>
+              </button>
+            </Show>
           </div>
         </div>
       </div>
-    </section>
+    </div>
   );
 }

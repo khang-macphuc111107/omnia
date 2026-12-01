@@ -1,9 +1,12 @@
 import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { api } from '@/api/client';
+import { langPref, setLangPref } from '@/i18n';
+import { studioV5 } from '@/lib/studio';
 import type {
   AgentRunMode,
   AttachmentItem,
+  AuxPaneTab,
   BrowserSessionState,
   BtwThread,
   ChatBranchVariant,
@@ -27,6 +30,7 @@ import type {
   ThemeId,
   ThinkMode,
   TopMode,
+  WireDialect,
   WorkbenchTab,
   WorkspaceEntry,
 } from '@/types';
@@ -34,18 +38,79 @@ import type { PreviewDocumentData } from '@/components/common/SourcePreviewModal
 import type { CanvasArtifact } from '@/components/chat/ArtifactCanvasDrawer';
 import { downloadTextFile, maskJson, maskText } from '@/utils/privacy';
 
+export { langPref, setLangPref };
+
 // Global Shell state — `topMode` starts on `'chat'` and is NEVER mutated by async startup hydration
 export const [topMode, setTopModeSignal] = createSignal<TopMode>('chat');
 export const [workbenchTab, setWorkbenchTab] = createSignal<WorkbenchTab>('chat');
-export const [obsSubTab, setObsSubTab] = createSignal<ObservabilitySubTab>('telemetry');
+export const [obsSubTab, setObsSubTab] = createSignal<ObservabilitySubTab>('router');
 export const [sidebarOpen, setSidebarOpen] = createSignal<boolean>(true);
+export const [sidebarRail, setSidebarRail] = createSignal<boolean>(false);
 export const [ideChatDrawerOpen, setIdeChatDrawerOpen] = createSignal<boolean>(true);
 export const [browserChatDrawerOpen, setBrowserChatDrawerOpen] = createSignal<boolean>(true);
 export const [commandPaletteOpen, setCommandPaletteOpen] = createSignal<boolean>(false);
-export const [btwDrawerOpen, setBtwDrawerOpen] = createSignal<boolean>(false);
-export const [steerDrawerOpen, setSteerDrawerOpen] = createSignal<boolean>(false);
-export const [researchDrawerOpen, setResearchDrawerOpen] = createSignal<boolean>(false);
-export const [canvasDrawerOpen, setCanvasDrawerOpen] = createSignal<boolean>(false);
+
+// Unified Right AuxPane state (single docked split hosting Artifact | Details | Research | Steer | BTW)
+const AUX_WIDTH_MIN = 300;
+const AUX_WIDTH_MAX = 960;
+const clampAuxWidth = (w: number): number => Math.max(AUX_WIDTH_MIN, Math.min(AUX_WIDTH_MAX, Math.round(w)));
+const storedAuxWidth = (() => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = Number(localStorage.getItem('omnia.studio.auxPaneWidth'));
+      if (Number.isFinite(raw) && raw >= AUX_WIDTH_MIN) return clampAuxWidth(raw);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 400;
+})();
+
+export const [auxPaneOpen, setAuxPaneOpen] = createSignal<boolean>(false);
+export const [auxPaneTab, setAuxPaneTab] = createSignal<AuxPaneTab>('details');
+const [auxPaneWidthSignal, setAuxPaneWidthSignal] = createSignal<number>(storedAuxWidth);
+export const auxPaneWidth = auxPaneWidthSignal;
+
+export function setAuxPaneWidth(next: number | ((prev: number) => number)): void {
+  const val = clampAuxWidth(typeof next === 'function' ? next(auxPaneWidthSignal()) : next);
+  setAuxPaneWidthSignal(val);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('omnia.studio.auxPaneWidth', String(val));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function openAuxPane(tab: AuxPaneTab): void {
+  setAuxPaneTab(tab);
+  setAuxPaneOpen(true);
+}
+
+export function closeAuxPane(): void {
+  setAuxPaneOpen(false);
+}
+
+function makeAuxDrawerAccessors(tab: AuxPaneTab) {
+  const isOpen = (): boolean => auxPaneOpen() && auxPaneTab() === tab;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)): void => {
+    const val = typeof next === 'function' ? next(isOpen()) : next;
+    if (val) {
+      openAuxPane(tab);
+    } else if (auxPaneTab() === tab) {
+      setAuxPaneOpen(false);
+    }
+  };
+  return [isOpen, setOpen] as const;
+}
+
+export const [inspectorOpen, setInspectorOpen] = makeAuxDrawerAccessors('details');
+export const [btwDrawerOpen, setBtwDrawerOpen] = makeAuxDrawerAccessors('btw');
+export const [steerDrawerOpen, setSteerDrawerOpen] = makeAuxDrawerAccessors('steer');
+export const [researchDrawerOpen, setResearchDrawerOpen] = makeAuxDrawerAccessors('research');
+export const [canvasDrawerOpen, setCanvasDrawerOpen] = makeAuxDrawerAccessors('artifact');
+
 export const [activeCanvasArtifact, setActiveCanvasArtifact] = createSignal<CanvasArtifact | null>(null);
 export const [focusedCitationId, setFocusedCitationId] = createSignal<string | null>(null);
 export const [activePreviewDoc, setActivePreviewDoc] = createSignal<PreviewDocumentData | null>(null);
@@ -255,6 +320,25 @@ export const [themePref, setThemePrefSignal] = createSignal<ThemeId>(storedTheme
 
 export type ContrastPref = 'default' | 'more';
 export type MotionPref = 'system' | 'reduced';
+export type DensityPref = 'comfortable' | 'compact';
+
+const storedDensity: DensityPref =
+  typeof localStorage !== 'undefined' && localStorage.getItem('omnia.studio.density') === 'compact'
+    ? 'compact'
+    : 'comfortable';
+export const [densityPref, setDensityPrefSignal] = createSignal<DensityPref>(storedDensity);
+
+export function applyDensityMode(mode: DensityPref): void {
+  setDensityPrefSignal(mode);
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-density', mode);
+  }
+  try {
+    localStorage.setItem('omnia.studio.density', mode);
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const storedContrast: ContrastPref =
   typeof localStorage !== 'undefined' && localStorage.getItem('omnia.studio.contrast') === 'more'
@@ -321,6 +405,14 @@ export function isReducedMotionActive(): boolean {
   );
 }
 
+interface WebView2HostWindow extends Window {
+  chrome?: {
+    webview?: {
+      postMessage?: (message: unknown) => void;
+    };
+  };
+}
+
 export function applyTheme(pref: ThemeId): void {
   setThemePrefSignal(pref);
   let resolved = pref;
@@ -334,16 +426,44 @@ export function applyTheme(pref: ThemeId): void {
     document.documentElement.setAttribute('data-theme', resolved);
     document.documentElement.setAttribute('data-theme-pref', pref);
     document.documentElement.style.colorScheme = resolved === 'alabaster' ? 'light' : 'dark';
-    const bgMap: Record<string, string> = {
-      obsidian: '#080A0F',
-      titanium: '#1F2328',
-      alabaster: '#F6F5F0',
-      blueprint: '#070E1B',
-    };
-    document.documentElement.style.backgroundColor = bgMap[resolved] || '#080A0F';
+    const computedRailBg = getComputedStyle(document.documentElement).getPropertyValue('--bg-rail').trim();
+    document.documentElement.style.backgroundColor = computedRailBg || 'var(--bg-rail)';
+  }
+  if (typeof window !== 'undefined') {
+    (window as WebView2HostWindow).chrome?.webview?.postMessage?.({
+      type: 'omnia:theme-sync',
+      theme: resolved,
+    });
   }
   try {
     localStorage.setItem('omnia.studio.theme', pref);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const storedWireDialect =
+  (typeof localStorage !== 'undefined' && (localStorage.getItem('omnia.studio.wireDialect') as WireDialect)) || 'auto';
+export const [wireDialect, setWireDialectSignal] = createSignal<WireDialect>(storedWireDialect);
+
+export function applyWireDialect(dialect: WireDialect): void {
+  setWireDialectSignal(dialect);
+  try {
+    localStorage.setItem('omnia.studio.wireDialect', dialect);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const storedProviderBaseUrl =
+  (typeof localStorage !== 'undefined' && localStorage.getItem('omnia.studio.baseUrl')) || '';
+export const [providerBaseUrl, setProviderBaseUrlSignal] = createSignal<string>(storedProviderBaseUrl);
+
+export function applyProviderBaseUrl(url: string): void {
+  const clean = url.trim();
+  setProviderBaseUrlSignal(clean);
+  try {
+    localStorage.setItem('omnia.studio.baseUrl', clean);
   } catch {
     // ignore storage quota errors
   }
@@ -380,6 +500,10 @@ export function triggerDnsBenchmark(): void {
 // Live Health & Telemetry
 export const [health, setHealth] = createStore<HealthSnapshot>({
   ok: false,
+  studioOnline: false,
+  runtimeReachable: false,
+  providerConfigured: false,
+  configuredProviders: [],
   crateCount: null,
   rustFiles: null,
   workingSetBytes: null,
@@ -974,14 +1098,19 @@ export function exportActiveSession(format: 'json' | 'markdown' | 'html'): void 
   } else if (format === 'html') {
     const esc = (s: string) =>
       s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    const cs = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+    const bgCode = cs?.getPropertyValue('--bg-code').trim() || 'Canvas';
+    const bgPanel = cs?.getPropertyValue('--bg-panel').trim() || 'Canvas';
+    const inkPrimary = cs?.getPropertyValue('--ink-primary').trim() || 'CanvasText';
+    const borderStrong = cs?.getPropertyValue('--border-strong').trim() || 'GrayText';
     const html = [
       '<!doctype html><html lang="en"><head><meta charset="utf-8">',
       `<title>Omnia Session ${esc(maskText(activeSessionId(), masked))}</title>`,
-      '<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;background:#080A0F;color:#E6EDF3;line-height:1.6}article{border:1px solid #2A3241;border-radius:8px;padding:1rem;margin:1rem 0;background:#10141D}h1{font-size:1.3rem}pre{white-space:pre-wrap;font-family:ui-monospace,monospace}</style></head><body>',
+      `<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;background:${bgCode};color:${inkPrimary};line-height:1.6}article{border:1px solid ${borderStrong};border-radius:8px;padding:1rem;margin:1rem 0;background:${bgPanel}}h1{font-size:1.3rem}.turn-body{white-space:pre-wrap;font-family:inherit;margin-top:0.5rem}</style></head><body>`,
       `<h1>Omnia Session Export (${esc(maskText(activeSessionId(), masked))})</h1>`,
       `<p>Exported: ${esc(payload.exportedAt)} · Privacy Mask: ${masked ? 'ON' : 'OFF'} · Model: ${esc(modelConfig.mainModel)}</p>`,
       ...payload.messages.map(
-        (m, i) => `<article><strong>Turn ${i} — ${esc(m.role.toUpperCase())}</strong><pre>${esc(m.content)}</pre></article>`,
+        (m, i) => `<article><strong>Turn ${i} — ${esc(m.role.toUpperCase())}</strong><div class="turn-body">${esc(m.content)}</div></article>`,
       ),
       '</body></html>',
     ].join('\n');
@@ -1079,8 +1208,389 @@ export async function handleSlashCommand(rawPrompt: string): Promise<boolean> {
     return true;
   }
   if (cmd === '/model') {
-    setModelPickerTriggerSeq((n) => n + 1);
     setComposerDraft('');
+    if (arg) {
+      const lower = arg.toLowerCase();
+      const hit = modelCatalog.find(
+        (m) =>
+          m.spec.toLowerCase() === lower ||
+          m.name.toLowerCase() === lower ||
+          m.spec.toLowerCase().endsWith(`/${lower}`) ||
+          m.spec.toLowerCase().includes(lower),
+      );
+      const chosen = hit?.spec ?? arg;
+      void updateDualModelConfig({ mainModel: chosen });
+      flashNotice(`Main model -> ${chosen}`);
+    } else {
+      setModelPickerTriggerSeq((n) => n + 1);
+    }
+    return true;
+  }
+  if (cmd === '/wire') {
+    setComposerDraft('');
+    const w = arg.toLowerCase();
+    if (!w) {
+      flashNotice(`Wire dialect: ${wireDialect()} (auto | chat | responses | messages | gemini)`);
+    } else if (w === 'auto' || w === 'chat' || w === 'responses' || w === 'messages' || w === 'gemini') {
+      applyWireDialect(w);
+      flashNotice(`Wire dialect -> ${w}`);
+    } else {
+      flashNotice('Usage: /wire <auto|chat|responses|messages|gemini>');
+    }
+    return true;
+  }
+  if (cmd === '/effort' || cmd === '/thinking') {
+    setComposerDraft('');
+    const e = arg.toLowerCase();
+    if (!e) {
+      flashNotice(`Reasoning effort: ${modelConfig.mainEffort} (low | medium | high | xhigh | max)`);
+      return true;
+    }
+    const mapped: EffortLevel | null =
+      e === 'auto'
+        ? 'max'
+        : e === 'none' || e === 'off'
+          ? 'low'
+          : e === 'low' || e === 'medium' || e === 'high' || e === 'xhigh' || e === 'max'
+            ? (e as EffortLevel)
+            : null;
+    if (mapped) {
+      void updateDualModelConfig({ mainEffort: mapped });
+      flashNotice(`Reasoning effort -> ${mapped}`);
+    } else {
+      flashNotice('Usage: /effort <auto|none|low|medium|high|xhigh|max>');
+    }
+    return true;
+  }
+  if (cmd === '/mode') {
+    setComposerDraft('');
+    const m = arg.toLowerCase();
+    if (!m) {
+      flashNotice(`Agent run mode: ${agentRunMode().toUpperCase()} (solo | builder | chat)`);
+      return true;
+    }
+    if (['yolo', 'turbo', 'full-access', 'full', 'unrestricted', 'auto', 'auto-approve', 'solo'].includes(m)) {
+      setAgentRunMode('solo');
+      flashNotice('Agent run mode -> SOLO (YOLO · Full Access)');
+    } else if (['write', 'builder', 'accept-edits', 'edit'].includes(m)) {
+      setAgentRunMode('builder');
+      flashNotice('Agent run mode -> Builder (Accept Edits)');
+    } else if (['plan', 'read-only', 'always-ask', 'chat', 'ask'].includes(m)) {
+      setAgentRunMode('chat');
+      flashNotice('Agent run mode -> Chat (Read-Only / Q&A)');
+    } else {
+      flashNotice('Usage: /mode <yolo|solo|builder|write|chat|plan|always-ask>');
+    }
+    return true;
+  }
+  if (cmd === '/cd') {
+    setComposerDraft('');
+    if (!arg) {
+      flashNotice(`Workspace: ${maskText(workspaceRoot() || 'default', privacyMask())}`);
+      return true;
+    }
+    const res = await api.safeJson<{ activeWorkspace?: string }>('/api/v5/super/switch', {
+      method: 'POST',
+      body: JSON.stringify({ workspace: arg, cwd: arg }),
+    });
+    if (res.ok) {
+      const nextWs = String(res.data.activeWorkspace ?? arg);
+      setWorkspaceRoot(nextWs);
+      const treeRes = await api.getWorkspaceTree('');
+      if (treeRes.ok && Array.isArray(treeRes.data.entries)) {
+        setWorkspaceTree(treeRes.data.entries);
+      }
+      flashNotice(`Workspace -> ${maskText(nextWs, privacyMask())}`);
+    } else {
+      flashNotice(`Workspace switch failed (${res.error.code}): ${res.error.message}`);
+    }
+    return true;
+  }
+  if (cmd === '/key') {
+    setComposerDraft('');
+    if (!arg) {
+      openWorkbench('settings');
+      flashNotice('Usage: /key [provider] <secret> (or configure in Settings -> Models & Providers)');
+      return true;
+    }
+    const parts = arg.split(/\s+/);
+    const target = parts.length >= 2 ? `omnia:provider:${parts[0]}` : 'omnia:cli_api_key';
+    const secret = parts.length >= 2 ? parts.slice(1).join(' ') : parts[0];
+    const res = await api.saveCredential(target, 'api_key', 'Omnia Studio Key', secret);
+    if (res.ok) {
+      flashNotice(`Saved masked credential (${target}) to Win32 CredMan`);
+    } else {
+      flashNotice(`Save key failed (${res.error.code}): ${res.error.message}`);
+    }
+    return true;
+  }
+  if (cmd === '/base-url') {
+    setComposerDraft('');
+    if (!arg) {
+      flashNotice(`Provider Base URL: ${providerBaseUrl() || 'default'}`);
+      return true;
+    }
+    applyProviderBaseUrl(arg);
+    const res = await api.saveCredential('omnia:provider_base_url', 'base_url', 'Provider Base URL', arg);
+    flashNotice(
+      res.ok
+        ? `Provider Base URL -> ${maskText(arg, privacyMask())}`
+        : `Provider Base URL set locally -> ${maskText(arg, privacyMask())}`,
+    );
+    return true;
+  }
+  if (cmd === '/creds') {
+    setComposerDraft('');
+    const res = await api.listCredentials(privacyMask());
+    openWorkbench('settings');
+    if (res.ok) {
+      const count = Array.isArray(res.data.credentials) ? res.data.credentials.length : 0;
+      flashNotice(`Win32 CredMan vault: ${count} masked credential(s)`);
+    } else {
+      flashNotice(`Credentials probe (${res.error.code}): ${res.error.message}`);
+    }
+    return true;
+  }
+  if (cmd === '/creds-del') {
+    setComposerDraft('');
+    if (!arg) {
+      flashNotice('Usage: /creds-del <target>');
+      return true;
+    }
+    const res = await api.deleteCredential(arg);
+    if (res.ok) {
+      flashNotice(`Deleted credential "${arg}" from Win32 CredMan`);
+    } else {
+      flashNotice(`Delete credential failed (${res.error.code}): ${res.error.message}`);
+    }
+    return true;
+  }
+  if (cmd === '/router') {
+    setComposerDraft('');
+    const tokens = arg.split(/\s+/).filter(Boolean);
+    const sub = tokens[0]?.toLowerCase() ?? '';
+    if (sub === 'trip' && tokens[1]) {
+      const res = await api.tripRouterCandidate(tokens[1]);
+      openObservabilityTab('router');
+      flashNotice(res.ok ? `Tripped router circuit "${tokens[1]}"` : `Trip failed: ${res.error.message}`);
+    } else if (sub === 'reset' && tokens[1]) {
+      const res = await api.resetRouterCandidate(tokens[1]);
+      openObservabilityTab('router');
+      flashNotice(res.ok ? `Reset router circuit "${tokens[1]}"` : `Reset failed: ${res.error.message}`);
+    } else {
+      openObservabilityTab('router');
+      const res = await api.getRouterState(privacyMask());
+      if (res.ok) {
+        const count = Array.isArray(res.data.candidates) ? res.data.candidates.length : 0;
+        flashNotice(`Router Lab: ${count} candidate(s) loaded`);
+      }
+    }
+    return true;
+  }
+  if (cmd === '/cache') {
+    setComposerDraft('');
+    openObservabilityTab('telemetry');
+    const res = await api.getAgentCache(activeSessionId());
+    if (res.ok) {
+      const stats = (res.data.cacheStats ?? res.data) as Record<string, unknown>;
+      const hitPct = Number(stats.cache_hit_pct ?? stats.cacheHitPct ?? stats.hitRate ?? 0);
+      flashNotice(`Prefix-0 KV Cache hit: ${hitPct.toFixed(1)}%`);
+    } else {
+      flashNotice(`Opened Telemetry & Prefix-0 Cache (${res.error.code})`);
+    }
+    return true;
+  }
+  if (cmd === '/memory') {
+    setComposerDraft('');
+    openWorkbench('knowledge');
+    if (arg) {
+      const res = await api.recallMemory(arg, 8);
+      if (res.ok) {
+        const hits = Array.isArray(res.data.results ?? res.data.entries)
+          ? ((res.data.results ?? res.data.entries) as unknown[]).length
+          : 0;
+        flashNotice(`Memory recall "${arg.slice(0, 32)}": ${hits} match(es)`);
+      }
+    } else {
+      void studioV5.getMemoryHealth();
+      flashNotice('Opened Knowledge & Memory Vault');
+    }
+    return true;
+  }
+  if (cmd === '/profile') {
+    setComposerDraft('');
+    if (arg.toLowerCase() === 'reset') {
+      const res = await studioV5.resetSuperProfile();
+      openWorkbench('lifecycle');
+      flashNotice(res.ok ? 'Reset Standing User DNA profile' : `Profile reset note: ${res.error.message}`);
+    } else {
+      const res = await studioV5.superProfile();
+      openWorkbench('lifecycle');
+      flashNotice(res.ok ? 'Loaded Standing User DNA profile' : `Profile note: ${res.error.message}`);
+    }
+    return true;
+  }
+  if (cmd === '/inspect') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    if (arg && arg.toLowerCase() !== 'formats') {
+      const res = await studioV5.inspectArtifact({ path: arg });
+      flashNotice(
+        res.ok
+          ? `Inspected ${arg}: ${String(res.data.format ?? res.data.detectedFormat ?? 'done')}`
+          : `Inspect note (${res.error.code}): ${res.error.message}`,
+      );
+    } else {
+      const res = await studioV5.inspectFormats();
+      flashNotice(
+        res.ok
+          ? `Static Inspector ready (${res.data.count ?? res.data.formats?.length ?? 0} formats)`
+          : 'Opened Static Artifact Inspector',
+      );
+    }
+    return true;
+  }
+  if (cmd === '/calc') {
+    setComposerDraft('');
+    if (arg) {
+      const res = await studioV5.evalCalc(arg);
+      if (res.ok) {
+        const val = String(res.data.formatted ?? res.data.result ?? res.data.value ?? '');
+        flashNotice(`${arg} = ${val || 'evaluated'}`);
+      } else {
+        setCommandPaletteOpen(true);
+        flashNotice(`OmniCalc note (${res.error.code}): ${res.error.message}`);
+      }
+    } else {
+      setCommandPaletteOpen(true);
+      flashNotice('OmniCalc ready in Command Palette (Ctrl+K)');
+    }
+    return true;
+  }
+  if (cmd === '/search') {
+    setComposerDraft('');
+    if (arg) {
+      const res = await studioV5.omniSearch(arg, 'all', 8);
+      openWorkbench('knowledge');
+      if (res.ok) {
+        flashNotice(`Omni-Search "${arg.slice(0, 32)}": ${res.data.totalHits ?? res.data.results?.length ?? 0} hit(s)`);
+      } else {
+        flashNotice(`Omni-Search note (${res.error.code}): ${res.error.message}`);
+      }
+    } else {
+      setCommandPaletteOpen(true);
+      flashNotice('4-Way RRF Omni-Search ready (Ctrl+K)');
+    }
+    return true;
+  }
+  if (cmd === '/os') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const res = await studioV5.getOsSnapshot();
+    flashNotice(res.ok ? 'OS & Computer-Use readiness snapshot refreshed' : `OS probe (${res.error.code})`);
+    return true;
+  }
+  if (cmd === '/design') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const targetPath = arg || 'ui-v5/src/styles/tokens.css';
+    const res = await studioV5.auditDesignTokens({ path: targetPath });
+    flashNotice(res.ok ? `WCAG Design Audit complete (${targetPath})` : `Design audit (${res.error.code})`);
+    return true;
+  }
+  if (cmd === '/bridge') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const res = await studioV5.getTriTargetBridge();
+    if (res.ok) {
+      const score = res.data.report?.parityScore ?? res.data.report?.parity_score;
+      flashNotice(
+        typeof score === 'number'
+          ? `Tri-Target Bridge parity: ${score.toFixed(0)}%`
+          : 'Tri-Target Bridge parity matrix refreshed',
+      );
+    } else {
+      flashNotice(`Tri-Target Bridge (${res.error.code})`);
+    }
+    return true;
+  }
+  if (cmd === '/notebook') {
+    setComposerDraft('');
+    openWorkbench('atelier');
+    void api.getCloudNotebookLmStatus();
+    flashNotice('Opened Atelier Notebook & Cloud NotebookLM Studio');
+    return true;
+  }
+  if (cmd === '/verify') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const res = await studioV5.runDeterministicVerify({ path: arg || undefined });
+    if (res.ok && res.data.report) {
+      const r = res.data.report;
+      flashNotice(`7-Gate Verify: ${r.passedChecks ?? r.passed_checks ?? 0}/${r.totalChecks ?? r.total_checks ?? 7} passed`);
+    } else {
+      flashNotice('Opened Continuity & 7-Gate Deterministic Verifiers');
+    }
+    return true;
+  }
+  if (cmd === '/context') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const res = await studioV5.getContextStatus();
+    if (res.ok && res.data.status) {
+      const s = res.data.status;
+      flashNotice(
+        `Context Kernel: head v${s.headVersion ?? s.head_version ?? 0} · ${s.lsmBlockCount ?? s.lsm_block_count ?? 0} LSM blocks`,
+      );
+    } else {
+      flashNotice('Opened LSM Context Memory Kernel');
+    }
+    return true;
+  }
+  if (cmd === '/hydrate') {
+    setComposerDraft('');
+    openObservabilityTab('system');
+    const res = await studioV5.hydrateContextSession();
+    flashNotice(res.ok ? 'Cold-Start <= 2.5 KB Resume Brief hydrated' : `Hydrate (${res.error.code})`);
+    return true;
+  }
+  if (cmd === '/help') {
+    setComposerDraft('');
+    setCommandPaletteOpen(true);
+    flashNotice('Commands: /model /wire /effort /mode /cd /key /base-url /creds /router /cache /memory /theme /exit (Ctrl+K)');
+    return true;
+  }
+  if (cmd === '/theme') {
+    setComposerDraft('');
+    const tName = arg.toLowerCase();
+    if (!tName) {
+      flashNotice(`Theme: ${themePref()} (obsidian | alabaster | titanium | blueprint | system)`);
+    } else if (
+      tName === 'obsidian' ||
+      tName === 'alabaster' ||
+      tName === 'titanium' ||
+      tName === 'blueprint' ||
+      tName === 'system'
+    ) {
+      applyTheme(tName);
+      flashNotice(`Theme -> ${tName}`);
+    } else {
+      flashNotice('Usage: /theme <obsidian|alabaster|titanium|blueprint|system>');
+    }
+    return true;
+  }
+  if (cmd === '/exit' || cmd === '/quit') {
+    setComposerDraft('');
+    closeAuxPane();
+    setCommandPaletteOpen(false);
+    setActivePreviewDoc(null);
+    setRewindPreview(null);
+    flashNotice('Closed active drawers & cleared draft');
+    return true;
+  }
+  if (cmd === '/benchmarks' || cmd === '/bench') {
+    setComposerDraft('');
+    openObservabilityTab('benchmarks');
     return true;
   }
   if (cmd === '/swarm') {
@@ -1340,7 +1850,7 @@ export async function sendComposerMessage(overridePrompt?: string): Promise<void
         subagent_model: modelConfig.subagentModel,
         subagent_effort: modelConfig.subagentEffort,
         mode: agentRunMode(),
-        approval_mode: 'yolo',
+        approval_mode: agentRunMode() === 'solo' ? 'yolo' : agentRunMode() === 'builder' ? 'write' : 'plan',
         focus_mode: focusMode(),
         system_prompt: persona?.systemPrompt,
         persona_id: persona?.id,
@@ -1466,24 +1976,42 @@ export async function sendComposerMessage(overridePrompt?: string): Promise<void
 }
 
 let startupInitialized = false;
-export async function hydrateStudioStartup(): Promise<void> {
-  if (startupInitialized) return;
+let wsInitialized = false;
+export async function hydrateStudioStartup(force = false): Promise<void> {
+  if (startupInitialized && !force) return;
   startupInitialized = true;
 
-  // Startup hydration NEVER calls setTopMode — preserves user's selected mode/workbench
+  // Startup hydration NEVER calls setTopMode — preserves user's selected mode/workbench.
+  // Fetch health first so standalone mode (runtimeReachable=false) never fires spurious 503 probes to /api/models.
   const [healthRes, sessionsRes, cfgRes] = await Promise.all([
     api.getHealth(),
     api.listSessions(),
     api.getModelsConfig(),
   ]);
 
-  let runtimeConfigured = false;
+  const parsedRuntimeReachable = healthRes.ok
+    ? Boolean(
+        healthRes.data.runtimeReachable ??
+          healthRes.data.runtimeOnline ??
+          healthRes.data.rustRuntime === 'configured',
+      )
+    : false;
+  const modelsRes = parsedRuntimeReachable
+    ? await api.getModels()
+    : ({ ok: false, status: 0, error: { code: 'runtime_offline', message: 'Runtime disabled' } } as const);
+
   if (healthRes.ok) {
     const d = healthRes.data;
-    const runtimeReachable = d.rustRuntime === 'configured' || Boolean(d.runtimeOnline);
-    runtimeConfigured = Boolean(d.providerConfigured === true);
+    const studioOnline = Boolean(d.studioOnline ?? d.ok ?? true);
+    const runtimeReachable = Boolean(d.runtimeReachable ?? d.runtimeOnline ?? d.rustRuntime === 'configured');
+    const configuredProviders = Array.isArray(d.configuredProviders) ? d.configuredProviders.map(String) : [];
+    const providerConfigured = Boolean(d.providerConfigured === true || configuredProviders.length > 0);
     setHealth({
       ok: Boolean(d.ok ?? true),
+      studioOnline,
+      runtimeReachable,
+      providerConfigured,
+      configuredProviders,
       service: typeof d.service === 'string' ? d.service : 'omnia-studio',
       crateCount: typeof d.crateCount === 'number' ? d.crateCount : null,
       rustFiles: typeof d.rustFiles === 'number' ? d.rustFiles : null,
@@ -1495,8 +2023,6 @@ export async function hydrateStudioStartup(): Promise<void> {
     });
   }
 
-  const modelsRes = runtimeConfigured ? await api.getModels() : null;
-
   if (sessionsRes.ok) {
     const raw = sessionsRes.data.sessions ?? sessionsRes.data.items ?? [];
     if (Array.isArray(raw) && raw.length > 0) {
@@ -1507,7 +2033,7 @@ export async function hydrateStudioStartup(): Promise<void> {
     }
   }
 
-  if (modelsRes && modelsRes.ok && Array.isArray(modelsRes.data.models) && modelsRes.data.models.length > 0) {
+  if (modelsRes.ok && Array.isArray(modelsRes.data.models) && modelsRes.data.models.length > 0) {
     setModelCatalog(
       modelsRes.data.models.map((m) => ({
         ...m,
@@ -1561,6 +2087,8 @@ export async function hydrateStudioStartup(): Promise<void> {
   void refreshStudioPersonas();
 
   // Subscribe to multiplexed /ws updates without changing topMode
+  if (wsInitialized) return;
+  wsInitialized = true;
   api.connectMultiplexedWs(
     (msg) => {
       if (msg.channel === 'browser' && msg.payload && typeof msg.payload === 'object') {

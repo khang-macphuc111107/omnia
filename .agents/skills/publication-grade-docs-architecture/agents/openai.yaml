@@ -1,0 +1,4 @@
+interface:
+  display_name: "Publication Grade Docs Architecture"
+  short_description: ">-."
+  default_prompt: "Use $publication-grade-docs-architecture to apply Publication Grade Docs Architecture standards and workflows."

@@ -11,9 +11,13 @@ default = []
 test-loopback = []
 
 [dependencies]
+aes.workspace = true
 blake3.workspace = true
+cbc.workspace = true
 chrono.workspace = true
 flate2.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
 ignore.workspace = true
 omnia-agent.workspace = true
 omnia-connector-gateway.workspace = true
@@ -32,6 +36,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
 url.workspace = true
 uuid.workspace = true
 zip.workspace = true

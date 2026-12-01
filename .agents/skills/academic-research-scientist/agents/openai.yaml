@@ -1,0 +1,4 @@
+interface:
+  display_name: "Academic Research Scientist"
+  short_description: ">-."
+  default_prompt: "Use $academic-research-scientist to apply Academic Research Scientist standards and workflows."

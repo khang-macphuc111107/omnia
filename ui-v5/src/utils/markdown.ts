@@ -287,8 +287,8 @@ export function renderSemanticMathFallback(expr: string, displayMode = false): s
   const rendered = convertInner(expr, 0);
   const tag = displayMode ? 'div' : 'span';
   const style = displayMode
-    ? 'display:block;text-align:center;font-family:Georgia,Cambria,serif;font-size:1.05em;padding:4px 0'
-    : 'display:inline;font-family:Georgia,Cambria,serif';
+    ? 'display:block;text-align:center;font-family:var(--font-math);font-size:1.05em;padding:4px 0'
+    : 'display:inline;font-family:var(--font-math)';
   return `<${tag} class="omnia-math-semantic" data-math-fallback="semantic" style="${style}">${rendered}</${tag}>`;
 }
 
@@ -312,11 +312,12 @@ export function escapeHtml(text: string): string {
 function sanitizeSvgMarkup(rawSvg: string): string {
   const str = String(rawSvg || '').trim();
   if (!/<svg[\s>]/i.test(str)) return '';
-  return str
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '');
+  const clean = DOMPurify.sanitize(str, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed', 'link'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+  });
+  return typeof clean === 'string' && /<svg[\s>]/i.test(clean) ? clean : '';
 }
 
 function renderLatexSegment(expr: string, displayMode: boolean): string {
