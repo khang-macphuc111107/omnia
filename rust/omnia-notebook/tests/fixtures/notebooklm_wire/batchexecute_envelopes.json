@@ -1,0 +1,334 @@
+{
+  "$schema": "omnia.notebooklm.batchexecute_envelopes.v1",
+  "schema_version": 1,
+  "fixture_id": "batchexecute_envelopes",
+  "wire_rules": {
+    "anti_xssi_prefix": ")]}'",
+    "frame_format": "<byte_count_line>\\n<json_array_line>",
+    "wrb_frame_layout": "[\"wrb.fr\", rpc_id, json_string_or_null, null, null, error_list_or_null, \"generic\"]",
+    "af_httprm_layout": "[\"af.httprm\", latency_ms, new_session_id, status_flag]",
+    "grpc_code_map": {
+      "3": "INVALID_ARGUMENT",
+      "5": "NOT_FOUND",
+      "7": "PERMISSION_DENIED",
+      "8": "RESOURCE_EXHAUSTED",
+      "9": "FAILED_PRECONDITION",
+      "16": "UNAUTHENTICATED"
+    }
+  },
+  "cases": [
+    {
+      "id": "list_notebooks_personal",
+      "rpc_id": "wXbhsf",
+      "raw_response": ")]}'\n\n441\n[[\"wrb.fr\",\"wXbhsf\",\"[[[\\\"Rust Architecture Notes\\\",[[[\\\"src-0001\\\"],\\\"Memory Model\\\"],[[\\\"src-0002\\\"],\\\"Async Runtime\\\"]],\\\"11111111-1111-4111-8111-111111111111\\\",\\\"🦀\\\",null,[1,false,true,null,null,[1792328579,0],null,null,[1792000000,0]]],[\\\"Shared Spec Deck\\\",[[[\\\"src-0003\\\"],\\\"RFC Draft\\\"]],\\\"22222222-2222-4222-8222-222222222222\\\",null,null,[2,true,true,null,null,[1792329000,0],null,null,[1792100000,0]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "notebooks": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "title": "Rust Architecture Notes",
+            "emoji": "🦀",
+            "source_count": 2,
+            "is_owned": true,
+            "is_shared": false,
+            "ownership": "owned",
+            "created_at": "2026-10-14T15:06:40Z",
+            "modified_at": "2026-10-18T10:22:59Z"
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "title": "Shared Spec Deck",
+            "emoji": null,
+            "source_count": 1,
+            "is_owned": false,
+            "is_shared": true,
+            "ownership": "shared_with_me",
+            "created_at": "2026-10-15T18:53:20Z",
+            "modified_at": "2026-10-18T10:30:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "list_notebooks_enterprise",
+      "rpc_id": "rG2vCb",
+      "request_params": [
+        "projects/example-project-001/locations/global",
+        null,
+        null,
+        1
+      ],
+      "raw_response": ")]}'\n\n237\n[[\"wrb.fr\",\"rG2vCb\",\"[[[\\\"Enterprise Compliance Hub\\\",[[[\\\"ent-src-01\\\"],\\\"SOC2 Policy\\\"]],\\\"33333333-3333-4333-8333-333333333333\\\",null,null,[1,false,true,null,null,[1792330000,0],null,null,[1792200000,0]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "notebooks": [
+          {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "title": "Enterprise Compliance Hub",
+            "source_count": 1,
+            "is_owned": true,
+            "is_shared": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "get_notebook_typed_sources",
+      "rpc_id": "rLM1Ne",
+      "raw_response": ")]}'\n\n741\n[[\"wrb.fr\",\"rLM1Ne\",\"[[\\\"Research Notebook\\\",[[[\\\"src-web-1\\\"],\\\"RFC 2606 Reference\\\",[null,120,null,null,5,null,null,[\\\"https://docs.example.test/rfc2606\\\"]],[null,2]],[[\\\"src-yt-2\\\"],\\\"Kernel Talk\\\",[null,300,null,null,9,[\\\"https://youtu.be/exampleVid1\\\"]],[null,2]],[[\\\"src-txt-3\\\"],\\\"Inline Notes\\\",[null,14,[1792328579,0],null,4,null,1],[null,2]],[[\\\"src-doc-4\\\"],\\\"Q4 Spec Doc\\\",[[\\\"drive-doc-id-4\\\"],88,null,null,1],[null,2]],[[\\\"src-drv-pdf-5\\\"],\\\"Design PDF via Drive\\\",[null,99,null,null,14,null,null,null,null,[\\\"drive-file-id-5\\\",null,\\\"application/pdf\\\"],null,null,null,null,null,null,null,null,null,\\\"application/pdf\\\"],[null,1]]],\\\"11111111-1111-4111-8111-111111111111\\\",\\\"📘\\\",null,[1,false,true]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "notebook_id": "11111111-1111-4111-8111-111111111111",
+        "title": "Research Notebook",
+        "sources": [
+          {
+            "id": "src-web-1",
+            "title": "RFC 2606 Reference",
+            "source_type": 5,
+            "source_type_name": "web_page",
+            "url": "https://docs.example.test/rfc2606",
+            "can_sync": false,
+            "status": 2
+          },
+          {
+            "id": "src-yt-2",
+            "title": "Kernel Talk",
+            "source_type": 9,
+            "source_type_name": "youtube",
+            "url": "https://youtu.be/exampleVid1",
+            "can_sync": false,
+            "status": 2
+          },
+          {
+            "id": "src-txt-3",
+            "title": "Inline Notes",
+            "source_type": 4,
+            "source_type_name": "pasted_text",
+            "url": null,
+            "can_sync": false,
+            "status": 2
+          },
+          {
+            "id": "src-doc-4",
+            "title": "Q4 Spec Doc",
+            "source_type": 1,
+            "source_type_name": "google_docs",
+            "drive_doc_id": "drive-doc-id-4",
+            "can_sync": true,
+            "status": 2
+          },
+          {
+            "id": "src-drv-pdf-5",
+            "title": "Design PDF via Drive",
+            "source_type": 14,
+            "source_type_name": "pdf",
+            "drive_doc_id": "drive-file-id-5",
+            "can_sync": true,
+            "status": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "get_notebook_summary_nested",
+      "rpc_id": "VfAZjd",
+      "raw_response": ")]}'\n\n302\n[[\"wrb.fr\",\"VfAZjd\",\"[[[\\\"This notebook synthesizes **pure-Rust storage** and **wire protocols**.\\\"],[[[\\\"Compare replay safety\\\",\\\"Explain which 14 RPCs are replay-safe.\\\"],[\\\"Audit path guards\\\",\\\"Summarize GHSA-92q4 defenses.\\\"]]],null,null,null,null],\\\"summary-tok-01\\\"]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "summary": "This notebook synthesizes **pure-Rust storage** and **wire protocols**.",
+        "suggested_topics": [
+          {
+            "question": "Compare replay safety",
+            "prompt": "Explain which 14 RPCs are replay-safe."
+          },
+          {
+            "question": "Audit path guards",
+            "prompt": "Summarize GHSA-92q4 defenses."
+          }
+        ]
+      }
+    },
+    {
+      "id": "get_source_fulltext_with_table_flatten",
+      "rpc_id": "hizoJc",
+      "raw_response": ")]}'\n\n685\n[[\"wrb.fr\",\"hizoJc\",\"[[[\\\"src-tbl-1\\\"],\\\"Protocol Matrix\\\",[null,120,null,null,5,null,null,[\\\"https://docs.example.test/matrix\\\"]]],null,null,[[[[0,20,[[[0,20,[\\\"Protocol Matrix Spec\\\",[]]]],[null,1]]],[20,42,[[[20,34,[\\\"See details at\\\",[null,null,null,\\\"https://docs.example.test/ref\\\"]]],[34,35,[\\\" \\\"]],[35,42,[\\\"Ref[1]\\\",[]]]],[null,1]]],[42,90,null,null,[2,2,[[42,60,[[42,43,[[42,43,[[[42,43,[\\\"Stage\\\\n\\\",[]]]],[null,1]]]]],[49,50,[[49,50,[[[49,50,[\\\"Outcome\\\\n\\\",[]]]],[null,1]]]]]],[null,true]],[61,90,[[61,62,[[61,62,[[[61,62,[\\\"Wave 1\\\\n\\\",[]]]],[null,1]]]]],[69,70,[[69,70,[[[69,70,[\\\"Locked Fixtures\\\\n\\\",[]]]],[null,1]]]]]],[null,true]]]]]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "source_id": "src-tbl-1",
+        "title": "Protocol Matrix",
+        "source_type": "web_page",
+        "url": "https://docs.example.test/matrix",
+        "flattened_text": "Protocol Matrix Spec\nSee details at Ref[1]\nStage | Outcome\nWave 1 | Locked Fixtures"
+      }
+    },
+    {
+      "id": "get_source_guide",
+      "rpc_id": "tr032e",
+      "raw_response": ")]}'\n\n149\n[[\"wrb.fr\",\"tr032e\",\"[[[null,[\\\"Overview of **zero-unsafe** Rust storage.\\\"],[[[\\\"Rust\\\",\\\"SQLite WAL\\\",\\\"CredMan\\\"]]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "summary": "Overview of **zero-unsafe** Rust storage.",
+        "keywords": [
+          "Rust",
+          "SQLite WAL",
+          "CredMan"
+        ]
+      }
+    },
+    {
+      "id": "search_relevant_chunks_asu5oe_round_robin",
+      "rpc_id": "ASU5Oe",
+      "native_sources": {
+        "11111111-1111-4111-8111-111111111111": "Source Alpha",
+        "22222222-2222-4222-8222-222222222222": "Source Beta"
+      },
+      "raw_response": ")]}'\n\n327\n[[\"wrb.fr\",\"ASU5Oe\",\"[[[\\\"11111111-1111-4111-8111-111111111111\\\",[[[[[\\\"Alpha passage 1\\\"]]],0,[]],[[[[\\\"Alpha passage 2\\\"]]],1,[]]]],[\\\"22222222-2222-4222-8222-222222222222\\\",[[[[[\\\"Beta passage 1\\\"]]],0,[]]]],[\\\"99999999-9999-4999-8999-999999999999\\\",[[[[[\\\"Foreign notebook passage\\\"]]],0,[]]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "selection_policy": "round_robin_by_source",
+        "excluded_unknown_or_unrequested_sources": 1,
+        "returned_passages": 3,
+        "ordered_excerpts": [
+          "Alpha passage 1",
+          "Beta passage 1",
+          "Alpha passage 2"
+        ]
+      }
+    },
+    {
+      "id": "usage_windows_and_entitlement",
+      "rpc_id": "EylDcb",
+      "raw_response": ")]}'\n\n155\n[[\"wrb.fr\",\"EylDcb\",\"[null,[[null,null,null,null,2,[1792900000,0],35.5,64.5],[null,null,null,null,1,[1792400000,0],12.0,88.0]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "windows": [
+          {
+            "window": 2,
+            "name": "weekly",
+            "percent_used": 35.5,
+            "percent_remaining": 64.5,
+            "resets_at": 1792900000
+          },
+          {
+            "window": 1,
+            "name": "rolling",
+            "percent_used": 12.0,
+            "percent_remaining": 88.0,
+            "resets_at": 1792400000
+          }
+        ]
+      }
+    },
+    {
+      "id": "entitlement_tier_ozz5z",
+      "rpc_id": "ozz5Z",
+      "raw_response": ")]}'\n\n110\n[[\"wrb.fr\",\"ozz5Z\",\"[[[null,[\\\"promo\\\",[\\\"NOTEBOOKLM_TIER_PRO_CONSUMER_USER\\\"]]]]]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": true,
+        "tier": "NOTEBOOKLM_TIER_PRO_CONSUMER_USER"
+      }
+    },
+    {
+      "id": "grpc_error_code_3_invalid_argument_with_user_displayable",
+      "rpc_id": "izAoDd",
+      "raw_response": ")]}'\n\n190\n[[\"wrb.fr\",\"izAoDd\",null,null,null,[3,null,[[\"type.googleapis.com/google.internal.labs.tailwind.orchestration.v1.UserDisplayableError\",[null,[\"Source URL cannot be fetched.\"]]]]],\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "RPCError",
+        "error_code": 3,
+        "grpc_name": "INVALID_ARGUMENT",
+        "detail_type": "type.googleapis.com/google.internal.labs.tailwind.orchestration.v1.UserDisplayableError",
+        "extracted_user_message": "Source URL cannot be fetched.",
+        "retryable_on_ambiguous": false
+      }
+    },
+    {
+      "id": "grpc_error_code_5_not_found",
+      "rpc_id": "rLM1Ne",
+      "raw_response": ")]}'\n\n50\n[[\"wrb.fr\",\"rLM1Ne\",null,null,null,[5],\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "RPCError",
+        "error_code": 5,
+        "grpc_name": "NOT_FOUND",
+        "retryable_on_ambiguous": false
+      }
+    },
+    {
+      "id": "grpc_error_code_7_permission_denied",
+      "rpc_id": "QDyure",
+      "raw_response": ")]}'\n\n50\n[[\"wrb.fr\",\"QDyure\",null,null,null,[7],\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "RPCError",
+        "error_code": 7,
+        "grpc_name": "PERMISSION_DENIED",
+        "retryable_on_ambiguous": false
+      }
+    },
+    {
+      "id": "grpc_error_code_8_resource_exhausted",
+      "rpc_id": "wXbhsf",
+      "raw_response": ")]}'\n\n120\n[[\"wrb.fr\",\"wXbhsf\",null,null,null,[8,null,[[\"type.googleapis.com/google.rpc.QuotaFailure\",[\"rate_limit\"]]]],\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "ResourceExhaustedError",
+        "error_code": 8,
+        "grpc_name": "RESOURCE_EXHAUSTED",
+        "retryable_if_allowlisted": true,
+        "retryable_for_non_allowlisted_mutation": false
+      }
+    },
+    {
+      "id": "grpc_error_code_16_unauthenticated",
+      "rpc_id": "wXbhsf",
+      "raw_response": ")]}'\n\n51\n[[\"wrb.fr\",\"wXbhsf\",null,null,null,[16],\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "AuthenticationError",
+        "error_code": 16,
+        "grpc_name": "UNAUTHENTICATED",
+        "triggers_auth_recovery": true
+      }
+    },
+    {
+      "id": "rpc_drift_rotated_id",
+      "rpc_id": "wXbhsf",
+      "raw_response": ")]}'\n\n52\n[[\"wrb.fr\",\"Xr9TzQ\",\"[1]\",null,null,null,\"generic\"]]",
+      "expected": {
+        "ok": false,
+        "error_kind": "RPCDriftError",
+        "expected_rpc_id": "wXbhsf",
+        "present_rpc_ids": [
+          "Xr9TzQ"
+        ],
+        "must_mention_override_hint": "NOTEBOOKLM_RPC_OVERRIDES"
+      }
+    },
+    {
+      "id": "malformed_framed_chunk_and_trailing_length",
+      "rpc_id": "wXbhsf",
+      "raw_response": ")]}'\n\n8\nNOT JSON\n42",
+      "expected": {
+        "ok": true,
+        "parsed_envelopes_count": 0,
+        "result": null,
+        "is_drift": false,
+        "must_not_panic_or_hang": true
+      }
+    },
+    {
+      "id": "af_httprm_session_rotation",
+      "rpc_id": "wXbhsf",
+      "initial_session_id": "-1000000000000000001",
+      "raw_response": ")]}'\n\n108\n[[\"wrb.fr\",\"wXbhsf\",\"[[]]\",null,null,null,\"generic\"],[\"di\",206],[\"af.httprm\",205,\"-7123456789012345678\",21]]",
+      "expected": {
+        "ok": true,
+        "result": [
+          []
+        ],
+        "rotated_session_id": "-7123456789012345678"
+      }
+    }
+  ]
+}

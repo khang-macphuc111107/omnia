@@ -1,0 +1,4 @@
+interface:
+  display_name: "NotebookLM Studio Fusion"
+  short_description: "Tri-target NotebookLM, Studio, Deep Research & Atelier sync."
+  default_prompt: "Use $notebooklm-studio to query NotebookLM, sync Atelier sources, run Deep Research, generate Studio artifacts with confirm=true, and diagnose 4-lane DBSC auth."

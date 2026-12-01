@@ -53,17 +53,17 @@ pub const SS_NOPREFIX: u32 = 0x0080;
 pub const SS_CENTERIMAGE: u32 = 0x0200;
 pub const SS_ENDELLIPSIS: u32 = 0x4000;
 
-/// Win32 color constants (`0x00BBGGRR` for GDI `COLORREF`).
-pub const COLOR_WINDOW_BG: u32 = 0x001B_130E; // RGB(14, 19, 27)
-pub const COLOR_TOP_BAR_BG: u32 = 0x0026_1B13; // RGB(19, 27, 38)
-pub const COLOR_CARD_BG: u32 = 0x002B_1E15; // RGB(21, 30, 43)
-pub const COLOR_INPUT_BG: u32 = 0x001C_130D; // RGB(13, 19, 28)
-pub const COLOR_BORDER: u32 = 0x004D_3728; // RGB(40, 55, 77)
-pub const COLOR_ACCENT: u32 = 0x00F8_BD38; // RGB(56, 189, 248)
-pub const COLOR_TEXT_PRIMARY: u32 = 0x00FA_F2EC; // RGB(236, 242, 250)
-pub const COLOR_TEXT_MUTED: u32 = 0x00B8_A394; // RGB(148, 163, 184)
-pub const COLOR_TEXT_SOFT: u32 = 0x00C7_B09F; // RGB(159, 176, 199)
-pub const COLOR_DWM_CAPTION: u32 = 0x001D_140F; // RGB(15, 20, 29)
+/// Win32 color constants (`0x00BBGGRR` for GDI `COLORREF`) aligned with Obsidian tokens (§2.2).
+pub const COLOR_WINDOW_BG: u32 = 0x0019_1412; // RGB(18, 20, 25) #121419 --bg-canvas
+pub const COLOR_TOP_BAR_BG: u32 = 0x0012_0F0E; // RGB(14, 15, 18) #0E0F12 --bg-rail
+pub const COLOR_CARD_BG: u32 = 0x0020_1917; // RGB(23, 25, 32) #171920 --bg-panel
+pub const COLOR_INPUT_BG: u32 = 0x000B_0908; // RGB(8, 9, 11) #08090B --bg-code
+pub const COLOR_BORDER: u32 = 0x0045_352F; // RGB(47, 53, 69) #2F3545 --border-strong
+pub const COLOR_ACCENT: u32 = 0x00FA_A560; // RGB(96, 165, 250) #60A5FA --accent-primary
+pub const COLOR_TEXT_PRIMARY: u32 = 0x00F9_F5F3; // RGB(243, 245, 249) #F3F5F9 --ink-primary
+pub const COLOR_TEXT_MUTED: u32 = 0x00B6_A49B; // RGB(155, 164, 182) #9BA4B6 --ink-muted
+pub const COLOR_TEXT_SOFT: u32 = 0x00D6_C9C2; // RGB(194, 201, 214) #C2C9D6 --ink-secondary
+pub const COLOR_DWM_CAPTION: u32 = 0x0012_0F0E; // RGB(14, 15, 18) #0E0F12 --bg-rail
 
 /// Header studio badge text rendered with Direct2D/DirectWrite and GDI fallback.
 pub const STUDIO_BADGE_TEXT: &str = "OMNIA STUDIO  \u{00B7}  RUST / DWM MICA / DIRECT2D / UIA";

@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { MessageSquarePlus, Send, Trash2 } from 'lucide-solid';
+import { Check, Copy, MessageSquarePlus, Send, Trash2 } from 'lucide-solid';
 import { FileDiff, parsePatchFiles } from '@pierre/diffs';
+import { langPref } from '@/i18n';
 import { composerDraft, flashNotice, setComposerDraft, themePref } from '@/state/studio';
 
 interface AnnotatedDiffLine {
@@ -65,15 +66,37 @@ function parseAnnotatedPatchLines(patch: string): AnnotatedDiffLine[] {
   return out;
 }
 
+function resolveDiffTheme(pref: string): 'github-light' | 'github-dark' {
+  if (pref === 'alabaster') return 'github-light';
+  if (pref === 'system' && typeof window !== 'undefined') {
+    if (window.matchMedia('(prefers-color-scheme: light)').matches) return 'github-light';
+  }
+  return 'github-dark';
+}
+
 export function DiffCard(props: { patch: string; path?: string }) {
   let hostRef: HTMLDivElement | undefined;
   const [fallbackMode, setFallbackMode] = createSignal(false);
   const [reviewMode, setReviewMode] = createSignal(false);
   const [activeLineIdx, setActiveLineIdx] = createSignal<number | null>(null);
   const [draftComment, setDraftComment] = createSignal('');
+  const [isComposingNote, setIsComposingNote] = createSignal(false);
   const [comments, setComments] = createSignal<InlineDiffComment[]>([]);
+  const [copied, setCopied] = createSignal(false);
+
+  const isVi = () => langPref() === 'vi';
 
   const annotatedLines = createMemo(() => parseAnnotatedPatchLines(props.patch || ''));
+  const diffStats = createMemo(() => {
+    let added = 0;
+    let removed = 0;
+    for (const line of annotatedLines()) {
+      if (line.kind === 'add') added += 1;
+      else if (line.kind === 'del') removed += 1;
+    }
+    return { added, removed };
+  });
+
   const showInteractiveLines = () => fallbackMode() || reviewMode();
 
   const commentsForLine = (lineIndex: number) =>
@@ -111,7 +134,21 @@ export function DiffCard(props: { patch: string; path?: string }) {
     ].join('\n');
     const existing = composerDraft().trim();
     setComposerDraft(existing ? `${existing}\n\n${block}\n` : `${block}\n`);
-    flashNotice(`Added ${list.length} diff review comment${list.length === 1 ? '' : 's'} to Composer`);
+    flashNotice(
+      isVi()
+        ? `Đã thêm ${list.length} ghi chú diff vào ô soạn thảo`
+        : `Added ${list.length} diff review note${list.length === 1 ? '' : 's'} to Composer`,
+    );
+  };
+
+  const handleCopyPatch = async () => {
+    try {
+      await navigator.clipboard.writeText(props.patch || '');
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      flashNotice(isVi() ? 'Không thể truy cập bảng nhớ tạm' : 'Clipboard unavailable');
+    }
   };
 
   createEffect(() => {
@@ -130,10 +167,10 @@ export function DiffCard(props: { patch: string; path?: string }) {
       setFallbackMode(false);
       hostRef.innerHTML = '';
       instance = new FileDiff({
-        theme: theme === 'alabaster' ? 'github-light' : 'github-dark',
+        theme: resolveDiffTheme(theme),
         diffStyle: 'unified',
         overflow: 'wrap',
-        disableFileHeader: false,
+        disableFileHeader: true,
       });
       instance.render({
         fileDiff: firstFile,
@@ -147,7 +184,7 @@ export function DiffCard(props: { patch: string; path?: string }) {
       try {
         instance?.cleanUp();
       } catch {
-        // ignore cleanup error
+        // ignore cleanup errors
       }
     });
   });
@@ -155,28 +192,31 @@ export function DiffCard(props: { patch: string; path?: string }) {
   return (
     <div
       data-testid="diff-card"
-      class="mt-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] overflow-hidden"
+      class="card mt-2.5 overflow-hidden bg-[var(--code-bg)] border-[var(--line-1)]"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[11px] font-mono-num text-[var(--ink-secondary)]">
-        <span class="truncate">{props.path || 'patch diff'}</span>
-        <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--line-1)] bg-[var(--surface-1)] text-[12px] text-[var(--text-2)]">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-mono text-[12px] font-medium text-[var(--text-1)] truncate">
+            {props.path || 'patch.diff'}
+          </span>
+          <span class="font-mono text-[11px] tabular-nums shrink-0 flex items-center gap-1.5">
+            <span class="status status--ok !h-[18px] !px-1.5 !text-[11px]">+{diffStats().added}</span>
+            <span class="status status--danger !h-[18px] !px-1.5 !text-[11px]">-{diffStats().removed}</span>
+          </span>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
           <button
             type="button"
             data-testid="diff-inline-review-toggle"
             aria-pressed={showInteractiveLines()}
-            onClick={() => setReviewMode(!reviewMode())}
-            class="px-2 py-0.5 rounded border text-[10.5px] cursor-pointer inline-flex items-center gap-1"
-            classList={{
-              'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-semibold':
-                showInteractiveLines(),
-              'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]':
-                !showInteractiveLines(),
-            }}
-            title="Click any diff line to attach PR-style inline review comments"
+            onClick={() => setReviewMode((v) => !v)}
+            class="btn btn--ghost btn--sm"
+            title={isVi() ? 'Nhấp vào dòng diff để thêm ghi chú' : 'Click any diff line to attach an inline review note'}
           >
-            <MessageSquarePlus class="w-3 h-3" />
+            <MessageSquarePlus class="w-3.5 h-3.5" />
             <span>
-              Inline Review{comments().length > 0 ? ` (${comments().length})` : ''}
+              {isVi() ? 'Ghi chú' : 'Note'}
+              {comments().length > 0 ? ` (${comments().length})` : ''}
             </span>
           </button>
           <Show when={comments().length > 0}>
@@ -184,32 +224,40 @@ export function DiffCard(props: { patch: string; path?: string }) {
               type="button"
               data-testid="diff-send-comments-btn"
               onClick={sendCommentsToComposer}
-              class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]"
-              title="Send all inline diff review comments to the Chat Composer"
+              class="btn btn--primary btn--sm"
+              title={isVi() ? 'Gửi ghi chú diff sang ô soạn thảo' : 'Send inline diff comments to Composer'}
             >
               <Send class="w-3 h-3" />
-              <span>Send {comments().length} to Composer</span>
+              <span>{isVi() ? `Gửi ${comments().length}` : `Send ${comments().length}`}</span>
             </button>
           </Show>
-          <span class="text-[var(--ink-muted)]">@pierre/diffs</span>
+          <button
+            type="button"
+            onClick={() => void handleCopyPatch()}
+            class="btn btn--ghost btn--sm"
+            title={isVi() ? 'Sao chép raw diff' : 'Copy raw diff'}
+          >
+            <Show when={copied()} fallback={<Copy class="w-3 h-3" />}>
+              <Check class="w-3 h-3 text-[var(--ok)]" />
+            </Show>
+            <span>{copied() ? (isVi() ? 'Đã chép' : 'Copied') : (isVi() ? 'Chép' : 'Copy')}</span>
+          </button>
         </div>
       </div>
 
       <div
         ref={hostRef}
-        class="text-xs overflow-x-auto"
+        class="overflow-x-auto bg-[var(--code-bg)]"
+        style={{ 'font-family': 'var(--font-mono)', 'font-size': '12.5px', 'line-height': '1.65' }}
         classList={{ hidden: showInteractiveLines() }}
       />
 
       <Show when={showInteractiveLines()}>
         <div
           data-testid="diff-interactive-lines"
-          class="text-[11.5px] font-mono-num overflow-x-auto leading-relaxed divide-y divide-[var(--border-subtle)]/20"
+          class="font-mono overflow-x-auto divide-y divide-[var(--line-1)] bg-[var(--code-bg)]"
+          style={{ 'font-size': '12.5px', 'line-height': '1.65' }}
         >
-          <div class="px-2.5 py-1 text-[10px] text-[var(--ink-muted)] bg-[var(--bg-panel)] flex items-center justify-between">
-            <span>Click any diff line to add an inline PR review comment.</span>
-            <span>{annotatedLines().length} lines</span>
-          </div>
           <For each={annotatedLines()}>
             {(line) => {
               const lineComments = () => commentsForLine(line.index);
@@ -236,51 +284,51 @@ export function DiffCard(props: { patch: string; path?: string }) {
                         setActiveLineIdx(activeLineIdx() === line.index ? null : line.index);
                       }
                     }}
-                    class="group flex items-start gap-2 px-2 py-0.5 whitespace-pre-wrap break-all"
+                    class="group flex items-start gap-2 px-2.5 py-0.5 whitespace-pre-wrap break-all transition-colors"
                     classList={{
-                      'cursor-pointer hover:brightness-110': isCommentable,
-                      'text-[var(--status-emerald)] bg-[var(--status-emerald-dim)]': line.kind === 'add',
-                      'text-[var(--status-coral)] bg-[var(--status-coral-dim)]': line.kind === 'del',
-                      'text-[var(--accent-cyan)] bg-[var(--bg-panel)]/70': line.kind === 'hunk',
-                      'text-[var(--ink-muted)] bg-[var(--bg-panel)]/40': line.kind === 'meta',
-                      'text-[var(--ink-secondary)]': line.kind === 'ctx',
+                      'cursor-pointer hover:bg-[var(--surface-3)]': isCommentable,
+                      'text-[var(--ok)] bg-[var(--ok-soft)]': line.kind === 'add',
+                      'text-[var(--danger)] bg-[var(--danger-soft)]': line.kind === 'del',
+                      'text-[var(--accent-text)] bg-[var(--surface-1)]': line.kind === 'hunk',
+                      'text-[var(--text-3)]': line.kind === 'meta',
+                      'text-[var(--text-2)]': line.kind === 'ctx',
                     }}
                   >
-                    <span class="w-8 shrink-0 text-right select-none text-[10px] text-[var(--ink-muted)]">
+                    <span class="w-8 shrink-0 text-right select-none text-[11px] text-[var(--text-3)] tabular-nums">
                       {line.oldLine ?? ''}
                     </span>
-                    <span class="w-8 shrink-0 text-right select-none text-[10px] text-[var(--ink-muted)]">
+                    <span class="w-8 shrink-0 text-right select-none text-[11px] text-[var(--text-3)] tabular-nums">
                       {line.newLine ?? ''}
                     </span>
-                    <span class="w-4 shrink-0 select-none text-[10px] text-[var(--accent-cyan)] opacity-40 group-hover:opacity-100">
+                    <span class="w-3.5 shrink-0 select-none text-[11px] text-[var(--text-3)] opacity-0 group-hover:opacity-100">
                       {isCommentable ? '+' : ''}
                     </span>
                     <span class="flex-1 min-w-0">{line.raw || ' '}</span>
                     <Show when={lineComments().length > 0}>
-                      <span class="omnia-badge text-[9.5px] text-[var(--accent-amber)] shrink-0">
-                        {lineComments().length} note{lineComments().length === 1 ? '' : 's'}
+                      <span class="chip chip--accent !h-[18px] !px-1.5 !text-[10.5px] shrink-0 tabular-nums">
+                        {lineComments().length} {isVi() ? 'ghi chú' : lineComments().length === 1 ? 'note' : 'notes'}
                       </span>
                     </Show>
                   </div>
 
                   <Show when={lineComments().length > 0}>
-                    <div class="px-6 py-1.5 space-y-1 bg-[var(--bg-panel)] border-t border-[var(--border-subtle)]">
+                    <div class="px-8 py-2 space-y-1.5 bg-[var(--surface-1)] border-t border-[var(--line-1)] font-sans">
                       <For each={lineComments()}>
                         {(c) => (
-                          <div class="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded border border-[var(--border-accent)] bg-[var(--bg-elevated)] text-[11px] font-sans">
+                          <div class="card flex items-start justify-between gap-2 px-2.5 py-1.5 border-[var(--line-2)] text-[12px]">
                             <div class="min-w-0">
-                              <span class="font-mono-num text-[10px] text-[var(--accent-cyan)] mr-1.5">
-                                [{c.anchor}]
+                              <span class="chip chip--mono chip--accent !h-[18px] !px-1.5 !text-[10.5px] mr-1.5">
+                                {c.anchor}
                               </span>
-                              <span class="text-[var(--ink-primary)] whitespace-pre-wrap break-words">
+                              <span class="text-[var(--text-1)] whitespace-pre-wrap break-words">
                                 {c.comment}
                               </span>
                             </div>
                             <button
                               type="button"
                               onClick={() => removeComment(c.id)}
-                              class="text-[var(--ink-muted)] hover:text-[var(--status-coral)] cursor-pointer shrink-0 p-0.5"
-                              title="Remove inline comment"
+                              class="btn btn--ghost btn--icon btn--sm text-[var(--text-3)] hover:text-[var(--danger)] shrink-0"
+                              title={isVi() ? 'Xóa ghi chú' : 'Remove inline note'}
                             >
                               <Trash2 class="w-3 h-3" />
                             </button>
@@ -291,16 +339,26 @@ export function DiffCard(props: { patch: string; path?: string }) {
                   </Show>
 
                   <Show when={isCommenting()}>
-                    <div class="px-6 py-2 bg-[var(--bg-elevated)] border-t border-[var(--border-accent)] flex flex-col gap-1.5 font-sans">
-                      <div class="text-[10.5px] font-mono-num text-[var(--accent-cyan)]">
-                        Comment on {props.path || 'patch'} [{line.anchor}]
+                    <div class="px-8 py-2.5 bg-[var(--surface-1)] border-t border-[var(--line-2)] flex flex-col gap-2 font-sans">
+                      <div class="text-[11.5px] text-[var(--text-2)]">
+                        {isVi() ? 'Ghi chú tại' : 'Note on'}{' '}
+                        <span class="chip chip--mono !h-[18px] !px-1.5">{line.anchor}</span>
                       </div>
                       <textarea
                         rows={2}
                         value={draftComment()}
-                        placeholder="Write PR review comment (Ctrl+Enter to save)..."
+                        placeholder={
+                          isVi()
+                            ? 'Viết nhận xét cho dòng này (Ctrl+Enter để lưu)...'
+                            : 'Write an inline review comment (Ctrl+Enter to save)...'
+                        }
+                        onCompositionStart={() => setIsComposingNote(true)}
+                        onCompositionEnd={() => setIsComposingNote(false)}
                         onInput={(e) => setDraftComment(e.currentTarget.value)}
                         onKeyDown={(e) => {
+                          if (e.isComposing || isComposingNote() || e.keyCode === 229 || e.key === 'Process') {
+                            return;
+                          }
                           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                             e.preventDefault();
                             addLineComment(line);
@@ -308,22 +366,22 @@ export function DiffCard(props: { patch: string; path?: string }) {
                             setActiveLineIdx(null);
                           }
                         }}
-                        class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] text-[var(--ink-primary)] outline-none"
+                        class="textarea text-[12.5px] !min-h-[56px] py-1.5"
                       />
                       <div class="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          class="omnia-btn px-2 py-0.5 text-[10.5px]"
+                          class="btn btn--ghost btn--sm"
                           onClick={() => setActiveLineIdx(null)}
                         >
-                          Cancel
+                          {isVi() ? 'Hủy' : 'Cancel'}
                         </button>
                         <button
                           type="button"
-                          class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]"
+                          class="btn btn--primary btn--sm"
                           onClick={() => addLineComment(line)}
                         >
-                          Add Comment
+                          {isVi() ? 'Lưu ghi chú' : 'Save note'}
                         </button>
                       </div>
                     </div>

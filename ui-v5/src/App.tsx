@@ -1,52 +1,60 @@
 import { Show, onCleanup, onMount } from 'solid-js';
-import { Composer } from '@/components/chat/Composer';
-import { ArtifactCanvasDrawer } from '@/components/chat/ArtifactCanvasDrawer';
-import { QuoteBtwDrawer } from '@/components/chat/QuoteBtwDrawer';
-import { Transcript } from '@/components/chat/Transcript';
 import { BrowserWorkbench } from '@/components/browser/BrowserWorkbench';
+import { Composer } from '@/components/chat/Composer';
+import { Transcript } from '@/components/chat/Transcript';
+import { SourcePreviewModal } from '@/components/common/SourcePreviewModal';
 import { IdeWorkbench } from '@/components/ide/IdeWorkbench';
+import { AuxPaneHost } from '@/components/shell/AuxPaneHost';
+import { CanvasHeader } from '@/components/shell/CanvasHeader';
 import { CommandPalette } from '@/components/shell/CommandPalette';
-import { ResearchSourceDrawer } from '@/components/shell/ResearchSourceDrawer';
 import { RewindPreviewModal } from '@/components/shell/RewindPreviewModal';
 import { SessionSidebar } from '@/components/shell/SessionSidebar';
-import { StatusBar } from '@/components/shell/StatusBar';
-import { SteerQueueDrawer } from '@/components/shell/SteerQueueDrawer';
-import { TopBar } from '@/components/shell/TopBar';
-import { SourcePreviewModal } from '@/components/common/SourcePreviewModal';
 import { AIStudioArenaView } from '@/components/workbenches/AIStudioArenaView';
 import { AtelierView } from '@/components/workbenches/AtelierView';
 import { KnowledgeExtensionsView } from '@/components/workbenches/KnowledgeExtensionsView';
 import { MissionLifecycleView } from '@/components/workbenches/MissionLifecycleView';
-import { ObservabilityView } from '@/components/workbenches/ObservabilityView';
+import { ObservatoryView } from '@/components/workbenches/ObservatoryView';
 import { OmniDriveView } from '@/components/workbenches/OmniDriveView';
+import { SettingsView } from '@/components/workbenches/SettingsView';
 import { SwarmView } from '@/components/workbenches/SwarmView';
 import {
-  activeCanvasArtifact,
   activePreviewDoc,
   applyContrastMode,
+  applyDensityMode,
   applyMotionMode,
   applyTheme,
-  canvasDrawerOpen,
+  auxPaneOpen,
+  auxPaneTab,
+  closeAuxPane,
   commandPaletteOpen,
   contrastPref,
+  densityPref,
+  globalNotice,
   hydrateStudioStartup,
   motionPref,
+  openAuxPane,
   openObservabilityTab,
   openWorkbench,
   privacyMask,
-  refineCanvasArtifact,
+  rewindPreview,
   setActivePreviewDoc,
-  setCanvasDrawerOpen,
   setCommandPaletteOpen,
+  setRewindPreview,
+  setSidebarOpen,
+  setSidebarRail,
   sidebarOpen,
+  sidebarRail,
   themePref,
   toggleContrastMode,
   togglePrivacyMask,
   toggleReducedMotion,
   topMode,
-  updateCanvasArtifactContent,
   workbenchTab,
 } from '@/state/studio';
+import type { ThemeId } from '@/types';
+
+const THEME_CYCLE: ThemeId[] = ['obsidian', 'alabaster', 'titanium', 'blueprint', 'system'];
+const WIDE_BREAKPOINT_PX = 1100;
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -68,6 +76,7 @@ function isImeComposing(e: KeyboardEvent): boolean {
 export function App() {
   onMount(() => {
     applyTheme(themePref());
+    applyDensityMode(densityPref());
     applyContrastMode(contrastPref());
     applyMotionMode(motionPref());
     void hydrateStudioStartup();
@@ -75,13 +84,75 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen());
         return;
       }
 
-      // IME-safe Alt+Shift+C (WCAG AAA High Contrast) & Alt+Shift+M (Reduced Motion)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b' && !isEditableElement(e.target)) {
+        e.preventDefault();
+        if (typeof window !== 'undefined' && window.innerWidth >= WIDE_BREAKPOINT_PX) {
+          setSidebarOpen(true);
+          setSidebarRail(!sidebarRail());
+        } else {
+          setSidebarOpen(!sidebarOpen());
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === '.') {
+        e.preventDefault();
+        if (auxPaneOpen()) {
+          closeAuxPane();
+        } else {
+          openAuxPane(auxPaneTab());
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        openWorkbench(workbenchTab() === 'settings' ? 'chat' : 'settings');
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === 'Escape') {
+        if (commandPaletteOpen()) {
+          e.preventDefault();
+          setCommandPaletteOpen(false);
+          return;
+        }
+        if (activePreviewDoc()) {
+          e.preventDefault();
+          setActivePreviewDoc(null);
+          return;
+        }
+        if (rewindPreview()) {
+          e.preventDefault();
+          setRewindPreview(null);
+          return;
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < WIDE_BREAKPOINT_PX && sidebarOpen()) {
+          e.preventDefault();
+          setSidebarOpen(false);
+          return;
+        }
+        if (workbenchTab() === 'settings' && !isEditableElement(e.target)) {
+          e.preventDefault();
+          openWorkbench('chat');
+          return;
+        }
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 't' && !commandPaletteOpen()) {
+        e.preventDefault();
+        const idx = THEME_CYCLE.indexOf(themePref());
+        applyTheme(THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]);
+        return;
+      }
+
       if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
         const lower = e.key.toLowerCase();
         if (lower === 'c') {
@@ -96,7 +167,6 @@ export function App() {
         }
       }
 
-      // IME-safe Alt+1..8 rapid workbench switching (never clashes with Ctrl/Shift or open palette)
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !commandPaletteOpen()) {
         const digit = e.key;
         if (digit === '1') {
@@ -106,32 +176,32 @@ export function App() {
         }
         if (digit === '2') {
           e.preventDefault();
-          openWorkbench('arena');
+          openWorkbench('swarm');
           return;
         }
         if (digit === '3') {
           e.preventDefault();
-          openWorkbench('atelier');
+          openObservabilityTab('router');
           return;
         }
         if (digit === '4') {
           e.preventDefault();
-          openWorkbench('omnidrive');
+          openWorkbench('knowledge');
           return;
         }
         if (digit === '5') {
           e.preventDefault();
-          openWorkbench('swarm');
+          openWorkbench('atelier');
           return;
         }
         if (digit === '6') {
           e.preventDefault();
-          openObservabilityTab('telemetry');
+          openWorkbench('arena');
           return;
         }
         if (digit === '7') {
           e.preventDefault();
-          openWorkbench('knowledge');
+          openWorkbench('omnidrive');
           return;
         }
         if (digit === '8') {
@@ -153,79 +223,122 @@ export function App() {
         togglePrivacyMask();
       }
     };
+
     window.addEventListener('keydown', onKey);
-    onCleanup(() => window.removeEventListener('keydown', onKey));
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(`(max-width: ${WIDE_BREAKPOINT_PX - 1}px)`)
+        : null;
+    if (mq?.matches) {
+      setSidebarOpen(false);
+    }
+    const onMqChange = (ev: MediaQueryListEvent) => {
+      setSidebarOpen(!ev.matches);
+    };
+    mq?.addEventListener('change', onMqChange);
+    onCleanup(() => {
+      window.removeEventListener('keydown', onKey);
+      mq?.removeEventListener('change', onMqChange);
+    });
   });
+
+  const showCanvasHeader = () => topMode() !== 'chat' || workbenchTab() === 'chat';
 
   return (
     <div
-      class="omnia-shell"
+      class="shell relative"
       data-privacy-masked={privacyMask() ? 'true' : 'false'}
       data-contrast={contrastPref()}
       data-motion={motionPref()}
+      data-density={densityPref()}
+      data-sidebar={sidebarRail() ? 'rail' : 'expanded'}
     >
-      <TopBar />
+      {/* Unified PR#1 Desktop/Tablet Sidebar (>= 768px: expanded 256px on >=1100px, rail 60px on 768..1099px or when collapsed) */}
+      <div class="hidden md:flex h-full shrink-0">
+        <SessionSidebar />
+      </div>
 
-      <main class="min-h-0 flex overflow-hidden">
-        {/* Chat Mode & Workbenches */}
-        <Show when={topMode() === 'chat'}>
-          <Show when={sidebarOpen()}>
-            <SessionSidebar />
-          </Show>
-
-          <div class="flex-1 min-w-0 flex overflow-hidden">
-            <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-              <Show when={workbenchTab() === 'chat'}>
-                <Transcript />
-                <Composer />
-              </Show>
-              <Show when={workbenchTab() === 'arena'}>
-                <AIStudioArenaView />
-              </Show>
-              <Show when={workbenchTab() === 'atelier'}>
-                <AtelierView />
-              </Show>
-              <Show when={workbenchTab() === 'omnidrive'}>
-                <OmniDriveView />
-              </Show>
-              <Show when={workbenchTab() === 'swarm'}>
-                <SwarmView />
-              </Show>
-              <Show when={workbenchTab() === 'observability' || workbenchTab() === 'benchmarks'}>
-                <ObservabilityView />
-              </Show>
-              <Show when={workbenchTab() === 'knowledge'}>
-                <KnowledgeExtensionsView />
-              </Show>
-              <Show when={workbenchTab() === 'lifecycle'}>
-                <MissionLifecycleView />
-              </Show>
-            </div>
-            <ArtifactCanvasDrawer
-              open={canvasDrawerOpen()}
-              artifact={activeCanvasArtifact()}
-              onClose={() => setCanvasDrawerOpen(false)}
-              onUpdateContent={updateCanvasArtifactContent}
-              onAskRefine={refineCanvasArtifact}
-            />
-            <QuoteBtwDrawer />
-            <SteerQueueDrawer />
-            <ResearchSourceDrawer />
+      {/* Slide-Over Sidebar Drawer (< 1100px when toggled open via mobile button, rail expand, or Ctrl+B) */}
+      <Show when={sidebarOpen()}>
+        <div class="min-[1100px]:hidden fixed inset-0 z-40 flex">
+          <div
+            class="fixed inset-0 bg-[var(--overlay)]"
+            aria-hidden="true"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <div class="relative z-10 flex h-full shadow-[var(--shadow-dialog)]">
+            <SessionSidebar forceExpanded={true} />
           </div>
+        </div>
+      </Show>
+
+      {/* Main Column */}
+      <main class="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative bg-[var(--bg)]">
+        <Show when={showCanvasHeader()}>
+          <CanvasHeader />
         </Show>
 
-        {/* IDE Mode (Trae/VS Code + Collapsible Chat & Agent Sidebar) */}
         <Show when={topMode() === 'ide'}>
           <IdeWorkbench />
         </Show>
 
-        {/* Browser Mode (Isolated CDP + Virtual Cursor + Collapsible Chat & Agent Sidebar) */}
         <Show when={topMode() === 'browser'}>
           <BrowserWorkbench />
         </Show>
+
+        <Show when={topMode() === 'chat'}>
+          <Show when={workbenchTab() === 'chat'}>
+            <div class="flex-1 min-h-0 flex overflow-hidden">
+              <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
+                <Transcript />
+                <Composer />
+              </div>
+              <AuxPaneHost />
+            </div>
+          </Show>
+          <Show when={workbenchTab() === 'arena'}>
+            <AIStudioArenaView />
+          </Show>
+          <Show when={workbenchTab() === 'atelier'}>
+            <AtelierView />
+          </Show>
+          <Show when={workbenchTab() === 'swarm'}>
+            <SwarmView />
+          </Show>
+          <Show when={workbenchTab() === 'observability' || workbenchTab() === 'benchmarks'}>
+            <ObservatoryView />
+          </Show>
+          <Show when={workbenchTab() === 'knowledge'}>
+            <KnowledgeExtensionsView />
+          </Show>
+          <Show when={workbenchTab() === 'omnidrive'}>
+            <OmniDriveView />
+          </Show>
+          <Show when={workbenchTab() === 'lifecycle'}>
+            <MissionLifecycleView />
+          </Show>
+          <Show when={workbenchTab() === 'settings'}>
+            <SettingsView />
+          </Show>
+        </Show>
+
+        {/* PR#1 Toast Notice */}
+        <Show when={globalNotice()}>
+          {(msg) => (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="global-toast"
+              class="fixed right-4 bottom-4 z-[60] flex items-center gap-2.5 max-w-[min(420px,calc(100vw-32px))] px-4 py-3 rounded-[var(--r-3)] bg-[var(--surface-pop)] text-[var(--text-1)] text-[13px] border border-[var(--line-2)] shadow-[var(--shadow-pop)] pointer-events-none"
+              style={{ animation: 'omnia-toast-in var(--dur-3) var(--ease-out) both' }}
+            >
+              <span class="dot dot--ok" aria-hidden="true" />
+              <span class="min-w-0 break-words">{msg()}</span>
+            </div>
+          )}
+        </Show>
       </main>
 
-      <StatusBar />
       <CommandPalette />
       <RewindPreviewModal />
       <SourcePreviewModal doc={activePreviewDoc()} onClose={() => setActivePreviewDoc(null)} />

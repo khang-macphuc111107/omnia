@@ -1,18 +1,16 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   Activity,
   Binary,
-  Clock,
   Cookie,
-  Database,
   Download,
   ExternalLink,
   FileCheck2,
   Film,
-  FolderTree,
   Globe,
   Layers,
   PackageCheck,
+  PanelLeft,
   Pause,
   Play,
   RefreshCw,
@@ -21,15 +19,17 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
-  Sparkles,
+  X,
   XCircle,
 } from 'lucide-solid';
 import { api } from '@/api/client';
-import { privacyMask, themePref } from '@/state/studio';
-import { downloadTextFile, maskJson, maskText } from '@/utils/privacy';
+import { StructuredPayloadView } from '@/components/common/StructuredPayloadView';
+import { langPref } from '@/i18n';
+import { privacyMask, setCommandPaletteOpen, setSidebarOpen } from '@/state/studio';
+import { downloadTextFile, maskText } from '@/utils/privacy';
 import { formatBytes } from '@/utils/stats';
 
-type DriveStudioTab = 'transfers' | 'integrity' | 'handoff' | 'protocol';
+type DriveTab = 'downloads' | 'scheduler' | 'policies' | 'bundles';
 
 interface PlannedBatchItem {
   url: string;
@@ -93,10 +93,6 @@ const MEDIA_HEX_PRESETS: Record<'fmp4' | 'pssh' | 'mpegts' | 'adts', string> = {
   adts: 'fff15080021ffcde04004c617663',
 };
 
-/**
- * Compute 128-cell proportional completion fractions from downloaded byte segments
- * matching OmniDrive Studio v3 bitmap spec.
- */
 export function compute128CellFractions(
   totalBytes: number,
   segments: Array<{ start: number; end: number; downloaded: number }>,
@@ -260,16 +256,17 @@ function formatEf2Local(urls: string[]): string {
 }
 
 export function OmniDriveView() {
-  const [studioTab, setStudioTab] = createSignal<DriveStudioTab>('transfers');
+  const vi = () => langPref() === 'vi';
+  const [activeTab, setActiveTab] = createSignal<DriveTab>('downloads');
 
-  // Tab 1: Transfers, Batch Link Planner, .EF2 & Scheduler
+  // Downloads Tab State
   const [url, setUrl] = createSignal('');
   const [streams, setStreams] = createSignal(8);
   const [pacing, setPacing] = createSignal('adaptive');
   const [jobs, setJobs] = createSignal<Array<Record<string, unknown>>>([]);
   const [selectedJobId, setSelectedJobId] = createSignal<string | null>(null);
-  const [speedSamples, setSpeedSamples] = createSignal<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
   const [crawlKind, setCrawlKind] = createSignal<'moodle' | 'youtube' | 'web'>('web');
+  const [showBatchPlanner, setShowBatchPlanner] = createSignal(false);
   const [batchInput, setBatchInput] = createSignal(
     'See [Release Pack](https://downloads.example.org/archive-[01-03].tar.gz?utm_source=digest&fbclid=demo123)\nhttps://downloads.example.org/archive-01.tar.gz?utm_medium=mirror\n<a href="https://downloads.example.org/Rust_Systems_Course_-_Ep_04.mp4?si=track">Lecture 4</a>',
   );
@@ -279,10 +276,6 @@ export function OmniDriveView() {
   const [ef2Text, setEf2Text] = createSignal('');
   const [autoGroupSeries, setAutoGroupSeries] = createSignal(true);
   const [categorizeSubfolders, setCategorizeSubfolders] = createSignal(true);
-  const [schedulerMaxConcurrent, setSchedulerMaxConcurrent] = createSignal(3);
-  const [schedulerStartUtc, setSchedulerStartUtc] = createSignal(0);
-  const [schedulerEndUtc, setSchedulerEndUtc] = createSignal(24);
-  const [schedulerState, setSchedulerState] = createSignal<Record<string, unknown> | null>(null);
   const [manifestProbeBusy, setManifestProbeBusy] = createSignal(false);
   const [manifestTracks, setManifestTracks] = createSignal<{
     kind: string;
@@ -295,7 +288,11 @@ export function OmniDriveView() {
   const [selectedAudioTrack, setSelectedAudioTrack] = createSignal('');
   const [selectedSubtitleTrack, setSelectedSubtitleTrack] = createSignal('');
 
-  // Tab 2: Pre-Flight Byte-Range, Multi-Hash, .omnijrn Journal, Smart Clip Range & Site Rules
+  // Protocol & Rules Tab State
+  const [schedulerMaxConcurrent, setSchedulerMaxConcurrent] = createSignal(3);
+  const [schedulerStartUtc, setSchedulerStartUtc] = createSignal(0);
+  const [schedulerEndUtc, setSchedulerEndUtc] = createSignal(24);
+  const [schedulerState, setSchedulerState] = createSignal<Record<string, unknown> | null>(null);
   const [probeUrlInput, setProbeUrlInput] = createSignal('https://downloads.example.org/release.bin');
   const [probeResult, setProbeResult] = createSignal<Record<string, unknown> | null>(null);
   const [verifyPath, setVerifyPath] = createSignal('');
@@ -307,7 +304,6 @@ export function OmniDriveView() {
   const [journalResult, setJournalResult] = createSignal<Record<string, unknown> | null>(null);
   const [clipStartSec, setClipStartSec] = createSignal<string>('0');
   const [clipEndSec, setClipEndSec] = createSignal<string>('45');
-  const [seriesSampleName, setSeriesSampleName] = createSignal('Rust Systems Architecture - Ep 06.mp4');
   const [hostRulePattern, setHostRulePattern] = createSignal('*.example.org');
   const [hostRuleCap, setHostRuleCap] = createSignal(8);
   const [hostRulePacing, setHostRulePacing] = createSignal('adaptive');
@@ -315,8 +311,6 @@ export function OmniDriveView() {
     { host_pattern: 'arxiv.org', max_connections_per_host: 2, default_pacing: 'polite', note: 'Academic rate guard' },
     { host_pattern: '*.example.org', max_connections_per_host: 8, default_pacing: 'adaptive', note: 'Default mirror cap' },
   ]);
-
-  // Tab 3: MANUAL_VISIBLE_BROWSER_ONLY Handoff Queue & 23-Provider Registry
   const [handoffUrl, setHandoffUrl] = createSignal('https://portal.example.org/protected-file');
   const [handoffReason, setHandoffReason] = createSignal('auth_challenge_required');
   const [handoffDetail, setHandoffDetail] = createSignal('Visible browser verification required');
@@ -324,8 +318,6 @@ export function OmniDriveView() {
   const [providerQuery, setProviderQuery] = createSignal('');
   const [providerCategory, setProviderCategory] = createSignal('');
   const [providers, setProviders] = createSignal<Array<Record<string, unknown>>>([]);
-
-  // Tab 4: Deep Protocol Diagnostics (Media Box Tree, Jaccard Schema Drift, RFC 6265 Cookie, Recommender, AIMD/BDP, FFmpeg Mux & CAS Bundles)
   const [mediaMode, setMediaMode] = createSignal<'hex' | 'path'>('hex');
   const [mediaHex, setMediaHex] = createSignal(MEDIA_HEX_PRESETS.pssh);
   const [mediaFilePath, setMediaFilePath] = createSignal('');
@@ -353,8 +345,6 @@ export function OmniDriveView() {
   const [bundleVerifyResult, setBundleVerifyResult] = createSignal<Record<string, unknown> | null>(null);
   const [inspectorPayload, setInspectorPayload] = createSignal<Record<string, unknown> | null>(null);
   const [statusMsg, setStatusMsg] = createSignal('');
-
-  let waveCanvasRef: HTMLCanvasElement | undefined;
 
   const selectedJob = createMemo(
     () => jobs().find((j) => String(j.id ?? j.job_id) === selectedJobId()) ?? jobs()[0] ?? null,
@@ -399,68 +389,6 @@ export function OmniDriveView() {
     });
   });
 
-  const seriesPreviewFolder = createMemo(() => {
-    if (!autoGroupSeries()) return '(autoGroupSeries OFF)';
-    return detectSeriesFolder(seriesSampleName()) ?? '(no episode marker detected -> General)';
-  });
-
-  const parsedDrift = createMemo(() => {
-    const r = driftResult();
-    if (!r) return null;
-    const d = (r.drift ?? r.report ?? r) as Record<string, unknown>;
-    const pairs = Array.isArray(d.pairs) ? (d.pairs as Array<Record<string, unknown>>) : [];
-    const added = Array.isArray(d.added) ? (d.added as unknown[]).map(String) : [];
-    const gone = Array.isArray(d.gone) ? (d.gone as unknown[]).map(String) : [];
-    return {
-      pairs,
-      added,
-      gone,
-      summary: String(d.summary ?? ''),
-      driftDetected: Boolean(d.drift_detected ?? d.driftDetected ?? (added.length > 0 || gone.length > 0)),
-    };
-  });
-
-  const parsedMediaReport = createMemo(() => {
-    const r = mediaTreeResult();
-    if (!r) return null;
-    const rep = (r.report ?? r.media ?? r) as Record<string, unknown>;
-    if (!rep || rep.error) return null;
-    return {
-      format: String(rep.format ?? 'unknown'),
-      bytesInspected: Number(rep.bytes_inspected ?? rep.bytesInspected ?? 0),
-      majorBrand: rep.major_brand ? String(rep.major_brand) : rep.majorBrand ? String(rep.majorBrand) : '',
-      compatibleBrands: Array.isArray(rep.compatible_brands ?? rep.compatibleBrands)
-        ? ((rep.compatible_brands ?? rep.compatibleBrands) as unknown[]).map(String)
-        : [],
-      isFragmented: Boolean(rep.is_fragmented_fmp4 ?? rep.isFragmentedFmp4),
-      hasPssh: Boolean(rep.has_pssh ?? rep.hasPssh),
-      drmDetected: Boolean(rep.drm_detected ?? rep.drmDetected),
-      isoBoxes: Array.isArray(rep.iso_boxes ?? rep.isoBoxes)
-        ? ((rep.iso_boxes ?? rep.isoBoxes) as Array<Record<string, unknown>>)
-        : [],
-      drmBoxes: Array.isArray(rep.drm_boxes ?? rep.drmBoxes)
-        ? ((rep.drm_boxes ?? rep.drmBoxes) as Array<Record<string, unknown>>)
-        : [],
-      mpegTs: (rep.mpeg_ts ?? rep.mpegTs) as Record<string, unknown> | null | undefined,
-      adts: rep.adts as Record<string, unknown> | null | undefined,
-    };
-  });
-
-  const parsedProbe = createMemo(() => {
-    const r = probeResult();
-    if (!r || r.error) return null;
-    const p = (r.probe ?? r) as Record<string, unknown>;
-    return {
-      status: p.status ?? p.http_status ?? p.httpStatus ?? null,
-      supportsRange: Boolean(p.accept_ranges ?? p.supports_ranges ?? p.supportsRange ?? p.range_supported),
-      contentLength: Number(p.content_length ?? p.contentLength ?? p.total_bytes ?? 0),
-      etag: String(p.etag ?? ''),
-      validatorStrength: String(p.validator_strength ?? p.validatorStrength ?? ''),
-      crc32c: String(p.crc32c_b64 ?? p.crc32c ?? p.x_goog_hash ?? ''),
-      filename: String(p.filename ?? p.suggested_filename ?? ''),
-    };
-  });
-
   const parsedAimd = createMemo(() => {
     const a = aimdStats();
     if (!a || a.error) return null;
@@ -476,57 +404,10 @@ export function OmniDriveView() {
     };
   });
 
-  const drawWaveOnce = () => {
-    if (!waveCanvasRef) return;
-    const ctx = waveCanvasRef.getContext('2d');
-    if (!ctx) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = waveCanvasRef.clientWidth || 320;
-    const h = waveCanvasRef.clientHeight || 112;
-    if (waveCanvasRef.width !== Math.round(w * dpr) || waveCanvasRef.height !== Math.round(h * dpr)) {
-      waveCanvasRef.width = Math.round(w * dpr);
-      waveCanvasRef.height = Math.round(h * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const cs = getComputedStyle(document.documentElement);
-    const mutedLine = cs.getPropertyValue('--border-subtle').trim() || 'rgba(142, 155, 178, 0.25)';
-    const accentLine = cs.getPropertyValue('--accent-cyan').trim() || '#38BDF8';
-
-    ctx.strokeStyle = mutedLine;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, h * 0.5);
-    ctx.lineTo(w, h * 0.5);
-    ctx.stroke();
-
-    const samples = speedSamples();
-    const maxBps = Math.max(1024 * 1024, ...samples);
-    ctx.strokeStyle = accentLine;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let i = 0; i < samples.length; i++) {
-      const x = (i / Math.max(samples.length - 1, 1)) * w;
-      const y = h - 8 - (samples[i] / maxBps) * (h - 16);
-      if (i === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        const prevX = ((i - 1) / Math.max(samples.length - 1, 1)) * w;
-        const prevY = h - 8 - (samples[i - 1] / maxBps) * (h - 16);
-        const midX = (prevX + x) / 2;
-        ctx.bezierCurveTo(midX, prevY, midX, y, x, y);
-      }
-    }
-    ctx.stroke();
-  };
-
   const refreshJobs = async () => {
     const [res, aRes] = await Promise.all([api.listDownloads(), api.getDriveAimdStats()]);
     if (res.ok && Array.isArray(res.data.jobs)) {
       setJobs(res.data.jobs);
-      const totalBps = res.data.jobs.reduce((acc, j) => acc + Number(j.speed_bps ?? j.speedBps ?? 0), 0);
-      setSpeedSamples((prev) => [...prev.slice(-47), totalBps]);
     }
     if (aRes.ok) {
       setAimdStats(aRes.data);
@@ -569,13 +450,6 @@ export function OmniDriveView() {
     }
   };
 
-  createEffect(() => {
-    speedSamples();
-    themePref();
-    studioTab();
-    drawWaveOnce();
-  });
-
   onMount(() => {
     void refreshJobs();
     void loadAimdAndScheduler();
@@ -584,12 +458,14 @@ export function OmniDriveView() {
     onCleanup(() => clearInterval(timer));
   });
 
-  const switchStudioTab = (next: DriveStudioTab) => {
-    setStudioTab(next);
-    if (next === 'integrity') void loadAimdAndScheduler();
-    if (next === 'handoff') void loadHandoffsAndProviders();
-    if (next === 'protocol') {
+  const switchTab = (next: DriveTab) => {
+    setActiveTab(next);
+    if (next === 'scheduler') {
       void loadAimdAndScheduler();
+    } else if (next === 'policies') {
+      void loadAimdAndScheduler();
+      void loadHandoffsAndProviders();
+    } else if (next === 'bundles') {
       void loadBundles();
     }
   };
@@ -704,8 +580,8 @@ export function OmniDriveView() {
     setStatusMsg(r.ok ? 'FFprobe inspected local media file' : `FFprobe (${r.error.code}): ${r.error.message}`);
   };
 
-  const handleStart = async () => {
-    const targetUrl = selectedVideoTrack().trim() || url().trim();
+  const handleStart = async (overrideUrl?: string) => {
+    const targetUrl = (overrideUrl ?? (selectedVideoTrack().trim() || url().trim())).trim();
     if (!targetUrl) return;
     const extraAudio = selectedAudioTrack().trim();
     const extraSub = selectedSubtitleTrack().trim();
@@ -727,7 +603,7 @@ export function OmniDriveView() {
         : await api.startDownload(targetUrl, streams(), pacing());
     if (res.ok) {
       setStatusMsg(`Queued job ${String(res.data.job_id ?? '')}`);
-      setUrl('');
+      if (!overrideUrl) setUrl('');
       setManifestTracks(null);
       setSelectedVideoTrack('');
       setSelectedAudioTrack('');
@@ -804,14 +680,6 @@ export function OmniDriveView() {
       return;
     }
 
-    // Fallback: backend `/api/omni-drive/batch-expand` + deterministic local deduper
-    const firstPattern = raw.split(/\r?\n/).find((l) => /\[[^\]]+-[^\]]+\]/.test(l))?.trim();
-    const expRes = firstPattern
-      ? await api.safeJson<Record<string, unknown>>('/api/omni-drive/batch-expand', {
-          method: 'POST',
-          body: JSON.stringify({ pattern: firstPattern }),
-        })
-      : null;
     setBatchItems(localPlan.items);
     setBatchKpi({
       extracted: localPlan.extracted,
@@ -819,16 +687,17 @@ export function OmniDriveView() {
       deduped: localPlan.deduped,
       folders: localPlan.folders,
     });
-    setBatchResult(
-      expRes && expRes.ok
-        ? { ...expRes.data, kpi: { extracted: localPlan.extracted, unique: localPlan.unique, deduped: localPlan.deduped, folders: localPlan.folders } }
-        : {
-            ok: true,
-            mode: 'client_dedupe_plan',
-            kpi: { extracted: localPlan.extracted, unique: localPlan.unique, deduped: localPlan.deduped, folders: localPlan.folders },
-            items: localPlan.items,
-          },
-    );
+    setBatchResult({
+      ok: true,
+      mode: 'client_dedupe_plan',
+      kpi: {
+        extracted: localPlan.extracted,
+        unique: localPlan.unique,
+        deduped: localPlan.deduped,
+        folders: localPlan.folders,
+      },
+      items: localPlan.items,
+    });
     setStatusMsg(`Planned ${localPlan.unique} unique / ${localPlan.deduped} deduped across ${localPlan.folders} folder(s)`);
   };
 
@@ -860,7 +729,7 @@ export function OmniDriveView() {
       const startRes = await api.startDownload(item.canonicalUrl, streams(), pacing());
       if (startRes.ok) queued += 1;
     }
-    setStatusMsg(`Enqueued ${queued}/${items.length} batch item(s) via /api/downloads/start`);
+    setStatusMsg(`Enqueued ${queued}/${items.length} batch item(s)`);
     await refreshJobs();
   };
 
@@ -1011,1309 +880,1292 @@ export function OmniDriveView() {
     }
   };
 
+  const activeTransfersCount = createMemo(
+    () => jobs().filter((j) => ['downloading', 'active', 'running', 'queued'].includes(String(j.status ?? '').toLowerCase())).length,
+  );
+
+  const jobStatusClass = (statusRaw: string): string => {
+    const s = statusRaw.toLowerCase();
+    if (s === 'completed' || s === 'done' || s === 'verified') return 'status status--ok';
+    if (s === 'paused' || s === 'queued' || s === 'pending') return 'status status--warn';
+    if (s === 'failed' || s === 'error' || s === 'cancelled') return 'status status--danger';
+    return 'status status--accent';
+  };
+
   return (
-    <div data-testid="omnidrive-workbench" class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Studio Sub-Tab Bar */}
-      <div class="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <Download class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
-          <span class="font-bold text-[13.5px]">OmniDrive v3.0 Protocol Studio</span>
-          <span class="omnia-badge text-[var(--status-emerald)] font-mono-num text-[10.5px]">
-            <Database class="w-3 h-3" />
-            <span>SQLite WAL</span>
-          </span>
-          <span class="omnia-badge text-[var(--ink-secondary)] font-mono-num text-[10.5px]">
-            {providers().length || 23} Providers
-          </span>
+    <div
+      data-testid="omnidrive-workbench"
+      class="h-full flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text-1)]"
+    >
+      {/* PR#1 Single 52px Topbar */}
+      <header class="topbar">
+        <div class="flex items-center gap-3 min-w-0 h-full">
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm btn--icon md:hidden shrink-0"
+            aria-label={vi() ? 'Mở thanh điều hướng' : 'Open navigation'}
+            onClick={() => setSidebarOpen(true)}
+          >
+            <PanelLeft class="w-4 h-4" />
+          </button>
+
+          <h1 class="topbar__title m-0 shrink-0">OmniDrive</h1>
+
+          <nav
+            data-testid="omnidrive-tabs"
+            class="tabs !border-b-0 h-full"
+            role="tablist"
+            aria-label={vi() ? 'Các tab OmniDrive' : 'OmniDrive Tabs'}
+          >
+            {(
+              [
+                { id: 'downloads', labelEn: 'Downloads', labelVi: 'Tải xuống' },
+                { id: 'scheduler', labelEn: 'Scheduler', labelVi: 'Lập lịch' },
+                { id: 'policies', labelEn: 'Site Policies', labelVi: 'Chính sách' },
+                { id: 'bundles', labelEn: 'Capture Bundles', labelVi: 'Gói lưu trữ' },
+              ] as const
+            ).map((t) => (
+              <button
+                type="button"
+                role="tab"
+                data-testid={`omnidrive-tab-${t.id}`}
+                class="tab !h-full"
+                aria-selected={activeTab() === t.id}
+                onClick={() => switchTab(t.id)}
+              >
+                {vi() ? t.labelVi : t.labelEn}
+              </button>
+            ))}
+          </nav>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <div data-testid="omnidrive-tabs" class="omp-segmented flex-wrap text-[11.5px]">
-            <button type="button" aria-pressed={studioTab() === 'transfers'} onClick={() => switchStudioTab('transfers')}>
-              1. Batch Planner & .EF2
-            </button>
-            <button type="button" aria-pressed={studioTab() === 'integrity'} onClick={() => switchStudioTab('integrity')}>
-              2. Probe · Hash · .omnijrn
-            </button>
-            <button type="button" aria-pressed={studioTab() === 'handoff'} onClick={() => switchStudioTab('handoff')}>
-              3. Handoff Queue & Providers
-            </button>
-            <button type="button" aria-pressed={studioTab() === 'protocol'} onClick={() => switchStudioTab('protocol')}>
-              4. Protocol Diagnostics
-            </button>
-          </div>
-          <Show when={statusMsg()}>
-            <span class="text-[11px] font-mono-num text-[var(--accent-amber)] truncate max-w-[320px]">
-              {statusMsg()}
-            </span>
-          </Show>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="chip chip--mono hidden xl:inline-flex tabular-nums">
+            cwnd:{parsedAimd()?.currentWindow ?? 0}/{parsedAimd()?.maxWindow ?? 16} · {providers().length || 23}p
+          </span>
+          <button
+            type="button"
+            onClick={() => void refreshJobs()}
+            class="btn btn--ghost btn--sm btn--icon"
+            title={vi() ? 'Làm mới tác vụ tải' : 'Refresh transfers'}
+          >
+            <RefreshCw class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm hidden md:inline-flex"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <span>{vi() ? 'Lệnh' : 'Commands'}</span>
+            <kbd class="kbd">Ctrl K</kbd>
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-        {/* TAB 1: Transfers, Bezier Wave, 128-Chunk Bitmap, Batch Link Planner, .EF2 & Scheduler */}
-        <Show when={studioTab() === 'transfers'}>
-          {/* Single Transfer Launcher */}
-          <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                placeholder="https://downloads.example.org/archive.bin (HTTP, Google Drive, Moodle, HLS .m3u8, DASH .mpd)"
-                value={url()}
-                onInput={(e) => setUrl(e.currentTarget.value)}
-                class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12px] font-mono-num outline-none"
-              />
-              <select
-                value={streams()}
-                onChange={(e) => setStreams(Number(e.currentTarget.value))}
-                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[12px]"
-              >
-                {[1, 4, 8, 12, 16, 32].map((n) => (
-                  <option value={n}>{n} streams</option>
-                ))}
-              </select>
-              <select
-                value={pacing()}
-                onChange={(e) => setPacing(e.currentTarget.value)}
-                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[12px]"
-              >
-                <option value="adaptive">Adaptive (AIMD+BDP)</option>
-                <option value="turbo">Turbo (Multi-Stream)</option>
-                <option value="polite">Polite (1 Stream)</option>
-                <option value="linear_rate_guarded">Linear Rate Guarded</option>
-              </select>
-              <button type="button" class="omnia-btn omnia-btn-primary text-[12px]" onClick={() => void handleStart()}>
-                <Play class="w-3.5 h-3.5" />
-                <span>Start Transfer</span>
-              </button>
-              <button
-                type="button"
-                data-testid="omnidrive-probe-tracks-btn"
-                disabled={manifestProbeBusy()}
-                class="omnia-btn text-[12px]"
-                title="Discover HLS (.m3u8) / DASH (.mpd) video, audio & subtitle tracks before downloading"
-                onClick={() => void handleProbeManifestTracks()}
-              >
-                <Layers class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span>{manifestProbeBusy() ? 'Probing...' : 'HLS/DASH Tracks'}</span>
-              </button>
-              <select
-                value={crawlKind()}
-                onChange={(e) => setCrawlKind(e.currentTarget.value as 'moodle' | 'youtube' | 'web')}
-                class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[12px]"
-              >
-                <option value="web">Web Crawl</option>
-                <option value="moodle">Moodle Crawl</option>
-                <option value="youtube">YouTube/Transcript</option>
-              </select>
-              <button
-                type="button"
-                class="omnia-btn text-[12px]"
-                onClick={async () => {
-                  const r = await api.crawlUrl(crawlKind(), url());
-                  setInspectorPayload(r.ok ? r.data : { error: r.error.code, message: r.error.message });
-                  setStatusMsg(r.ok ? `Crawl (${crawlKind()}) finished` : `Crawl (${r.error.code})`);
-                }}
-              >
-                <Search class="w-3.5 h-3.5" />
-                <span>Crawl</span>
-              </button>
-              <button
-                type="button"
-                data-testid="omnidrive-ffprobe-btn"
-                class="omnia-btn text-[12px]"
-                title="FFprobe local file path (automatically switches to HTTP 206 Remote Probe for http(s):// URLs)"
-                onClick={() => void handleFfprobeTarget()}
-              >
-                <Film class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
-                <span>FFprobe</span>
-              </button>
-              <button type="button" class="omnia-btn text-[12px]" title="Refresh queue" onClick={() => void refreshJobs()}>
-                <RefreshCw class="w-3.5 h-3.5" />
-              </button>
+      <Show when={statusMsg()}>
+        <div class="px-5 py-1.5 border-b border-[var(--line-1)] bg-[var(--surface-1)] flex items-center justify-between gap-2 text-[12px] text-[var(--text-2)] shrink-0">
+          <span class="truncate font-mono">{statusMsg()}</span>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm btn--icon !h-5 !w-5"
+            onClick={() => setStatusMsg('')}
+          >
+            <X class="w-3 h-3" />
+          </button>
+        </div>
+      </Show>
+
+      {/* Main Content */}
+      <div class="flex-1 min-h-0 overflow-y-auto px-6 py-6">
+        <div class="max-w-[1220px] mx-auto space-y-6 pb-12">
+          {/* PR#1 4 Summary Tiles */}
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="card card--pad space-y-1">
+              <div class="text-[12px] text-[var(--text-3)]">{vi() ? 'Đang tải / Hàng đợi' : 'Active / Queued'}</div>
+              <div class="text-[22px] font-semibold font-mono tabular-nums text-[var(--text-1)]">
+                {activeTransfersCount()} <span class="text-[13px] text-[var(--text-3)]">/ {jobs().length}</span>
+              </div>
             </div>
+            <div class="card card--pad space-y-1">
+              <div class="text-[12px] text-[var(--text-3)]">{vi() ? 'Băng thông ước tính' : 'Aggregate Bandwidth'}</div>
+              <div class="text-[22px] font-semibold font-mono tabular-nums text-[var(--accent-text)]">
+                {formatBytes(parsedAimd()?.bwBps ?? 0)}/s
+              </div>
+            </div>
+            <div class="card card--pad space-y-1">
+              <div class="text-[12px] text-[var(--text-3)]">{vi() ? 'Cửa sổ AIMD · RTT' : 'AIMD Window · RTT'}</div>
+              <div class="text-[20px] font-semibold font-mono tabular-nums text-[var(--text-1)]">
+                {parsedAimd()?.currentWindow ?? 0}/{parsedAimd()?.maxWindow ?? 16}
+                <span class="text-[12px] text-[var(--text-3)] ml-2">{(parsedAimd()?.rttMs ?? 0).toFixed(1)}ms</span>
+              </div>
+            </div>
+            <div class="card card--pad space-y-1">
+              <div class="text-[12px] text-[var(--text-3)]">{vi() ? 'Nhà cung cấp · Bàn giao' : 'Providers · Handoffs'}</div>
+              <div class="text-[22px] font-semibold font-mono tabular-nums text-[var(--text-1)]">
+                {providers().length || 23}
+                <span class="text-[13px] text-[var(--warn)] ml-2">{handoffs().length}</span>
+              </div>
+            </div>
+          </div>
 
-            {/* HLS / DASH Track Selector (when probed) */}
-            <Show when={manifestTracks()}>
-              {(mt) => (
-                <div
-                  data-testid="omnidrive-hls-dash-selector"
-                  class="p-2.5 rounded border border-[var(--border-accent)] bg-[var(--bg-canvas)] space-y-2 text-[11.5px]"
-                >
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="font-semibold text-[var(--accent-cyan)] flex items-center gap-1.5">
-                      <Layers class="w-3.5 h-3.5" />
-                      <span>{mt().kind} Track Selector (DRM Bypass: Disabled)</span>
-                    </span>
+          {/* Honest MANUAL_VISIBLE_BROWSER_ONLY Compliance Banner */}
+          <div class="banner banner--warn flex-wrap items-center justify-between gap-2 text-[12.5px]">
+            <div class="flex flex-wrap items-center gap-2 text-[var(--text-1)]">
+              <ShieldAlert class="w-4 h-4 text-[var(--warn)] shrink-0" />
+              <span class="status status--warn font-mono">MANUAL_VISIBLE_BROWSER_ONLY</span>
+              <span class="font-mono text-[11.5px] text-[var(--text-3)]">
+                autoSolvePermitted: false · DRM_SUPPORTED: false
+              </span>
+            </div>
+            <span class="text-[12px] text-[var(--text-2)]">
+              {vi()
+                ? 'Không vượt CAPTCHA / Turnstile / hCaptcha / ACL / DRM — mọi thử thách xác thực dừng an toàn về bàn giao trình duyệt.'
+                : 'Zero CAPTCHA / Turnstile / hCaptcha / ACL / DRM bypass — auth challenges fail closed to visible browser handoff.'}
+            </span>
+          </div>
+
+          {/* TAB 1: DOWNLOADS */}
+          <Show when={activeTab() === 'downloads'}>
+            <div class="space-y-6">
+              {/* Add Transfer Card */}
+              <section class="card">
+                <div class="card__header">
+                  <div class="flex items-center gap-2">
+                    <Download class="w-4 h-4 text-[var(--accent-text)]" />
+                    <h2 class="card__title m-0">{vi() ? 'Thêm tác vụ tải đa luồng' : 'Add Multi-Stream Transfer'}</h2>
+                  </div>
+                  <span class="chip chip--mono">HTTP 206 · GDrive · HLS · DASH</span>
+                </div>
+
+                <div class="card__body space-y-3.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input
+                      type="url"
+                      placeholder="https://downloads.example.org/archive.bin (HTTP 206, Google Drive, Moodle, HLS .m3u8, DASH .mpd)"
+                      value={url()}
+                      onInput={(e) => setUrl(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Enter') void handleStart();
+                      }}
+                      class="input flex-1 min-w-[240px] font-mono text-[12.5px]"
+                    />
+                    <select
+                      aria-label={vi() ? 'Số luồng' : 'Stream Count'}
+                      value={streams()}
+                      onChange={(e) => setStreams(Number(e.currentTarget.value))}
+                      class="select !w-28 text-[12.5px]"
+                    >
+                      {[1, 4, 8, 12, 16, 32].map((n) => (
+                        <option value={n}>
+                          {n} {vi() ? 'luồng' : 'streams'}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={vi() ? 'Chế độ điều tốc' : 'Pacing Mode'}
+                      value={pacing()}
+                      onChange={(e) => setPacing(e.currentTarget.value)}
+                      class="select !w-44 text-[12.5px]"
+                    >
+                      <option value="adaptive">Adaptive (AIMD)</option>
+                      <option value="turbo">Turbo</option>
+                      <option value="polite">Polite (1 Stream)</option>
+                      <option value="linear_rate_guarded">Linear Guarded</option>
+                    </select>
+                    <button type="button" onClick={() => void handleStart()} class="btn btn--primary shrink-0">
+                      <Play class="w-3.5 h-3.5" />
+                      <span>{vi() ? 'Thêm tải xuống' : 'Add Transfer'}</span>
+                    </button>
+                  </div>
+
+                  {/* Secondary Action Strip */}
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-1)]">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="omnidrive-probe-tracks-btn"
+                        disabled={manifestProbeBusy()}
+                        onClick={() => void handleProbeManifestTracks()}
+                        class="btn btn--sm"
+                      >
+                        <Layers class="w-3.5 h-3.5" />
+                        <span>{manifestProbeBusy() ? (vi() ? 'Đang dò...' : 'Probing...') : 'HLS/DASH Tracks'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="omnidrive-ffprobe-btn"
+                        onClick={() => void handleFfprobeTarget()}
+                        class="btn btn--sm"
+                      >
+                        <Film class="w-3.5 h-3.5" />
+                        <span>FFprobe / 206 Probe</span>
+                      </button>
+                      <div class="flex items-center gap-1.5">
+                        <select
+                          aria-label={vi() ? 'Loại thu thập' : 'Crawl Kind'}
+                          value={crawlKind()}
+                          onChange={(e) => setCrawlKind(e.currentTarget.value as 'moodle' | 'youtube' | 'web')}
+                          class="select !h-[var(--h-sm)] !w-28 text-[12px]"
+                        >
+                          <option value="web">Web Crawl</option>
+                          <option value="moodle">Moodle</option>
+                          <option value="youtube">Transcript</option>
+                        </select>
+                        <button
+                          type="button"
+                          class="btn btn--sm"
+                          onClick={async () => {
+                            const r = await api.crawlUrl(crawlKind(), url());
+                            setInspectorPayload(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                            setStatusMsg(r.ok ? `Crawl (${crawlKind()}) finished` : `Crawl (${r.error.code})`);
+                          }}
+                        >
+                          <Search class="w-3.5 h-3.5" />
+                          <span>{vi() ? 'Thu thập' : 'Crawl'}</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowBatchPlanner(!showBatchPlanner())}
+                        class={showBatchPlanner() ? 'btn btn--primary btn--sm' : 'btn btn--sm'}
+                      >
+                        <span>
+                          {showBatchPlanner()
+                            ? vi()
+                              ? 'Ẩn lập kế hoạch lô'
+                              : 'Hide Batch Planner'
+                            : vi()
+                              ? 'Lập kế hoạch lô & .EF2'
+                              : 'Batch Planner & .EF2'}
+                        </span>
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                      onClick={() => {
-                        setManifestTracks(null);
-                        setSelectedVideoTrack('');
-                        setSelectedAudioTrack('');
-                        setSelectedSubtitleTrack('');
-                      }}
+                      onClick={() => void refreshJobs()}
+                      class="btn btn--ghost btn--sm"
                     >
-                      Dismiss
+                      <RefreshCw class="w-3.5 h-3.5" />
+                      <span>{vi() ? 'Làm mới' : 'Refresh'}</span>
                     </button>
                   </div>
-                  <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <label class="space-y-1">
-                      <span class="text-[10.5px] font-mono-num text-[var(--ink-muted)]">Video Variant</span>
-                      <select
-                        value={selectedVideoTrack()}
-                        onChange={(e) => setSelectedVideoTrack(e.currentTarget.value)}
-                        class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px]"
-                      >
-                        <For each={mt().video}>{(v) => <option value={v.url}>{v.label}</option>}</For>
-                      </select>
-                    </label>
-                    <label class="space-y-1">
-                      <span class="text-[10.5px] font-mono-num text-[var(--ink-muted)]">Audio Track</span>
-                      <select
-                        value={selectedAudioTrack()}
-                        onChange={(e) => setSelectedAudioTrack(e.currentTarget.value)}
-                        class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px]"
-                      >
-                        <For each={mt().audio}>{(a) => <option value={a.url}>{a.label}</option>}</For>
-                      </select>
-                    </label>
-                    <label class="space-y-1">
-                      <span class="text-[10.5px] font-mono-num text-[var(--ink-muted)]">Subtitles</span>
-                      <select
-                        value={selectedSubtitleTrack()}
-                        onChange={(e) => setSelectedSubtitleTrack(e.currentTarget.value)}
-                        class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px]"
-                      >
-                        <option value="">None ({mt().subtitles.length} available)</option>
-                        <For each={mt().subtitles}>{(s) => <option value={s.url}>{s.label}</option>}</For>
-                      </select>
-                    </label>
-                  </div>
-                </div>
-              )}
-            </Show>
-          </div>
 
-          {/* Live Telemetry: Bezier Throughput Wave + Live AIMD/BDP + 128-Chunk Heatmap & Per-Stream Bars */}
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2.5 min-w-0">
-              <div class="flex items-center justify-between text-[12px]">
-                <span class="font-semibold flex items-center gap-1.5">
-                  <Activity class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                  <span>Bezier Throughput Wave &amp; Live AIMD/BDP</span>
-                </span>
-                <span class="font-mono-num text-[var(--ink-muted)]">
-                  {(speedSamples()[speedSamples().length - 1] / 1024).toFixed(1)} KiB/s
-                </span>
-              </div>
-              <canvas ref={waveCanvasRef} class="w-full h-28 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]" />
-              <div
-                data-testid="omnidrive-tab1-aimd-strip"
-                class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[10px] font-mono-num"
-              >
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">cwnd</div>
-                  <div class="font-bold text-[var(--accent-cyan)]">
-                    {parsedAimd()?.currentWindow ?? 0}/{parsedAimd()?.maxWindow ?? 16}
-                  </div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">ssthresh</div>
-                  <div class="font-bold">{parsedAimd()?.ssthresh ?? 0}</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">RTT</div>
-                  <div class="font-bold">{(parsedAimd()?.rttMs ?? 0).toFixed(1)}ms</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">Est BW</div>
-                  <div class="font-bold">{formatBytes(parsedAimd()?.bwBps ?? 0)}/s</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">BDP</div>
-                  <div class="font-bold">{formatBytes(parsedAimd()?.bdpBytes ?? 0)}</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9px] text-[var(--ink-muted)]">Backoffs</div>
-                  <div class="font-bold text-[var(--accent-amber)]">{parsedAimd()?.backoffs ?? 0}</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2 min-w-0">
-              <div class="flex items-center justify-between text-[12px] gap-2">
-                <span class="font-semibold">128-Chunk Bitmap &amp; Per-Stream Bars</span>
-                <span class="font-mono-num text-[var(--ink-muted)] truncate max-w-[220px]">
-                  {selectedJob()
-                    ? `${String(selectedJob()!.filename || selectedJob()!.id)} (${cellFractions().filter((f) => f > 0.9).length}/128)`
-                    : 'No active transfer (0/128)'}
-                </span>
-              </div>
-              <div
-                class="grid gap-1 p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
-                style={{ 'grid-template-columns': 'repeat(16, minmax(0, 1fr))' }}
-              >
-                <For each={cellFractions()}>
-                  {(frac, idx) => (
-                    <div
-                      title={`Chunk ${idx()}: ${(frac * 100).toFixed(0)}%`}
-                      class="h-2.5 rounded-[2px] border border-[var(--border-subtle)]"
-                      style={{
-                        'background-color':
-                          frac > 0.9 ? 'var(--status-emerald)' : frac > 0 ? 'var(--accent-cyan)' : 'var(--bg-panel)',
-                      }}
-                    />
-                  )}
-                </For>
-              </div>
-              <Show when={selectedSegments().length > 0}>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px] font-mono-num">
-                  <For each={selectedSegments().slice(0, 8)}>
-                    {(seg) => {
-                      const len = Math.max(1, seg.end - seg.start);
-                      const pct = Math.min(100, (seg.downloaded / len) * 100);
-                      return (
-                        <div class="p-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1">
-                          <div class="flex justify-between">
-                            <span>S{seg.idx}</span>
-                            <span>{pct.toFixed(0)}%</span>
-                          </div>
-                          <div class="w-full h-1.5 rounded bg-[var(--bg-panel)] overflow-hidden">
-                            <div class="h-full bg-[var(--status-emerald)]" style={{ width: `${pct}%` }} />
-                          </div>
+                  {/* Probed HLS / DASH Track Selector */}
+                  <Show when={manifestTracks()}>
+                    {(mt) => (
+                      <div
+                        data-testid="omnidrive-hls-dash-selector"
+                        class="p-3.5 rounded-[var(--r-2)] border border-[var(--line-2)] bg-[var(--surface-1)] space-y-2.5"
+                      >
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[13px] font-medium text-[var(--text-1)]">
+                            {mt().kind} {vi() ? 'Chọn luồng (Không vượt DRM)' : 'Track Selector (DRM Bypass: Disabled)'}
+                          </span>
+                          <button
+                            type="button"
+                            class="btn btn--ghost btn--sm"
+                            onClick={() => setManifestTracks(null)}
+                          >
+                            {vi() ? 'Đóng' : 'Dismiss'}
+                          </button>
                         </div>
-                      );
-                    }}
-                  </For>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <label class="space-y-1">
+                            <span class="text-[11.5px] text-[var(--text-2)]">{vi() ? 'Luồng Video' : 'Video Variant'}</span>
+                            <select
+                              value={selectedVideoTrack()}
+                              onChange={(e) => setSelectedVideoTrack(e.currentTarget.value)}
+                              class="select text-[12px]"
+                            >
+                              <For each={mt().video}>{(v) => <option value={v.url}>{v.label}</option>}</For>
+                            </select>
+                          </label>
+                          <label class="space-y-1">
+                            <span class="text-[11.5px] text-[var(--text-2)]">{vi() ? 'Luồng Âm thanh' : 'Audio Track'}</span>
+                            <select
+                              value={selectedAudioTrack()}
+                              onChange={(e) => setSelectedAudioTrack(e.currentTarget.value)}
+                              class="select text-[12px]"
+                            >
+                              <For each={mt().audio}>{(a) => <option value={a.url}>{a.label}</option>}</For>
+                            </select>
+                          </label>
+                          <label class="space-y-1">
+                            <span class="text-[11.5px] text-[var(--text-2)]">{vi() ? 'Phụ đề' : 'Subtitles'}</span>
+                            <select
+                              value={selectedSubtitleTrack()}
+                              onChange={(e) => setSelectedSubtitleTrack(e.currentTarget.value)}
+                              class="select text-[12px]"
+                            >
+                              <option value="">
+                                {vi() ? 'Không' : 'None'} ({mt().subtitles.length} {vi() ? 'có sẵn' : 'available'})
+                              </option>
+                              <For each={mt().subtitles}>{(s) => <option value={s.url}>{s.label}</option>}</For>
+                            </select>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
                 </div>
-              </Show>
-            </div>
-          </div>
+              </section>
 
-          {/* Batch Link Planner & Deduplicator (KPI Strip + Table + .EF2 + Scheduler) + Active Queue */}
-          <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] gap-4">
-            <div class="omnia-surface-panel rounded-lg p-3.5 space-y-3 text-[12px] min-w-0">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-semibold flex items-center gap-1.5">
-                  <Layers class="w-4 h-4 text-[var(--accent-amber)]" />
-                  <span>Batch Link Planner & Deduplicator (Markdown · HTML · Patterns · .EF2)</span>
-                </span>
-                <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                  <label class="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoGroupSeries()}
-                      onChange={(e) => setAutoGroupSeries(e.currentTarget.checked)}
-                    />
-                    <span>autoGroupSeries</span>
-                  </label>
-                  <label class="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={categorizeSubfolders()}
-                      onChange={(e) => setCategorizeSubfolders(e.currentTarget.checked)}
-                    />
-                    <span>5-Category Folders</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* KPI Strip */}
-              <div data-testid="omnidrive-batch-kpi" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Extracted</div>
-                  <div class="text-[16px] font-bold font-mono-num text-[var(--ink-primary)]">{batchKpi().extracted}</div>
-                </div>
-                <div class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Unique</div>
-                  <div class="text-[16px] font-bold font-mono-num text-[var(--status-emerald)]">{batchKpi().unique}</div>
-                </div>
-                <div class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Deduped</div>
-                  <div class="text-[16px] font-bold font-mono-num text-[var(--accent-amber)]">{batchKpi().deduped}</div>
-                </div>
-                <div class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Folders</div>
-                  <div class="text-[16px] font-bold font-mono-num text-[var(--accent-cyan)]">{batchKpi().folders}</div>
-                </div>
-              </div>
-
-              <textarea
-                rows={3}
-                value={batchInput()}
-                onInput={(e) => setBatchInput(e.currentTarget.value)}
-                placeholder="Paste mixed Markdown [text](url), HTML <a href=...>, plain URLs with utm_*/fbclid, or ranges [01-10]..."
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 text-[11.5px] font-mono-num"
-              />
-
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  data-testid="omnidrive-batch-expand-btn"
-                  class="omnia-btn omnia-btn-primary text-[11px]"
-                  onClick={() => void handlePlanBatch()}
-                >
-                  <Sparkles class="w-3.5 h-3.5" />
-                  <span>Plan & Dedupe Batch</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="omnidrive-batch-enqueue-btn"
-                  class="omnia-btn text-[11px]"
-                  disabled={batchItems().length === 0}
-                  onClick={() => void handleBatchEnqueue()}
-                >
-                  <Play class="w-3 h-3 text-[var(--status-emerald)]" />
-                  <span>Batch Enqueue ({batchItems().length})</span>
-                </button>
-                <button
-                  type="button"
-                  class="omnia-btn text-[11px]"
-                  onClick={async () => {
-                    const urls =
-                      batchItems().length > 0
-                        ? batchItems().map((i) => i.canonicalUrl)
-                        : batchInput().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-                    const r = await api.exportDriveEf2(urls);
-                    const content = r.ok
-                      ? String(r.data.ef2 ?? r.data.content ?? formatEf2Local(urls))
-                      : formatEf2Local(urls);
-                    setEf2Text(content);
-                    downloadTextFile('omnidrive-batch.ef2', content, 'text/plain;charset=utf-8');
-                    setStatusMsg(r.ok ? 'Exported .EF2 via backend' : 'Exported .EF2 locally');
-                  }}
-                >
-                  Export .EF2
-                </button>
-                <button
-                  type="button"
-                  class="omnia-btn text-[11px]"
-                  onClick={async () => {
-                    const payload = ef2Text().trim() || batchInput().trim();
-                    const r = await api.importDriveEf2(payload);
-                    setBatchResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
-                    if (r.ok && Array.isArray(r.data.entries)) {
-                      const urls = (r.data.entries as Array<Record<string, unknown>>).map((e) => String(e.url ?? '')).filter(Boolean);
-                      if (urls.length > 0) {
-                        setBatchInput(urls.join('\n'));
-                        const lp = extractLocalBatchPlan(urls.join('\n'), autoGroupSeries(), categorizeSubfolders());
-                        setBatchItems(lp.items);
-                        setBatchKpi({ extracted: lp.extracted, unique: lp.unique, deduped: lp.deduped, folders: lp.folders });
-                      }
-                    }
-                    setStatusMsg(r.ok ? 'Imported .EF2 manifest' : `EF2 import (${r.error.code})`);
-                  }}
-                >
-                  Import .EF2
-                </button>
-              </div>
-
-              <Show when={batchItems().length > 0}>
-                <div class="max-h-44 overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <table class="w-full text-left border-collapse text-[11px] font-mono-num">
-                    <thead class="bg-[var(--bg-elevated)] text-[var(--ink-muted)]">
-                      <tr>
-                        <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Provider</th>
-                        <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Folder</th>
-                        <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Canonical URL (tracking stripped)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <For each={batchItems()}>
-                        {(item) => (
-                          <tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-                            <td class="px-2 py-1 text-[var(--accent-cyan)] whitespace-nowrap">{item.provider}</td>
-                            <td class="px-2 py-1 text-[var(--accent-amber)] whitespace-nowrap">{item.folder}</td>
-                            <td class="px-2 py-1 text-[var(--ink-secondary)] break-all">
-                              {maskText(item.canonicalUrl, privacyMask())}
-                            </td>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
-                </div>
-              </Show>
-
-              {/* Scheduler Controls */}
-              <div class="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="font-semibold text-[11.5px] flex items-center gap-1.5">
-                    <Clock class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                    <span>Download Scheduler & Concurrency Window (UTC)</span>
+              {/* Active Download Table + 128-Segment Bar */}
+              <section class="card">
+                <div class="card__header">
+                  <div class="flex items-center gap-2">
+                    <h2 class="card__title m-0">
+                      {vi() ? 'Tác vụ đang chạy & hàng đợi' : 'Active & Queued Transfers'}
+                    </h2>
+                    <span class="chip chip--mono">{jobs().length}</span>
+                  </div>
+                  <span class="chip chip--mono tabular-nums">
+                    bw:{formatBytes(parsedAimd()?.bwBps ?? 0)}/s · rtt:{(parsedAimd()?.rttMs ?? 0).toFixed(1)}ms
                   </span>
-                  <div class="flex gap-1.5">
-                    <button type="button" class="omnia-btn px-2 py-0.5 text-[10.5px]" onClick={() => void loadAimdAndScheduler()}>
-                      Sync
-                    </button>
-                    <button type="button" class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]" onClick={() => void handleSaveScheduler()}>
-                      Save Schedule
-                    </button>
-                  </div>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                  <label class="flex items-center gap-1">
-                    <span class="text-[var(--ink-muted)]">Max Concurrent:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={32}
-                      value={schedulerMaxConcurrent()}
-                      onInput={(e) => setSchedulerMaxConcurrent(Number(e.currentTarget.value))}
-                      class="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-num"
-                    />
-                  </label>
-                  <label class="flex items-center gap-1">
-                    <span class="text-[var(--ink-muted)]">UTC Start:</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={23}
-                      value={schedulerStartUtc()}
-                      onInput={(e) => setSchedulerStartUtc(Number(e.currentTarget.value))}
-                      class="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-num"
-                    />
-                  </label>
-                  <label class="flex items-center gap-1">
-                    <span class="text-[var(--ink-muted)]">UTC End:</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={24}
-                      value={schedulerEndUtc()}
-                      onInput={(e) => setSchedulerEndUtc(Number(e.currentTarget.value))}
-                      class="w-14 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-num"
-                    />
-                  </label>
-                </div>
-                <Show when={schedulerState() || batchResult()}>
-                  <pre class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-28 overflow-auto whitespace-pre-wrap">
-                    {JSON.stringify(maskJson(schedulerState() ?? batchResult(), privacyMask()), null, 2)}
-                  </pre>
-                </Show>
-              </div>
-            </div>
 
-            {/* Active Download Queue */}
-            <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2.5 min-w-0">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-[12.5px]">Download Queue ({jobs().length})</span>
-                <Show when={inspectorPayload()}>
-                  <button
-                    type="button"
-                    class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                    onClick={() => setInspectorPayload(null)}
-                  >
-                    Clear Receipt
-                  </button>
-                </Show>
-              </div>
-              <Show
-                when={jobs().length > 0}
-                fallback={
-                  <div class="p-3 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11.5px] font-mono-num text-[var(--ink-muted)]">
-                    No queued transfers yet. Paste a URL above or plan a batch on the left.
+                {/* 128-Segment Bar for Selected Transfer */}
+                <div class="px-4 py-3 border-b border-[var(--line-1)] bg-[var(--surface-1)] space-y-2">
+                  <div class="flex items-center justify-between text-[12px]">
+                    <span class="text-[var(--text-2)] font-medium">
+                      {vi() ? 'Thanh tiến độ 128 phân đoạn byte-range' : 'Segment Completion Bar (128 byte-range slices)'}
+                    </span>
+                    <span class="font-mono text-[var(--text-3)] tabular-nums">
+                      {selectedJob()
+                        ? `${String(selectedJob()!.filename || selectedJob()!.id)} (${cellFractions().filter((f) => f > 0.9).length}/128)`
+                        : '0/128 segments'}
+                    </span>
                   </div>
-                }
-              >
-                <div class="space-y-2 max-h-64 overflow-y-auto">
-                  <For each={jobs()}>
-                    {(job) => {
-                      const jid = String(job.id ?? job.job_id);
-                      const sha = String(job.sha256_actual ?? job.sha256 ?? '');
-                      return (
+                  <div class="flex gap-[1px] h-2.5 rounded-[var(--r-1)] overflow-hidden bg-[var(--surface-4)] border border-[var(--line-1)]">
+                    <For each={cellFractions()}>
+                      {(frac) => (
                         <div
-                          onClick={() => setSelectedJobId(jid)}
-                          class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <div class="min-w-0 space-y-0.5">
-                            <div class="text-[12px] font-semibold truncate">
-                              {maskText(String(job.filename || job.url || jid), privacyMask())}
-                            </div>
-                            <div class="text-[11px] font-mono-num text-[var(--ink-muted)] flex flex-wrap gap-2">
-                              <span>{String(job.status || 'queued')}</span>
-                              <span>
-                                {formatBytes(Number(job.downloaded_bytes ?? 0))} /{' '}
-                                {job.total_bytes ? formatBytes(Number(job.total_bytes)) : '?'}
-                              </span>
-                              <Show when={sha}>
-                                <span class="text-[var(--status-emerald)] flex items-center gap-1">
-                                  <ShieldCheck class="w-3 h-3" />
-                                  sha256:{sha.slice(0, 10)}
-                                </span>
-                              </Show>
-                            </div>
-                          </div>
-                          <div class="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                            <button type="button" class="omnia-btn px-2 py-1 text-[11px]" onClick={() => void handlePause(jid)}>
-                              <Pause class="w-3 h-3" />
-                            </button>
-                            <button type="button" class="omnia-btn omnia-btn-danger px-2 py-1 text-[11px]" onClick={() => void handleCancel(jid)}>
-                              <XCircle class="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    }}
-                  </For>
+                          class="flex-1 h-full"
+                          style={{
+                            'background-color':
+                              frac > 0.9
+                                ? 'var(--ok)'
+                                : frac > 0
+                                  ? 'var(--accent)'
+                                  : 'transparent',
+                          }}
+                        />
+                      )}
+                    </For>
+                  </div>
                 </div>
+
+                <div class="table-wrap">
+                  <Show
+                    when={jobs().length > 0}
+                    fallback={
+                      <div class="card__body py-10 text-center text-[13px] text-[var(--text-3)]">
+                        {vi()
+                          ? 'Chưa có tác vụ tải nào. Dán URL ở trên hoặc mở Lập kế hoạch lô để bắt đầu.'
+                          : 'No transfers queued. Paste a URL above or open the Batch Planner to enqueue multi-stream jobs.'}
+                      </div>
+                    }
+                  >
+                    <table class="pr1-table">
+                      <thead>
+                        <tr>
+                          <th>{vi() ? 'Tệp / Nguồn' : 'Transfer'}</th>
+                          <th>{vi() ? 'Trạng thái' : 'Status'}</th>
+                          <th>{vi() ? 'Tiến độ' : 'Progress'}</th>
+                          <th>{vi() ? 'Dung lượng' : 'Bytes'}</th>
+                          <th>{vi() ? 'Điều khiển' : 'Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={jobs()}>
+                          {(job) => {
+                            const jid = String(job.id ?? job.job_id);
+                            const status = String(job.status ?? 'queued');
+                            const downloaded = Number(job.downloaded_bytes ?? 0);
+                            const total = Number(job.total_bytes ?? 0);
+                            const pct = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+                            const sha = String(job.sha256_actual ?? job.sha256 ?? '');
+                            const isPaused = status.toLowerCase() === 'paused';
+                            const isDone = status.toLowerCase() === 'completed';
+                            return (
+                              <tr
+                                aria-selected={selectedJobId() === jid}
+                                class="cursor-pointer"
+                                onClick={() => setSelectedJobId(jid)}
+                              >
+                                <td class="max-w-[340px]">
+                                  <div class="font-medium text-[var(--text-1)] truncate">
+                                    {maskText(String(job.filename || job.url || jid), privacyMask())}
+                                  </div>
+                                  <Show when={sha}>
+                                    <div class="text-[11px] font-mono text-[var(--ok)] inline-flex items-center gap-1 mt-0.5">
+                                      <ShieldCheck class="w-3 h-3" />
+                                      <span>sha256:{sha.slice(0, 12)}</span>
+                                    </div>
+                                  </Show>
+                                </td>
+                                <td>
+                                  <span class={jobStatusClass(status)}>{status.toUpperCase()}</span>
+                                </td>
+                                <td class="min-w-[160px]">
+                                  <div class="flex items-center gap-2">
+                                    <div class="meter flex-1">
+                                      <div
+                                        class={isDone ? 'meter__fill' : 'meter__fill meter__fill--accent'}
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                    <span class="font-mono text-[11.5px] tabular-nums text-[var(--text-2)] w-9 text-right">
+                                      {pct.toFixed(0)}%
+                                    </span>
+                                  </div>
+                                </td>
+                                <td class="font-mono text-[12px] tabular-nums text-[var(--text-2)] whitespace-nowrap">
+                                  {formatBytes(downloaded)} / {total > 0 ? formatBytes(total) : '—'}
+                                </td>
+                                <td onClick={(e) => e.stopPropagation()}>
+                                  <div class="flex items-center gap-1.5">
+                                    <Show
+                                      when={!isPaused}
+                                      fallback={
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleStart(String(job.url ?? ''))}
+                                          class="btn btn--primary btn--sm"
+                                          title={vi() ? 'Tiếp tục tải' : 'Resume transfer'}
+                                        >
+                                          <Play class="w-3 h-3" />
+                                          <span>{vi() ? 'Tiếp tục' : 'Resume'}</span>
+                                        </button>
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => void handlePause(jid)}
+                                        class="btn btn--sm"
+                                        title={vi() ? 'Tạm dừng' : 'Pause transfer'}
+                                      >
+                                        <Pause class="w-3 h-3" />
+                                        <span>{vi() ? 'Tạm dừng' : 'Pause'}</span>
+                                      </button>
+                                    </Show>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCancel(jid)}
+                                      class="btn btn--danger btn--sm"
+                                      title={vi() ? 'Hủy tải' : 'Cancel transfer'}
+                                    >
+                                      <XCircle class="w-3.5 h-3.5" />
+                                      <span>{vi() ? 'Hủy' : 'Cancel'}</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }}
+                        </For>
+                      </tbody>
+                    </table>
+                  </Show>
+                </div>
+              </section>
+
+              {/* Expandable Batch Link Planner & .EF2 */}
+              <Show when={showBatchPlanner()}>
+                <section class="card">
+                  <div class="card__header flex-wrap">
+                    <h3 class="card__title m-0">
+                      {vi()
+                        ? 'Lập kế hoạch lô & Khử trùng lặp (Markdown · HTML · Patterns · .EF2)'
+                        : 'Batch Link Planner & Deduplicator (Markdown · HTML · Patterns · .EF2)'}
+                    </h3>
+                    <div class="flex items-center gap-4 text-[12px] text-[var(--text-2)]">
+                      <label class="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          class="accent-[var(--accent)]"
+                          checked={autoGroupSeries()}
+                          onChange={(e) => setAutoGroupSeries(e.currentTarget.checked)}
+                        />
+                        <span>autoGroupSeries</span>
+                      </label>
+                      <label class="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          class="accent-[var(--accent)]"
+                          checked={categorizeSubfolders()}
+                          onChange={(e) => setCategorizeSubfolders(e.currentTarget.checked)}
+                        />
+                        <span>{vi() ? '5 nhóm thư mục' : '5-Category Folders'}</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="card__body space-y-4">
+                    <div
+                      data-testid="omnidrive-batch-kpi"
+                      class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-[12px]"
+                    >
+                      <div class="p-2.5 rounded-[var(--r-2)] bg-[var(--surface-1)] border border-[var(--line-1)]">
+                        <span class="text-[var(--text-3)]">{vi() ? 'Trích xuất' : 'Extracted'}: </span>
+                        <span class="font-semibold text-[var(--text-1)]">{batchKpi().extracted}</span>
+                      </div>
+                      <div class="p-2.5 rounded-[var(--r-2)] bg-[var(--surface-1)] border border-[var(--line-1)]">
+                        <span class="text-[var(--text-3)]">{vi() ? 'Duy nhất' : 'Unique'}: </span>
+                        <span class="font-semibold text-[var(--ok)]">{batchKpi().unique}</span>
+                      </div>
+                      <div class="p-2.5 rounded-[var(--r-2)] bg-[var(--surface-1)] border border-[var(--line-1)]">
+                        <span class="text-[var(--text-3)]">{vi() ? 'Đã lọc trùng' : 'Deduped'}: </span>
+                        <span class="font-semibold text-[var(--warn)]">{batchKpi().deduped}</span>
+                      </div>
+                      <div class="p-2.5 rounded-[var(--r-2)] bg-[var(--surface-1)] border border-[var(--line-1)]">
+                        <span class="text-[var(--text-3)]">{vi() ? 'Thư mục' : 'Folders'}: </span>
+                        <span class="font-semibold text-[var(--accent-text)]">{batchKpi().folders}</span>
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      value={batchInput()}
+                      onInput={(e) => setBatchInput(e.currentTarget.value)}
+                      placeholder="Paste mixed Markdown [text](url), HTML <a href=...>, plain URLs with utm_*/fbclid, or ranges [01-10]..."
+                      class="textarea font-mono text-[12px]"
+                    />
+
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-testid="omnidrive-batch-expand-btn"
+                        onClick={() => void handlePlanBatch()}
+                        class="btn btn--primary"
+                      >
+                        <Layers class="w-3.5 h-3.5" />
+                        <span>{vi() ? 'Phân tích & Lọc trùng' : 'Plan & Dedupe Batch'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="omnidrive-batch-enqueue-btn"
+                        disabled={batchItems().length === 0}
+                        onClick={() => void handleBatchEnqueue()}
+                        class="btn"
+                      >
+                        <Play class="w-3.5 h-3.5" />
+                        <span>
+                          {vi() ? 'Đưa vào hàng đợi' : 'Batch Enqueue'} ({batchItems().length})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={async () => {
+                          const urls =
+                            batchItems().length > 0
+                              ? batchItems().map((i) => i.canonicalUrl)
+                              : batchInput().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+                          const r = await api.exportDriveEf2(urls);
+                          const content = r.ok
+                            ? String(r.data.ef2 ?? r.data.content ?? formatEf2Local(urls))
+                            : formatEf2Local(urls);
+                          setEf2Text(content);
+                          downloadTextFile('omnidrive-batch.ef2', content, 'text/plain;charset=utf-8');
+                          setStatusMsg(r.ok ? 'Exported .EF2 via backend' : 'Exported .EF2 locally');
+                        }}
+                      >
+                        {vi() ? 'Xuất .EF2' : 'Export .EF2'}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={async () => {
+                          const payload = ef2Text().trim() || batchInput().trim();
+                          const r = await api.importDriveEf2(payload);
+                          setBatchResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                          setStatusMsg(r.ok ? 'Imported .EF2 manifest' : `EF2 import (${r.error.code})`);
+                        }}
+                      >
+                        {vi() ? 'Nhập .EF2' : 'Import .EF2'}
+                      </button>
+                    </div>
+
+                    <Show when={batchItems().length > 0}>
+                      <div class="table-wrap border border-[var(--line-1)] rounded-[var(--r-2)]">
+                        <table class="pr1-table font-mono text-[12px]">
+                          <thead>
+                            <tr>
+                              <th>Provider</th>
+                              <th>{vi() ? 'Thư mục' : 'Folder'}</th>
+                              <th>{vi() ? 'URL chuẩn hóa (đã gỡ tham số theo dõi)' : 'Canonical URL (tracking stripped)'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <For each={batchItems()}>
+                              {(item) => (
+                                <tr>
+                                  <td class="whitespace-nowrap">
+                                    <span class="chip chip--mono">{item.provider}</span>
+                                  </td>
+                                  <td class="text-[var(--text-2)] whitespace-nowrap">{item.folder}</td>
+                                  <td class="text-[var(--text-2)] break-all">
+                                    {maskText(item.canonicalUrl, privacyMask())}
+                                  </td>
+                                </tr>
+                              )}
+                            </For>
+                          </tbody>
+                        </table>
+                      </div>
+                    </Show>
+
+                    <Show when={batchResult()}>
+                      <StructuredPayloadView data={batchResult()} title={vi() ? 'Kết quả kế hoạch lô' : 'Batch Plan Receipt'} compact />
+                    </Show>
+                  </div>
+                </section>
               </Show>
 
               <Show when={inspectorPayload()}>
-                <div class="pt-2 border-t border-[var(--border-subtle)] space-y-1">
-                  <div class="text-[11px] font-semibold text-[var(--ink-muted)]">Latest Crawl / FFprobe / Mux Receipt</div>
-                  <pre class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-40 overflow-auto whitespace-pre-wrap">
-                    {JSON.stringify(maskJson(inspectorPayload(), privacyMask()), null, 2)}
-                  </pre>
-                </div>
+                <StructuredPayloadView data={inspectorPayload()} title={vi() ? 'Biên lai tải / dò luồng' : 'Transfer / Probe Receipt'} />
               </Show>
             </div>
-          </div>
-        </Show>
+          </Show>
 
-        {/* TAB 2: Pre-Flight Byte-Range, Multi-Hash, .omnijrn Journal, Smart Clip Range & Per-Host Cap */}
-        <Show when={studioTab() === 'integrity'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 text-[12px]">
-            <div class="space-y-4 min-w-0">
-              {/* Pre-Flight Byte-Range Probe */}
-              <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5">
-                <div class="font-bold text-[13px] flex items-center gap-2">
-                  <Globe class="w-4 h-4 text-[var(--accent-cyan)]" />
-                  <span>Pre-Flight Byte-Range Probe (HTTP 206 · ETag · x-goog-hash)</span>
-                </div>
-                <div class="flex gap-2">
-                  <input
-                    type="text"
-                    value={probeUrlInput()}
-                    onInput={(e) => setProbeUrlInput(e.currentTarget.value)}
-                    class="flex-1 min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-num text-[11.5px]"
-                  />
-                  <button type="button" class="omnia-btn omnia-btn-primary text-[11.5px]" onClick={() => void handleProbe()}>
-                    Probe 206
+          {/* TAB 2: SCHEDULER & AIMD + SMART CLIP */}
+          <Show when={activeTab() === 'scheduler'}>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Scheduler & Concurrency Control */}
+              <section class="card">
+                <div class="card__header">
+                  <div class="flex items-center gap-2">
+                    <Sliders class="w-4 h-4 text-[var(--accent-text)]" />
+                    <h2 class="card__title m-0">{vi() ? 'Lịch chạy & Giới hạn đồng thời' : 'Queue Scheduler & Concurrency'}</h2>
+                  </div>
+                  <button type="button" class="btn btn--ghost btn--sm" onClick={() => void loadAimdAndScheduler()}>
+                    <RefreshCw class="w-3.5 h-3.5" />
+                    <span>{vi() ? 'Đồng bộ' : 'Sync'}</span>
                   </button>
                 </div>
-
-                <Show when={parsedProbe()}>
-                  {(p) => (
-                    <div class="flex flex-wrap gap-1.5 text-[10.5px] font-mono-num">
-                      <span
-                        class="omnia-badge"
-                        classList={{
-                          'text-[var(--status-emerald)]': p().supportsRange,
-                          'text-[var(--accent-amber)]': !p().supportsRange,
-                        }}
-                      >
-                        {p().supportsRange ? 'HTTP 206 Range: READY' : 'Single-Stream Only'}
-                      </span>
-                      <span class="omnia-badge text-[var(--accent-cyan)]">
-                        Size: {p().contentLength > 0 ? formatBytes(p().contentLength) : 'Unknown'}
-                      </span>
-                      <Show when={p().etag}>
-                        <span class="omnia-badge">ETag: {p().etag.slice(0, 24)}</span>
-                      </Show>
-                      <Show when={p().crc32c}>
-                        <span class="omnia-badge text-[var(--status-emerald)]">CRC32C: {p().crc32c}</span>
-                      </Show>
-                      <span class="omnia-badge text-[var(--ink-muted)]">DRM: Unsupported (false)</span>
-                    </div>
-                  )}
-                </Show>
-
-                <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[11px] font-mono-num max-h-40 overflow-auto whitespace-pre-wrap">
-                  {JSON.stringify(
-                    maskJson(probeResult() ?? { hint: 'Inspect Accept-Ranges, Content-Length, RFC 9110 strong/weak ETag, and x-goog-hash CRC32C.' }, privacyMask()),
-                    null,
-                    2,
-                  )}
-                </pre>
-              </div>
-
-              {/* Smart Clip Range, autoGroupSeries & Per-Host Connection Cap */}
-              <div class="omnia-surface-panel rounded-lg p-4 space-y-3">
-                <div class="font-bold text-[13px] flex items-center gap-2">
-                  <Scissors class="w-4 h-4 text-[var(--accent-amber)]" />
-                  <span>Smart Clip Range · autoGroupSeries · Per-Host Connection Cap</span>
-                </div>
-
-                <div class="space-y-2 p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[11px] font-semibold text-[var(--ink-secondary)]">Smart Clip Range (FFmpeg Stream Slice / Mux)</div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                    <input
-                      type="text"
-                      placeholder="External video path (D:\\OmniaData\\...)"
-                      value={muxVideo()}
-                      onInput={(e) => setMuxVideo(e.currentTarget.value)}
-                      class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 font-mono-num"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Optional audio path..."
-                      value={muxAudio()}
-                      onInput={(e) => setMuxAudio(e.currentTarget.value)}
-                      class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 font-mono-num"
-                    />
+                <div class="card__body space-y-4">
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12px]">
+                    <label class="space-y-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Số tác vụ đồng thời tối đa' : 'Max Concurrent Jobs'}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={32}
+                        class="input font-mono tabular-nums"
+                        value={schedulerMaxConcurrent()}
+                        onInput={(e) => setSchedulerMaxConcurrent(Math.max(1, Number(e.currentTarget.value) || 1))}
+                      />
+                    </label>
+                    <label class="space-y-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Giờ bắt đầu (UTC)' : 'Window Start (UTC)'}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        class="input font-mono tabular-nums"
+                        value={schedulerStartUtc()}
+                        onInput={(e) => setSchedulerStartUtc(Math.max(0, Math.min(23, Number(e.currentTarget.value) || 0)))}
+                      />
+                    </label>
+                    <label class="space-y-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Giờ kết thúc (UTC)' : 'Window End (UTC)'}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        class="input font-mono tabular-nums"
+                        value={schedulerEndUtc()}
+                        onInput={(e) => setSchedulerEndUtc(Math.max(1, Math.min(24, Number(e.currentTarget.value) || 24)))}
+                      />
+                    </label>
                   </div>
-                  <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                    <label class="flex items-center gap-1">
-                      <span class="text-[var(--ink-muted)]">clipStartSec:</span>
+
+                  {/* AIMD Telemetry Meter */}
+                  <div class="p-3.5 rounded-[var(--r-2)] bg-[var(--surface-1)] border border-[var(--line-1)] space-y-2.5">
+                    <div class="flex items-center justify-between text-[12px]">
+                      <span class="font-medium text-[var(--text-1)]">{vi() ? 'Điều tốc thích ứng AIMD' : 'AIMD Congestion Telemetry'}</span>
+                      <span class="chip chip--accent font-mono tabular-nums">
+                        cwnd {parsedAimd()?.currentWindow ?? 0}/{parsedAimd()?.maxWindow ?? 16}
+                      </span>
+                    </div>
+                    <div class="meter">
+                      <div
+                        class="meter__fill meter__fill--accent"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(((parsedAimd()?.currentWindow ?? 0) / Math.max(1, parsedAimd()?.maxWindow ?? 16)) * 100),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px] font-mono tabular-nums text-[var(--text-2)]">
+                      <div>ssthresh: {parsedAimd()?.ssthresh ?? 0}</div>
+                      <div>RTT: {(parsedAimd()?.rttMs ?? 0).toFixed(1)}ms</div>
+                      <div>BDP: {formatBytes(parsedAimd()?.bdpBytes ?? 0)}</div>
+                      <div>Backoffs: {parsedAimd()?.backoffs ?? 0}</div>
+                    </div>
+                  </div>
+
+                  <div class="flex justify-end">
+                    <button type="button" class="btn btn--primary" onClick={() => void handleSaveScheduler()}>
+                      {vi() ? 'Lưu cấu hình lịch chạy' : 'Save Scheduler Policy'}
+                    </button>
+                  </div>
+
+                  <Show when={schedulerState()}>
+                    <StructuredPayloadView data={schedulerState()} title={vi() ? 'Trạng thái bộ lập lịch' : 'Scheduler State'} compact />
+                  </Show>
+                </div>
+              </section>
+
+              {/* Smart Clip Range & FFmpeg Mux */}
+              <section class="card self-start">
+                <div class="card__header">
+                  <div class="flex items-center gap-2">
+                    <Scissors class="w-4 h-4 text-[var(--accent-text)]" />
+                    <h2 class="card__title m-0">{vi() ? 'Cắt đoạn thông minh & Ghép luồng FFmpeg' : 'Smart Clip Range & FFmpeg Mux'}</h2>
+                  </div>
+                  <span class="chip chip--mono">FFmpeg</span>
+                </div>
+                <div class="card__body space-y-3">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label class="space-y-1 text-[12px]">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Đường dẫn Video' : 'Video Input Path'}</span>
+                      <input
+                        type="text"
+                        placeholder="D:\OmniaData\..."
+                        value={muxVideo()}
+                        onInput={(e) => setMuxVideo(e.currentTarget.value)}
+                        class="input font-mono text-[12px]"
+                      />
+                    </label>
+                    <label class="space-y-1 text-[12px]">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Đường dẫn Âm thanh (tùy chọn)' : 'Optional Audio Path'}</span>
+                      <input
+                        type="text"
+                        placeholder={vi() ? 'Đường dẫn âm thanh...' : 'Optional audio path...'}
+                        value={muxAudio()}
+                        onInput={(e) => setMuxAudio(e.currentTarget.value)}
+                        class="input font-mono text-[12px]"
+                      />
+                    </label>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-[100px_100px_1fr] gap-2.5 text-[12px]">
+                    <label class="space-y-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Bắt đầu (s)' : 'Start (s)'}</span>
                       <input
                         type="number"
                         min={0}
                         step="0.5"
                         value={clipStartSec()}
                         onInput={(e) => setClipStartSec(e.currentTarget.value)}
-                        class="w-20 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-num"
+                        class="input font-mono text-[12px]"
                       />
                     </label>
-                    <label class="flex items-center gap-1">
-                      <span class="text-[var(--ink-muted)]">clipEndSec:</span>
+                    <label class="space-y-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Kết thúc (s)' : 'End (s)'}</span>
                       <input
                         type="number"
                         min={0}
                         step="0.5"
                         value={clipEndSec()}
                         onInput={(e) => setClipEndSec(e.currentTarget.value)}
-                        class="w-20 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-0.5 font-mono-num"
+                        class="input font-mono text-[12px]"
                       />
                     </label>
-                    <input
-                      type="text"
-                      value={muxOutput()}
-                      onInput={(e) => setMuxOutput(e.currentTarget.value)}
-                      class="flex-1 min-w-[160px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-0.5 font-mono-num"
-                    />
-                    <button type="button" class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[11px]" onClick={() => void handleMux()}>
-                      Clip & Mux
-                    </button>
-                  </div>
-                </div>
-
-                <div class="space-y-2 p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="text-[11px] font-semibold flex items-center gap-1.5">
-                      <FolderTree class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span>autoGroupSeries Path-Safe Episode Folder Resolver</span>
-                    </span>
-                    <label class="flex items-center gap-1 text-[11px] cursor-pointer">
+                    <label class="space-y-1 col-span-2 sm:col-span-1">
+                      <span class="text-[var(--text-2)]">{vi() ? 'Tệp xuất ra' : 'Output Path'}</span>
                       <input
-                        type="checkbox"
-                        checked={autoGroupSeries()}
-                        onChange={(e) => setAutoGroupSeries(e.currentTarget.checked)}
+                        type="text"
+                        value={muxOutput()}
+                        onInput={(e) => setMuxOutput(e.currentTarget.value)}
+                        class="input font-mono text-[12px]"
                       />
-                      <span>Enabled</span>
                     </label>
                   </div>
-                  <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
-                    <input
-                      type="text"
-                      value={seriesSampleName()}
-                      onInput={(e) => setSeriesSampleName(e.currentTarget.value)}
-                      class="flex-1 min-w-[180px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1"
-                    />
-                    <span class="omnia-badge text-[var(--status-emerald)]">Folder: {seriesPreviewFolder()}</span>
-                  </div>
-                </div>
-
-                <div class="space-y-2 p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[11px] font-semibold flex items-center gap-1.5">
-                    <Sliders class="w-3.5 h-3.5 text-[var(--accent-amber)]" />
-                    <span>Per-Host Connection Cap (`SitePolicyRegistry`)</span>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <input
-                      type="text"
-                      placeholder="*.example.org"
-                      value={hostRulePattern()}
-                      onInput={(e) => setHostRulePattern(e.currentTarget.value)}
-                      class="flex-1 min-w-[130px] rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-2 py-1 font-mono-num"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={128}
-                      value={hostRuleCap()}
-                      onInput={(e) => setHostRuleCap(Number(e.currentTarget.value))}
-                      class="w-16 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-1 font-mono-num"
-                    />
-                    <select
-                      value={hostRulePacing()}
-                      onChange={(e) => setHostRulePacing(e.currentTarget.value)}
-                      class="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-1.5 py-1"
-                    >
-                      <option value="adaptive">adaptive</option>
-                      <option value="turbo">turbo</option>
-                      <option value="polite">polite</option>
-                      <option value="linear_rate_guarded">linear</option>
-                    </select>
-                    <button
-                      type="button"
-                      class="omnia-btn text-[11px]"
-                      onClick={() => {
-                        const pat = hostRulePattern().trim().toLowerCase();
-                        if (!pat) return;
-                        const cap = Math.max(1, Math.min(128, Number(hostRuleCap()) || 4));
-                        setSiteRules((prev) => [
-                          ...prev.filter((r) => r.host_pattern !== pat),
-                          { host_pattern: pat, max_connections_per_host: cap, default_pacing: hostRulePacing(), note: 'User cap' },
-                        ]);
-                        void handleSaveScheduler();
-                      }}
-                    >
-                      Add Cap
+                  <div class="flex justify-end">
+                    <button type="button" onClick={() => void handleMux()} class="btn btn--primary">
+                      <Scissors class="w-3.5 h-3.5" />
+                      <span>{vi() ? 'Cắt & Ghép FFmpeg' : 'Clip & Mux'}</span>
                     </button>
                   </div>
-                  <div class="flex flex-wrap gap-1.5 text-[10.5px] font-mono-num">
-                    <For each={siteRules()}>
-                      {(r) => (
-                        <span class="omnia-badge text-[var(--accent-cyan)]">
-                          {r.host_pattern}: max {r.max_connections_per_host} ({r.default_pacing})
-                        </span>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Column: Multi-Hash Integrity + .omnijrn / OMNF / PartMetaV2 Journal Inspector */}
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-3 min-w-0">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <FileCheck2 class="w-4 h-4 text-[var(--status-emerald)]" />
-                <span>Streaming Multi-Hash Integrity Verifier (SHA-256 · MD5 · CRC32C)</span>
-              </div>
-              <input
-                type="text"
-                placeholder="External file path (D:\\OmniaData\\downloads\\archive.bin)"
-                value={verifyPath()}
-                onInput={(e) => setVerifyPath(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-num text-[11.5px]"
-              />
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  placeholder="Expected SHA-256 (64 hex)"
-                  value={verifySha()}
-                  onInput={(e) => setVerifySha(e.currentTarget.value)}
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num text-[11px]"
-                />
-                <input
-                  type="text"
-                  placeholder="Expected MD5 (optional)"
-                  value={verifyMd5()}
-                  onInput={(e) => setVerifyMd5(e.currentTarget.value)}
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num text-[11px]"
-                />
-                <input
-                  type="text"
-                  placeholder="Expected CRC32C Base64"
-                  value={verifyCrc32c()}
-                  onInput={(e) => setVerifyCrc32c(e.currentTarget.value)}
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num text-[11px]"
-                />
-              </div>
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary text-[11.5px]"
-                onClick={() => void handleVerifyIntegrity()}
-              >
-                <ShieldCheck class="w-3.5 h-3.5" />
-                <span>Verify SHA-256 / MD5 / CRC32C</span>
-              </button>
-              <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[11px] font-mono-num max-h-40 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  maskJson(verifyResult() ?? { hint: 'Streams file in 64 KiB chunks computing SHA-256, MD5, and X-Goog-Hash CRC32C.' }, privacyMask()),
-                  null,
-                  2,
-                )}
-              </pre>
-
-              <div class="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-                <div class="font-bold text-[12.5px] flex items-center justify-between gap-2">
-                  <span>.omnijrn / OMNF Binary Journal & PartMetaV2 Sidecar Inspector</span>
-                  <span class="omnia-badge text-[10px] font-mono-num text-[var(--accent-cyan)]">OMNF + CRC32</span>
-                </div>
-                <div class="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="External path to .omnf, .omnijrn, or .part.meta..."
-                    value={journalPath()}
-                    onInput={(e) => setJournalPath(e.currentTarget.value)}
-                    class="flex-1 min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono-num text-[11.5px]"
-                  />
-                  <button
-                    type="button"
-                    class="omnia-btn text-[11.5px]"
-                    onClick={async () => {
-                      if (!journalPath().trim()) return;
-                      const r = await api.inspectDriveJournal(journalPath().trim());
-                      setJournalResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
-                      setStatusMsg(r.ok ? 'Inspected OMNF/PartMetaV2 journal' : `Journal (${r.error.code})`);
-                    }}
-                  >
-                    Inspect Journal
-                  </button>
-                </div>
-                <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[11px] font-mono-num max-h-48 overflow-auto whitespace-pre-wrap">
-                  {JSON.stringify(
-                    maskJson(
-                      journalResult() ?? {
-                        hint: 'Replays OMNF binary frames with CRC32 verification and PartMetaV2 completed_ranges + If-Range ETag validator strength.',
-                      },
-                      privacyMask(),
-                    ),
-                    null,
-                    2,
-                  )}
-                </pre>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        {/* TAB 3: MANUAL_VISIBLE_BROWSER_ONLY Handoff Queue & 23-Provider Registry */}
-        <Show when={studioTab() === 'handoff'}>
-          <div class="space-y-4 text-[12px]">
-            <div class="p-3 rounded-lg border border-[var(--accent-amber)] bg-[var(--accent-amber-dim)] flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-2 font-semibold text-[var(--accent-amber)]">
-                <ShieldAlert class="w-4 h-4 shrink-0" />
-                <span class="font-mono-num">MANUAL_VISIBLE_BROWSER_ONLY</span>
-                <span class="omnia-badge text-[var(--status-coral)] font-mono-num text-[10.5px]">
-                  autoSolvePermitted: false
-                </span>
-                <span class="omnia-badge text-[var(--ink-secondary)] font-mono-num text-[10.5px]">
-                  DRM_SUPPORTED: false
-                </span>
-              </div>
-              <span class="text-[11px] font-mono-num text-[var(--ink-secondary)]">
-                Zero CAPTCHA / Turnstile / hCaptcha / Altcha / ACL / DRM bypass — zero-retry fail-closed on 429/403.
-              </span>
-            </div>
-
-            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {/* Handoff Queue */}
-              <div class="omnia-surface-panel rounded-lg p-4 space-y-3 min-w-0">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-bold text-[13px]">Visible-Browser Handoff Queue ({handoffs().length})</span>
-                  <button type="button" class="omnia-btn text-[11px]" onClick={() => void loadHandoffsAndProviders()}>
-                    <RefreshCw class="w-3 h-3" />
-                    <span>Refresh</span>
-                  </button>
-                </div>
-
-                <div class="space-y-1.5">
-                  <div class="flex flex-wrap gap-1.5">
-                    <input
-                      type="text"
-                      value={handoffUrl()}
-                      onInput={(e) => setHandoffUrl(e.currentTarget.value)}
-                      placeholder="https://portal.example.org/protected"
-                      class="flex-1 min-w-[180px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono-num text-[11.5px]"
-                    />
-                    <select
-                      value={handoffReason()}
-                      onChange={(e) => setHandoffReason(e.currentTarget.value)}
-                      class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px]"
-                    >
-                      <option value="auth_challenge_required">AUTH_CHALLENGE_REQUIRED (429)</option>
-                      <option value="sign_in_required">SIGN_IN_REQUIRED (401)</option>
-                      <option value="blocked_acl_403">BLOCKED_ACL_403 (403)</option>
-                      <option value="drm_unsupported">DRM_UNSUPPORTED (Refusal)</option>
-                    </select>
-                  </div>
-                  <div class="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={handoffDetail()}
-                      onInput={(e) => setHandoffDetail(e.currentTarget.value)}
-                      placeholder="Human handoff note..."
-                      class="flex-1 min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px]"
-                    />
-                    <button
-                      type="button"
-                      data-testid="create-handoff-btn"
-                      class="omnia-btn omnia-btn-primary text-[11px]"
-                      onClick={async () => {
-                        const r = await api.safeJson<Record<string, unknown>>('/api/omni-drive/handoffs/create', {
-                          method: 'POST',
-                          body: JSON.stringify({
-                            url: handoffUrl().trim(),
-                            reason: handoffReason(),
-                            detail: handoffDetail().trim(),
-                          }),
-                        });
-                        setStatusMsg(r.ok ? 'Created MANUAL_VISIBLE_BROWSER_ONLY ticket' : `Handoff (${r.error.code})`);
-                        await loadHandoffsAndProviders();
-                      }}
-                    >
-                      Create Ticket
-                    </button>
-                  </div>
-                </div>
-
-                <div class="space-y-2 max-h-80 overflow-y-auto">
-                  <Show
-                    when={handoffs().length > 0}
-                    fallback={
-                      <div class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11.5px] font-mono-num text-[var(--ink-muted)]">
-                        No pending visible-browser handoffs. When a host returns HTTP 401/403/429 or a human challenge, a secret-free ticket appears here.
-                      </div>
-                    }
-                  >
-                    <For each={handoffs()}>
-                      {(h) => {
-                        const tid = String(h.ticket_id ?? h.ticketId ?? h.id ?? '');
-                        const targetUrl = String(h.sanitized_url ?? h.sanitizedUrl ?? h.url ?? '');
-                        const execMode = String(h.execution_mode ?? h.executionMode ?? 'MANUAL_VISIBLE_BROWSER_ONLY');
-                        return (
-                          <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1.5">
-                            <div class="flex flex-wrap items-center justify-between gap-1.5">
-                              <span class="font-mono-num font-bold text-[var(--accent-amber)] truncate max-w-[180px]">
-                                {tid}
-                              </span>
-                              <div class="flex flex-wrap gap-1">
-                                <span class="omnia-badge text-[9.5px] font-mono-num text-[var(--accent-amber)]">
-                                  {execMode}
-                                </span>
-                                <span class="omnia-badge text-[9.5px] font-mono-num text-[var(--status-coral)]">
-                                  autoSolvePermitted: false
-                                </span>
-                                <span class="omnia-badge text-[9.5px] font-mono-num">
-                                  {String(h.status ?? 'pending_user_action')}
-                                </span>
-                              </div>
-                            </div>
-                            <div class="text-[11px] font-mono-num text-[var(--ink-secondary)] break-all">
-                              {maskText(targetUrl, privacyMask())}
-                            </div>
-                            <Show when={h.guidance}>
-                              <div class="text-[11px] text-[var(--ink-muted)]">{String(h.guidance)}</div>
-                            </Show>
-                            <div class="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                                onClick={async () => {
-                                  const r = await api.actDriveHandoff('open', tid);
-                                  setStatusMsg(r.ok ? `Opened visible browser for ${tid}` : `Open (${r.error.code})`);
-                                  await loadHandoffsAndProviders();
-                                }}
-                              >
-                                <ExternalLink class="w-3 h-3" />
-                                <span>Open Visible Browser</span>
-                              </button>
-                              <button
-                                type="button"
-                                class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[10.5px]"
-                                onClick={async () => {
-                                  const r = await api.actDriveHandoff('resolve', tid);
-                                  setStatusMsg(r.ok ? `Resolved ${tid}` : `Resolve (${r.error.code})`);
-                                  await loadHandoffsAndProviders();
-                                }}
-                              >
-                                Resolve
-                              </button>
-                              <button
-                                type="button"
-                                class="omnia-btn omnia-btn-danger px-2 py-0.5 text-[10.5px]"
-                                onClick={async () => {
-                                  const r = await api.actDriveHandoff('cancel', tid);
-                                  setStatusMsg(r.ok ? `Cancelled ${tid}` : `Cancel (${r.error.code})`);
-                                  await loadHandoffsAndProviders();
-                                }}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    </For>
+                  <Show when={inspectorPayload()}>
+                    <StructuredPayloadView data={inspectorPayload()} title={vi() ? 'Kết quả FFmpeg / Dò luồng' : 'FFmpeg / Probe Output'} compact />
                   </Show>
                 </div>
-              </div>
-
-              {/* Searchable 23-Provider Registry */}
-              <div class="omnia-surface-panel rounded-lg p-4 space-y-3 min-w-0">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="font-bold text-[13px]">
-                    Searchable 23-Provider Registry ({filteredProviders().length}/{providers().length})
-                  </span>
-                  <span class="omnia-badge text-[10px] font-mono-num text-[var(--status-emerald)]">10 Categories</span>
-                </div>
-                <div class="flex flex-wrap gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Filter 23 providers (Google Drive, GitHub, Moodle, HLS, HuggingFace, S3...)"
-                    value={providerQuery()}
-                    onInput={(e) => setProviderQuery(e.currentTarget.value)}
-                    class="flex-1 min-w-[160px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px]"
-                  />
-                  <select
-                    value={providerCategory()}
-                    onChange={(e) => setProviderCategory(e.currentTarget.value)}
-                    class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px]"
-                  >
-                    <For each={PROVIDER_CATEGORIES}>
-                      {(c) => <option value={c.value}>{c.label}</option>}
-                    </For>
-                  </select>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto">
-                  <For each={filteredProviders()}>
-                    {(p) => {
-                      const patterns = Array.isArray(p.host_patterns)
-                        ? (p.host_patterns as unknown[]).map(String)
-                        : Array.isArray(p.domains)
-                          ? (p.domains as unknown[]).map(String)
-                          : [];
-                      const supportsRanges = Boolean(p.supports_ranges ?? p.supportsRanges);
-                      return (
-                        <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1 text-[11px] min-w-0">
-                          <div class="flex items-center justify-between gap-1">
-                            <span class="font-semibold text-[var(--accent-cyan)] truncate">{String(p.name ?? p.id)}</span>
-                            <span class="omnia-badge text-[9.5px] font-mono-num shrink-0">{String(p.category ?? 'direct_http')}</span>
-                          </div>
-                          <div class="text-[10.5px] font-mono-num text-[var(--ink-muted)] truncate">
-                            {patterns.join(', ') || '*'}
-                          </div>
-                          <div class="flex flex-wrap gap-1 text-[9.5px] font-mono-num">
-                            <span
-                              class="omnia-badge"
-                              classList={{
-                                'text-[var(--status-emerald)]': supportsRanges,
-                                'text-[var(--ink-muted)]': !supportsRanges,
-                              }}
-                            >
-                              {supportsRanges ? '206 Range' : 'Sequential'}
-                            </span>
-                            <span class="omnia-badge">
-                              {Number(p.default_streams ?? p.defaultStreams ?? 1)} streams · {String(p.pacing_mode ?? p.pacingMode ?? 'adaptive')}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    }}
-                  </For>
-                </div>
-              </div>
+              </section>
             </div>
-          </div>
-        </Show>
+          </Show>
 
-        {/* TAB 4: Deep Protocol Diagnostics */}
-        <Show when={studioTab() === 'protocol'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 text-[12px]">
-            {/* 1. Binary Media Box Tree Inspector */}
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 min-w-0">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-bold text-[13px] flex items-center gap-1.5">
-                  <Binary class="w-4 h-4 text-[var(--accent-cyan)]" />
-                  <span>Binary Media Box Tree (ISO-BMFF · MPEG-TS · ADTS)</span>
-                </span>
-                <div class="flex flex-wrap gap-1">
-                  <button
-                    type="button"
-                    class="omnia-btn px-2 py-0.5 text-[10px]"
-                    onClick={() => setMediaMode(mediaMode() === 'hex' ? 'path' : 'hex')}
-                  >
-                    Mode: {mediaMode().toUpperCase()}
-                  </button>
-                  <Show when={mediaMode() === 'hex'}>
-                    {(['fmp4', 'pssh', 'mpegts', 'adts'] as const).map((preset) => (
+          {/* TAB 3: SITE POLICIES (HOST CAPS, HANDOFFS, 23 PROVIDERS, 206 PROBE, COOKIES, STRATEGY) */}
+          <Show when={activeTab() === 'policies'}>
+            <div class="space-y-6">
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Per-Host Connection Caps */}
+                <section class="card">
+                  <div class="card__header">
+                    <h2 class="card__title m-0">{vi() ? 'Giới hạn kết nối theo tên miền' : 'Per-Host Connection Caps'}</h2>
+                    <span class="chip chip--mono">{siteRules().length}</span>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="*.example.org"
+                        value={hostRulePattern()}
+                        onInput={(e) => setHostRulePattern(e.currentTarget.value)}
+                        class="input flex-1 min-w-[140px] font-mono text-[12px]"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={128}
+                        aria-label="Max connections per host"
+                        value={hostRuleCap()}
+                        onInput={(e) => setHostRuleCap(Number(e.currentTarget.value))}
+                        class="input !w-20 font-mono text-[12px]"
+                      />
+                      <select
+                        aria-label="Host Rule Pacing"
+                        value={hostRulePacing()}
+                        onChange={(e) => setHostRulePacing(e.currentTarget.value)}
+                        class="select !w-32 text-[12px]"
+                      >
+                        <option value="adaptive">adaptive</option>
+                        <option value="turbo">turbo</option>
+                        <option value="polite">polite</option>
+                        <option value="linear_rate_guarded">linear</option>
+                      </select>
                       <button
                         type="button"
-                        class="omnia-btn px-2 py-0.5 text-[10px] uppercase"
-                        onClick={() => setMediaHex(MEDIA_HEX_PRESETS[preset])}
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </Show>
-                </div>
-              </div>
-
-              <Show
-                when={mediaMode() === 'hex'}
-                fallback={
-                  <input
-                    type="text"
-                    value={mediaFilePath()}
-                    onInput={(e) => setMediaFilePath(e.currentTarget.value)}
-                    placeholder="External path (D:\\OmniaData\\downloads\\sample.mp4)"
-                    class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-num text-[11px]"
-                  />
-                }
-              >
-                <textarea
-                  rows={2}
-                  value={mediaHex()}
-                  onInput={(e) => setMediaHex(e.currentTarget.value)}
-                  class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 font-mono-num text-[11px]"
-                />
-              </Show>
-
-              <button
-                type="button"
-                data-testid="inspect-media-box-btn"
-                class="omnia-btn omnia-btn-primary text-[11.5px]"
-                onClick={() => void handleInspectMedia()}
-              >
-                Inspect Binary Media Boxes
-              </button>
-
-              <Show when={parsedMediaReport()}>
-                {(rep) => (
-                  <div class="space-y-2 p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] font-mono-num text-[11px]">
-                    <div class="flex flex-wrap gap-1.5">
-                      <span class="omnia-badge text-[var(--accent-cyan)]">Format: {rep().format}</span>
-                      <span class="omnia-badge">Bytes: {rep().bytesInspected}</span>
-                      <Show when={rep().majorBrand}>
-                        <span class="omnia-badge">Brand: {rep().majorBrand}</span>
-                      </Show>
-                      <Show when={rep().hasPssh || rep().drmDetected}>
-                        <span class="omnia-badge text-[var(--status-coral)]">
-                          READ-ONLY pssh/DRM DETECTED (drm_supported: false)
-                        </span>
-                      </Show>
-                      <Show when={!rep().hasPssh && !rep().drmDetected}>
-                        <span class="omnia-badge text-[var(--status-emerald)]">No pssh/DRM · drm_supported: false</span>
-                      </Show>
-                    </div>
-                    <Show when={rep().isoBoxes.length > 0}>
-                      <div class="space-y-1 max-h-32 overflow-y-auto">
-                        <For each={rep().isoBoxes}>
-                          {(box) => (
-                            <div
-                              class="flex items-center justify-between px-2 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)]"
-                              style={{ 'margin-left': `${Math.min(Number(box.depth ?? 0), 4) * 12}px` }}
-                            >
-                              <span
-                                class="font-bold"
-                                classList={{
-                                  'text-[var(--status-coral)]': String(box.box_type ?? box.boxType) === 'pssh',
-                                  'text-[var(--accent-cyan)]': String(box.box_type ?? box.boxType) !== 'pssh',
-                                }}
-                              >
-                                [{String(box.box_type ?? box.boxType)}]
-                              </span>
-                              <span class="text-[var(--ink-muted)]">
-                                @{Number(box.offset ?? 0)} · {Number(box.size ?? 0)} B
-                              </span>
-                            </div>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                )}
-              </Show>
-
-              <pre class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-32 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  mediaTreeResult() ?? { hint: 'Inspect ISO-BMFF ftyp/moov/moof/mdat + read-only pssh flag, MPEG-TS 0x47 PIDs, or ADTS 0xFFF sync.' },
-                  null,
-                  2,
-                )}
-              </pre>
-            </div>
-
-            {/* 2. 3-Gram Jaccard Schema Drift Diff Table */}
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 min-w-0">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-bold text-[13px] flex items-center gap-1.5">
-                  <Sparkles class="w-4 h-4 text-[var(--accent-amber)]" />
-                  <span>3-Gram Jaccard Schema Drift Diff Table</span>
-                </span>
-                <label class="flex items-center gap-1.5 text-[11px] font-mono-num">
-                  <span class="text-[var(--ink-muted)]">Threshold:</span>
-                  <input
-                    type="number"
-                    min={0.3}
-                    max={0.95}
-                    step={0.05}
-                    value={driftThreshold()}
-                    onInput={(e) => setDriftThreshold(Number(e.currentTarget.value))}
-                    class="w-16 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5"
-                  />
-                </label>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <textarea
-                  rows={2}
-                  value={driftBefore()}
-                  onInput={(e) => setDriftBefore(e.currentTarget.value)}
-                  placeholder="Baseline JSON/HTML/text schema..."
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 font-mono-num text-[11px]"
-                />
-                <textarea
-                  rows={2}
-                  value={driftAfter()}
-                  onInput={(e) => setDriftAfter(e.currentTarget.value)}
-                  placeholder="Observed JSON/HTML/text schema..."
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 font-mono-num text-[11px]"
-                />
-              </div>
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary text-[11.5px]"
-                onClick={() => void handleDriftCompare()}
-              >
-                Compare 3-Gram Jaccard Drift
-              </button>
-
-              <Show when={parsedDrift()}>
-                {(dr) => (
-                  <div class="space-y-2">
-                    <div class="flex flex-wrap gap-1.5 text-[10.5px] font-mono-num">
-                      <span
-                        class="omnia-badge"
-                        classList={{
-                          'text-[var(--accent-amber)]': dr().driftDetected,
-                          'text-[var(--status-emerald)]': !dr().driftDetected,
+                        class="btn btn--primary"
+                        onClick={() => {
+                          const pat = hostRulePattern().trim().toLowerCase();
+                          if (!pat) return;
+                          const cap = Math.max(1, Math.min(128, Number(hostRuleCap()) || 4));
+                          setSiteRules((prev) => [
+                            ...prev.filter((r) => r.host_pattern !== pat),
+                            { host_pattern: pat, max_connections_per_host: cap, default_pacing: hostRulePacing(), note: 'User cap' },
+                          ]);
+                          void handleSaveScheduler();
                         }}
                       >
-                        {dr().driftDetected ? 'DRIFT DETECTED' : 'CONFORMANT'}
-                      </span>
-                      <For each={dr().added}>
-                        {(a) => <span class="omnia-badge text-[var(--status-emerald)]">+ {a}</span>}
-                      </For>
-                      <For each={dr().gone}>
-                        {(g) => <span class="omnia-badge text-[var(--status-coral)]">- {g}</span>}
-                      </For>
+                        {vi() ? 'Lưu luật' : 'Save Rule'}
+                      </button>
                     </div>
-                    <Show when={dr().pairs.length > 0}>
-                      <div class="max-h-32 overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                        <table class="w-full text-left border-collapse text-[10.5px] font-mono-num">
-                          <thead class="bg-[var(--bg-elevated)] text-[var(--ink-muted)]">
+
+                    <div class="table-wrap border border-[var(--line-1)] rounded-[var(--r-2)]">
+                      <table class="pr1-table font-mono text-[12px]">
+                        <thead>
+                          <tr>
+                            <th>{vi() ? 'Mẫu tên miền' : 'Host Pattern'}</th>
+                            <th>{vi() ? 'Giới hạn' : 'Cap'}</th>
+                            <th>{vi() ? 'Điều tốc' : 'Pacing'}</th>
+                            <th>{vi() ? 'Ghi chú' : 'Note'}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={siteRules()}>
+                            {(r) => (
+                              <tr>
+                                <td class="text-[var(--text-1)] font-medium">{r.host_pattern}</td>
+                                <td>
+                                  <span class="chip chip--accent">{r.max_connections_per_host} conns</span>
+                                </td>
+                                <td class="text-[var(--text-2)]">{r.default_pacing}</td>
+                                <td class="font-sans text-[var(--text-3)]">{r.note}</td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Visible-Browser Handoff Queue */}
+                <section class="card">
+                  <div class="card__header">
+                    <div class="flex items-center gap-2">
+                      <h2 class="card__title m-0">{vi() ? 'Hàng đợi bàn giao trình duyệt' : 'Visible-Browser Handoff Queue'}</h2>
+                      <span class="status status--warn font-mono">{handoffs().length}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadHandoffsAndProviders()}
+                      class="btn btn--ghost btn--sm"
+                    >
+                      <RefreshCw class="w-3.5 h-3.5" />
+                      <span>{vi() ? 'Làm mới' : 'Refresh'}</span>
+                    </button>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-2">
+                      <input
+                        type="text"
+                        value={handoffUrl()}
+                        onInput={(e) => setHandoffUrl(e.currentTarget.value)}
+                        placeholder="https://portal.example.org/protected"
+                        class="input font-mono text-[12px]"
+                      />
+                      <select
+                        aria-label="Handoff Reason"
+                        value={handoffReason()}
+                        onChange={(e) => setHandoffReason(e.currentTarget.value)}
+                        class="select text-[12px]"
+                      >
+                        <option value="auth_challenge_required">AUTH_CHALLENGE (429)</option>
+                        <option value="sign_in_required">SIGN_IN (401)</option>
+                        <option value="blocked_acl_403">BLOCKED_ACL (403)</option>
+                        <option value="drm_unsupported">DRM_UNSUPPORTED</option>
+                      </select>
+                    </div>
+                    <div class="flex gap-2">
+                      <input
+                        type="text"
+                        value={handoffDetail()}
+                        onInput={(e) => setHandoffDetail(e.currentTarget.value)}
+                        placeholder={vi() ? 'Ghi chú bàn giao thủ công...' : 'Human handoff note...'}
+                        class="input flex-1 text-[12.5px]"
+                      />
+                      <button
+                        type="button"
+                        data-testid="create-handoff-btn"
+                        class="btn btn--primary shrink-0"
+                        onClick={async () => {
+                          const r = await api.safeJson<Record<string, unknown>>('/api/omni-drive/handoffs/create', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              url: handoffUrl().trim(),
+                              reason: handoffReason(),
+                              detail: handoffDetail().trim(),
+                            }),
+                          });
+                          setStatusMsg(r.ok ? 'Created MANUAL_VISIBLE_BROWSER_ONLY ticket' : `Handoff (${r.error.code})`);
+                          await loadHandoffsAndProviders();
+                        }}
+                      >
+                        {vi() ? 'Tạo phiếu' : 'Create Ticket'}
+                      </button>
+                    </div>
+
+                    <div class="divide-y divide-[var(--line-1)] border-t border-[var(--line-1)] max-h-60 overflow-y-auto">
+                      <Show
+                        when={handoffs().length > 0}
+                        fallback={
+                          <div class="py-4 text-[12.5px] text-[var(--text-3)]">
+                            {vi() ? 'Không có phiếu bàn giao trình duyệt nào đang chờ.' : 'No pending visible-browser handoffs.'}
+                          </div>
+                        }
+                      >
+                        <For each={handoffs()}>
+                          {(h) => {
+                            const tid = String(h.ticket_id ?? h.ticketId ?? h.id ?? '');
+                            const targetUrl = String(h.sanitized_url ?? h.sanitizedUrl ?? h.url ?? '');
+                            return (
+                              <div class="py-3 space-y-1.5 text-[12.5px]">
+                                <div class="flex items-center justify-between gap-2 font-mono">
+                                  <span class="font-medium text-[var(--text-1)]">{tid}</span>
+                                  <span class="status status--warn">
+                                    {String(h.status ?? 'pending').toUpperCase()}
+                                  </span>
+                                </div>
+                                <div class="font-mono text-[11.5px] text-[var(--text-2)] break-all">
+                                  {maskText(targetUrl, privacyMask())}
+                                </div>
+                                <div class="flex items-center gap-1.5 pt-1">
+                                  <button
+                                    type="button"
+                                    class="btn btn--sm"
+                                    onClick={async () => {
+                                      await api.actDriveHandoff('open', tid);
+                                      await loadHandoffsAndProviders();
+                                    }}
+                                  >
+                                    <ExternalLink class="w-3 h-3" />
+                                    <span>{vi() ? 'Mở trình duyệt' : 'Open Browser'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn btn--primary btn--sm"
+                                    onClick={async () => {
+                                      await api.actDriveHandoff('resolve', tid);
+                                      await loadHandoffsAndProviders();
+                                    }}
+                                  >
+                                    {vi() ? 'Hoàn tất' : 'Resolve'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn btn--danger btn--sm"
+                                    onClick={async () => {
+                                      await api.actDriveHandoff('cancel', tid);
+                                      await loadHandoffsAndProviders();
+                                    }}
+                                  >
+                                    {vi() ? 'Hủy' : 'Cancel'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              {/* 23-Provider Registry */}
+              <section class="card">
+                <div class="card__header flex-wrap">
+                  <div class="flex items-center gap-2">
+                    <Globe class="w-4 h-4 text-[var(--accent-text)]" />
+                    <h2 class="card__title m-0">
+                      {vi() ? 'Danh mục 23 nhà cung cấp' : '23-Provider Registry'}
+                    </h2>
+                    <span class="chip chip--mono">
+                      {filteredProviders().length}/{providers().length}
+                    </span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input
+                      type="search"
+                      placeholder={vi() ? 'Lọc nhà cung cấp...' : 'Filter providers (Google Drive, GitHub, Moodle, HLS, S3...)'}
+                      value={providerQuery()}
+                      onInput={(e) => setProviderQuery(e.currentTarget.value)}
+                      class="input !h-[var(--h-sm)] !w-64 text-[12px]"
+                    />
+                    <select
+                      aria-label="Provider Category"
+                      value={providerCategory()}
+                      onChange={(e) => setProviderCategory(e.currentTarget.value)}
+                      class="select !h-[var(--h-sm)] !w-44 text-[12px]"
+                    >
+                      <For each={PROVIDER_CATEGORIES}>{(c) => <option value={c.value}>{c.label}</option>}</For>
+                    </select>
+                  </div>
+                </div>
+                <div class="table-wrap max-h-72 overflow-y-auto">
+                  <table class="pr1-table">
+                    <thead>
+                      <tr>
+                        <th>{vi() ? 'Nhà cung cấp' : 'Provider'}</th>
+                        <th>{vi() ? 'Danh mục' : 'Category'}</th>
+                        <th>{vi() ? 'Chế độ tải' : 'Transport'}</th>
+                        <th>{vi() ? 'Luồng mặc định' : 'Default Streams'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <For each={filteredProviders()}>
+                        {(p) => {
+                          const supportsRanges = Boolean(p.supports_ranges ?? p.supportsRanges);
+                          return (
                             <tr>
-                              <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Before</th>
-                              <th class="px-2 py-1 border-b border-[var(--border-subtle)]">After</th>
-                              <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Verdict</th>
-                              <th class="px-2 py-1 border-b border-[var(--border-subtle)]">Jaccard</th>
+                              <td class="font-medium text-[var(--text-1)]">{String(p.name ?? p.id)}</td>
+                              <td>
+                                <span class="chip chip--mono">{String(p.category ?? 'direct_http')}</span>
+                              </td>
+                              <td>
+                                <span class={supportsRanges ? 'status status--ok' : 'status'}>
+                                  {supportsRanges ? '206 Range' : 'Sequential'}
+                                </span>
+                              </td>
+                              <td class="font-mono tabular-nums text-[var(--text-2)]">
+                                {Number(p.default_streams ?? p.defaultStreams ?? 1)} {vi() ? 'luồng' : 'streams'}
+                              </td>
+                            </tr>
+                          );
+                        }}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Pre-Flight HTTP 206 Probe + RFC 6265 Cookie Scope + Strategy Recommender */}
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section class="card">
+                  <div class="card__header">
+                    <h2 class="card__title m-0">{vi() ? 'Kiểm tra trước HTTP 206 & Chiến lược' : 'Pre-Flight HTTP 206 Probe & Strategy'}</h2>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <div class="flex gap-2">
+                      <input
+                        type="text"
+                        value={probeUrlInput()}
+                        onInput={(e) => setProbeUrlInput(e.currentTarget.value)}
+                        class="input flex-1 font-mono text-[12px]"
+                      />
+                      <button type="button" onClick={() => void handleProbe()} class="btn btn--primary shrink-0">
+                        Probe 206
+                      </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-2)] pt-1">
+                      <label class="inline-flex items-center gap-1.5">
+                        <span>Size (MiB)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          class="input !h-[var(--h-sm)] !w-20 font-mono"
+                          value={recSizeMb()}
+                          onInput={(e) => setRecSizeMb(Math.max(1, Number(e.currentTarget.value) || 1))}
+                        />
+                      </label>
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" class="accent-[var(--accent)]" checked={recRange()} onChange={(e) => setRecRange(e.currentTarget.checked)} />
+                        <span>206 Range</span>
+                      </label>
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" class="accent-[var(--accent)]" checked={recEtag()} onChange={(e) => setRecEtag(e.currentTarget.checked)} />
+                        <span>Strong ETag</span>
+                      </label>
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" class="accent-[var(--accent)]" checked={recAuth()} onChange={(e) => setRecAuth(e.currentTarget.checked)} />
+                        <span>Auth</span>
+                      </label>
+                      <button
+                        type="button"
+                        class="btn btn--sm ml-auto"
+                        onClick={async () => {
+                          const r = await api.recommendDriveStrategy({
+                            url: probeUrlInput().trim(),
+                            fileSizeBytes: recSizeMb() * 1024 * 1024,
+                            supportsRange: recRange(),
+                            hasStrongEtag: recEtag(),
+                            requiresAuth: recAuth(),
+                          });
+                          setRecResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                        }}
+                      >
+                        {vi() ? 'Đề xuất chiến lược' : 'Recommend Strategy'}
+                      </button>
+                    </div>
+                    <StructuredPayloadView
+                      data={
+                        recResult() ??
+                        probeResult() ?? {
+                          url: probeUrlInput(),
+                          checks: ['Accept-Ranges', 'Content-Length', 'ETag validator strength', 'x-goog-hash CRC32C'],
+                        }
+                      }
+                      title={vi() ? 'Kết quả dò 206 / Chiến lược' : 'Pre-Flight Probe / Strategy Result'}
+                      compact
+                    />
+                  </div>
+                </section>
+
+                <section class="card">
+                  <div class="card__header">
+                    <div class="flex items-center gap-2">
+                      <Cookie class="w-4 h-4 text-[var(--accent-text)]" />
+                      <h2 class="card__title m-0">{vi() ? 'Đánh giá phạm vi Cookie RFC 6265' : 'RFC 6265 Cookie Scope Evaluator'}</h2>
+                    </div>
+                    <div class="seg">
+                      {(['strict', 'lax', 'none'] as const).map((mode) => (
+                        <button
+                          type="button"
+                          class="seg__item !h-6 !px-2 !text-[11px] capitalize"
+                          aria-pressed={cookieSameSite() === mode}
+                          onClick={() => setCookieSameSite(mode)}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <div class="flex gap-2">
+                      <input
+                        type="text"
+                        value={cookieUrl()}
+                        onInput={(e) => setCookieUrl(e.currentTarget.value)}
+                        class="input flex-1 font-mono text-[12px]"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn--primary shrink-0"
+                        onClick={async () => {
+                          const lines = cookieHeaders().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+                          const r = await api.evaluateDriveCookies(cookieUrl().trim(), lines, cookieSameSite());
+                          setCookieResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                        }}
+                      >
+                        {vi() ? 'Đánh giá' : 'Evaluate'}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={cookieHeaders()}
+                      onInput={(e) => setCookieHeaders(e.currentTarget.value)}
+                      class="textarea font-mono text-[11.5px]"
+                    />
+                    <Show when={cookieResult()}>
+                      <StructuredPayloadView data={cookieResult()} title="RFC 6265 Cookie Scope" compact />
+                    </Show>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </Show>
+
+          {/* TAB 4: CAPTURE BUNDLES, INTEGRITY, MEDIA BOX & SCHEMA DRIFT */}
+          <Show when={activeTab() === 'bundles'}>
+            <div class="space-y-6">
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Sealed CAS Capture Bundles */}
+                <section class="card">
+                  <div class="card__header">
+                    <div class="flex items-center gap-2">
+                      <PackageCheck class="w-4 h-4 text-[var(--accent-text)]" />
+                      <h2 class="card__title m-0">{vi() ? 'Gói lưu trữ CAS SHA-256' : 'SHA-256 CAS Capture Bundles'}</h2>
+                      <span class="chip chip--mono">{bundles().length}</span>
+                    </div>
+                    <button type="button" onClick={() => void handleSealBundle()} class="btn btn--primary btn--sm">
+                      <PackageCheck class="w-3.5 h-3.5" />
+                      <span>{vi() ? 'Niêm phong CAS Bundle' : 'Seal CAS Bundle'}</span>
+                    </button>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <Show
+                      when={bundles().length > 0}
+                      fallback={
+                        <div class="py-6 text-center text-[12.5px] text-[var(--text-3)]">
+                          {vi()
+                            ? 'Chưa có gói lưu trữ CAS nào. Nhấn Niêm phong CAS Bundle để tạo bản chụp kiểm chứng SHA-256.'
+                            : 'No sealed CAS capture bundles yet. Click Seal CAS Bundle to create a SHA-256 verified snapshot.'}
+                        </div>
+                      }
+                    >
+                      <div class="table-wrap border border-[var(--line-1)] rounded-[var(--r-2)] max-h-60 overflow-y-auto">
+                        <table class="pr1-table font-mono text-[12px]">
+                          <thead>
+                            <tr>
+                              <th>Bundle ID</th>
+                              <th>{vi() ? 'Hành động' : 'Verify'}</th>
                             </tr>
                           </thead>
                           <tbody>
-                            <For each={dr().pairs}>
-                              {(pair) => {
-                                const v = String(pair.verdict ?? 'edited');
-                                const sim = Number(pair.similarity ?? 0) * 100;
+                            <For each={bundles()}>
+                              {(b) => {
+                                const bid = String(b.bundle_id ?? b.bundleId ?? b.id ?? 'cap_bundle');
                                 return (
-                                  <tr class="border-b border-[var(--border-subtle)] last:border-b-0">
-                                    <td class="px-2 py-1">{String(pair.before ?? '')}</td>
-                                    <td class="px-2 py-1">{String(pair.after ?? '')}</td>
-                                    <td
-                                      class="px-2 py-1 uppercase"
-                                      classList={{
-                                        'text-[var(--status-emerald)]': v === 'identical',
-                                        'text-[var(--accent-amber)]': v === 'renamed',
-                                        'text-[var(--accent-cyan)]': v === 'edited',
-                                      }}
-                                    >
-                                      {v}
+                                  <tr>
+                                    <td class="text-[var(--text-1)]">{bid}</td>
+                                    <td>
+                                      <button
+                                        type="button"
+                                        class="btn btn--sm"
+                                        onClick={() => void handleVerifyBundle(b)}
+                                      >
+                                        <ShieldCheck class="w-3.5 h-3.5" />
+                                        <span>{vi() ? 'Kiểm chứng' : 'Verify'}</span>
+                                      </button>
                                     </td>
-                                    <td class="px-2 py-1">{sim.toFixed(1)}%</td>
                                   </tr>
                                 );
                               }}
@@ -2322,202 +2174,199 @@ export function OmniDriveView() {
                         </table>
                       </div>
                     </Show>
+                    <Show when={bundleVerifyResult()}>
+                      <StructuredPayloadView data={bundleVerifyResult()} title={vi() ? 'Biên lai kiểm chứng gói' : 'Bundle Verification Receipt'} compact />
+                    </Show>
                   </div>
-                )}
-              </Show>
+                </section>
 
-              <Show when={!parsedDrift() || parsedDrift()!.pairs.length === 0}>
-                <pre class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-32 overflow-auto whitespace-pre-wrap">
-                  {JSON.stringify(driftResult() ?? { hint: 'Compare baseline vs current JSON/HTML responses to detect renamed/edited/added/gone fields.' }, null, 2)}
-                </pre>
-              </Show>
-            </div>
-
-            {/* 3. RFC 6265 Scoped Cookie Evaluator */}
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 min-w-0">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-bold text-[13px] flex items-center gap-1.5">
-                  <Cookie class="w-4 h-4 text-[var(--accent-cyan)]" />
-                  <span>RFC 6265 Scoped Cookie Evaluator (In-Memory Sandbox)</span>
-                </span>
-                <select
-                  value={cookieSameSite()}
-                  onChange={(e) => setCookieSameSite(e.currentTarget.value as 'strict' | 'lax' | 'none')}
-                  class="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px]"
-                >
-                  <option value="strict">SameSite: Strict</option>
-                  <option value="lax">SameSite: Lax</option>
-                  <option value="none">SameSite: None</option>
-                </select>
-              </div>
-              <input
-                type="text"
-                value={cookieUrl()}
-                onInput={(e) => setCookieUrl(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono-num text-[11.5px]"
-              />
-              <textarea
-                rows={3}
-                value={cookieHeaders()}
-                onInput={(e) => setCookieHeaders(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 font-mono-num text-[11px]"
-              />
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary text-[11.5px]"
-                onClick={async () => {
-                  const lines = cookieHeaders().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-                  const r = await api.evaluateDriveCookies(cookieUrl().trim(), lines, cookieSameSite());
-                  setCookieResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
-                  setStatusMsg(r.ok ? 'Evaluated RFC 6265 cookie scope & PSL rules' : `Cookie (${r.error.code})`);
-                }}
-              >
-                Evaluate RFC 6265 Scope
-              </button>
-              <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-36 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  maskJson(cookieResult() ?? { hint: 'Tests Domain/Path/Secure/HttpOnly/Public-Suffix isolation without persisting credentials.' }, privacyMask()),
-                  null,
-                  2,
-                )}
-              </pre>
-            </div>
-
-            {/* 4. Strategy Recommender + AIMD/BDP Telemetry + CAS CaptureBundle Browser */}
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-3 min-w-0">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-bold text-[13px]">Strategy Recommender · AIMD/BDP · CAS Bundles</span>
-                <div class="flex gap-1.5">
-                  <button type="button" class="omnia-btn px-2 py-0.5 text-[10.5px]" onClick={() => void loadAimdAndScheduler()}>
-                    <RefreshCw class="w-3 h-3" />
-                    <span>AIMD</span>
-                  </button>
-                  <button type="button" class="omnia-btn px-2 py-0.5 text-[10.5px]" onClick={() => void handleSealBundle()}>
-                    <PackageCheck class="w-3 h-3 text-[var(--status-emerald)]" />
-                    <span>Seal Bundle</span>
-                  </button>
-                </div>
+                {/* Multi-Hash Integrity & .omnijrn Journal */}
+                <section class="card">
+                  <div class="card__header">
+                    <div class="flex items-center gap-2">
+                      <FileCheck2 class="w-4 h-4 text-[var(--accent-text)]" />
+                      <h2 class="card__title m-0">{vi() ? 'Toàn vẹn đa hàm băm & Nhật ký .omnijrn' : 'Multi-Hash Integrity & .omnijrn Journal'}</h2>
+                    </div>
+                  </div>
+                  <div class="card__body space-y-3">
+                    <input
+                      type="text"
+                      placeholder="External file path (D:\OmniaData\downloads\archive.bin)"
+                      value={verifyPath()}
+                      onInput={(e) => setVerifyPath(e.currentTarget.value)}
+                      class="input font-mono text-[12px]"
+                    />
+                    <div class="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Expected SHA-256"
+                        value={verifySha()}
+                        onInput={(e) => setVerifySha(e.currentTarget.value)}
+                        class="input font-mono text-[11.5px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Expected MD5"
+                        value={verifyMd5()}
+                        onInput={(e) => setVerifyMd5(e.currentTarget.value)}
+                        class="input font-mono text-[11.5px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="CRC32C Base64"
+                        value={verifyCrc32c()}
+                        onInput={(e) => setVerifyCrc32c(e.currentTarget.value)}
+                        class="input font-mono text-[11.5px]"
+                      />
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void handleVerifyIntegrity()} class="btn btn--primary">
+                        <ShieldCheck class="w-3.5 h-3.5" />
+                        <span>{vi() ? 'Kiểm chứng toàn vẹn' : 'Verify Integrity'}</span>
+                      </button>
+                      <input
+                        type="text"
+                        placeholder="Path to .omnf / .omnijrn..."
+                        value={journalPath()}
+                        onInput={(e) => setJournalPath(e.currentTarget.value)}
+                        class="input flex-1 min-w-[150px] font-mono text-[12px]"
+                      />
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={async () => {
+                          if (!journalPath().trim()) return;
+                          const r = await api.inspectDriveJournal(journalPath().trim());
+                          setJournalResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                        }}
+                      >
+                        {vi() ? 'Soi nhật ký' : 'Inspect Journal'}
+                      </button>
+                    </div>
+                    <StructuredPayloadView
+                      data={verifyResult() ?? journalResult()}
+                      title={vi() ? 'Báo cáo toàn vẹn / OMNF Journal' : 'Integrity / OMNF Journal Report'}
+                      compact
+                    />
+                  </div>
+                </section>
               </div>
 
-              {/* AIMD/BDP Telemetry KPI Strip */}
-              <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[10.5px] font-mono-num">
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">cwnd</div>
-                  <div class="font-bold text-[var(--accent-cyan)]">
-                    {parsedAimd()?.currentWindow ?? 0}/{parsedAimd()?.maxWindow ?? 16}
+              {/* Binary Media Box Inspector & 3-Gram Jaccard Schema Drift */}
+              <section class="card">
+                <div class="card__header flex-wrap">
+                  <div class="flex items-center gap-2">
+                    <Binary class="w-4 h-4 text-[var(--accent-text)]" />
+                    <h2 class="card__title m-0">
+                      {vi() ? 'Soi hộp Media nhị phân & Độ lệch Schema 3-Gram Jaccard' : 'Binary Media Box Inspector & 3-Gram Jaccard Schema Drift'}
+                    </h2>
+                  </div>
+                  <div class="seg">
+                    {(['fmp4', 'pssh', 'mpegts', 'adts'] as const).map((preset) => (
+                      <button
+                        type="button"
+                        class="seg__item !h-6 !px-2 !text-[11px] uppercase font-mono"
+                        aria-pressed={mediaMode() === 'hex' && mediaHex() === MEDIA_HEX_PRESETS[preset]}
+                        onClick={() => {
+                          setMediaMode('hex');
+                          setMediaHex(MEDIA_HEX_PRESETS[preset]);
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">ssthresh</div>
-                  <div class="font-bold">{parsedAimd()?.ssthresh ?? 0}</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">RTT</div>
-                  <div class="font-bold">{(parsedAimd()?.rttMs ?? 0).toFixed(1)}ms</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">Est BW</div>
-                  <div class="font-bold">{formatBytes(parsedAimd()?.bwBps ?? 0)}/s</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">BDP</div>
-                  <div class="font-bold">{formatBytes(parsedAimd()?.bdpBytes ?? 0)}</div>
-                </div>
-                <div class="p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  <div class="text-[9.5px] text-[var(--ink-muted)]">Backoffs</div>
-                  <div class="font-bold text-[var(--accent-amber)]">{parsedAimd()?.backoffs ?? 0}</div>
-                </div>
-              </div>
+                <div class="card__body space-y-4">
+                  <div class="flex flex-wrap gap-2">
+                    <div class="seg">
+                      <button
+                        type="button"
+                        class="seg__item"
+                        aria-pressed={mediaMode() === 'hex'}
+                        onClick={() => setMediaMode('hex')}
+                      >
+                        Hex
+                      </button>
+                      <button
+                        type="button"
+                        class="seg__item"
+                        aria-pressed={mediaMode() === 'path'}
+                        onClick={() => setMediaMode('path')}
+                      >
+                        {vi() ? 'Tệp' : 'Path'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={mediaMode() === 'hex' ? mediaHex() : mediaFilePath()}
+                      onInput={(e) =>
+                        mediaMode() === 'hex'
+                          ? setMediaHex(e.currentTarget.value)
+                          : setMediaFilePath(e.currentTarget.value)
+                      }
+                      class="input flex-1 min-w-[200px] font-mono text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      data-testid="inspect-media-box-btn"
+                      onClick={() => void handleInspectMedia()}
+                      class="btn btn--primary"
+                    >
+                      {vi() ? 'Soi hộp Media' : 'Inspect Boxes'}
+                    </button>
+                  </div>
 
-              {/* Strategy Recommender */}
-              <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                <label class="flex items-center gap-1">
-                  <span>Size (MiB):</span>
-                  <input
-                    type="number"
-                    value={recSizeMb()}
-                    onInput={(e) => setRecSizeMb(Number(e.currentTarget.value))}
-                    class="w-20 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono-num"
+                  <div class="pt-3 border-t border-[var(--line-1)] space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="text-[12.5px] font-medium text-[var(--text-2)]">
+                        {vi() ? 'So sánh độ lệch Schema (3-Gram Jaccard)' : 'Schema Drift Comparison (3-Gram Jaccard)'}
+                      </span>
+                      <div class="flex items-center gap-2">
+                        <span class="text-[11.5px] font-mono text-[var(--text-3)]">
+                          threshold:{driftThreshold().toFixed(2)}
+                        </span>
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={driftThreshold()}
+                          onInput={(e) => setDriftThreshold(Number(e.currentTarget.value))}
+                          class="range !w-28"
+                        />
+                        <button type="button" onClick={() => void handleDriftCompare()} class="btn btn--sm">
+                          <Activity class="w-3.5 h-3.5" />
+                          <span>{vi() ? 'Tính độ lệch' : '3-Gram Jaccard Drift'}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      <textarea
+                        rows={2}
+                        class="textarea !min-h-[60px] font-mono text-[11.5px]"
+                        value={driftBefore()}
+                        onInput={(e) => setDriftBefore(e.currentTarget.value)}
+                      />
+                      <textarea
+                        rows={2}
+                        class="textarea !min-h-[60px] font-mono text-[11.5px]"
+                        value={driftAfter()}
+                        onInput={(e) => setDriftAfter(e.currentTarget.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <StructuredPayloadView
+                    data={mediaTreeResult() ?? driftResult()}
+                    title={vi() ? 'Kết quả chẩn đoán Media Box / Độ lệch' : 'Media Box / Schema Drift Diagnostics'}
+                    compact
                   />
-                </label>
-                <label class="flex items-center gap-1 cursor-pointer">
-                  <input type="checkbox" checked={recRange()} onChange={(e) => setRecRange(e.currentTarget.checked)} />
-                  <span>206 Range</span>
-                </label>
-                <label class="flex items-center gap-1 cursor-pointer">
-                  <input type="checkbox" checked={recEtag()} onChange={(e) => setRecEtag(e.currentTarget.checked)} />
-                  <span>Strong ETag</span>
-                </label>
-                <label class="flex items-center gap-1 cursor-pointer">
-                  <input type="checkbox" checked={recAuth()} onChange={(e) => setRecAuth(e.currentTarget.checked)} />
-                  <span>Auth Gate</span>
-                </label>
-                <button
-                  type="button"
-                  class="omnia-btn omnia-btn-primary px-2 py-0.5 text-[11px]"
-                  onClick={async () => {
-                    const r = await api.recommendDriveStrategy({
-                      url: probeUrlInput().trim(),
-                      fileSizeBytes: recSizeMb() * 1024 * 1024,
-                      supportsRange: recRange(),
-                      hasStrongEtag: recEtag(),
-                      requiresAuth: recAuth(),
-                    });
-                    setRecResult(r.ok ? r.data : { error: r.error.code, message: r.error.message });
-                    setStatusMsg(r.ok ? 'Computed AIMD+BDP transfer strategy' : `Recommend (${r.error.code})`);
-                  }}
-                >
-                  Recommend
-                </button>
-              </div>
-
-              {/* CAS CaptureBundle Browser */}
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between text-[11px] font-semibold">
-                  <span>CAS CaptureBundle Browser ({bundles().length})</span>
-                  <button type="button" class="omnia-btn px-2 py-0.5 text-[10px]" onClick={() => void loadBundles()}>
-                    Refresh Bundles
-                  </button>
                 </div>
-                <Show when={bundles().length > 0}>
-                  <div class="space-y-1 max-h-28 overflow-y-auto text-[10.5px] font-mono-num">
-                    <For each={bundles()}>
-                      {(b) => {
-                        const bid = String(b.bundle_id ?? b.bundleId ?? b.id ?? 'cap_bundle');
-                        const digest = String(b.manifest_sha256 ?? b.sha256 ?? '');
-                        return (
-                          <div class="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2">
-                            <div class="min-w-0 truncate">
-                              <span class="text-[var(--accent-cyan)] font-bold">{bid}</span>
-                              <Show when={digest}>
-                                <span class="text-[var(--status-emerald)] ml-2">sha256:{digest.slice(0, 12)}</span>
-                              </Show>
-                            </div>
-                            <button
-                              type="button"
-                              class="omnia-btn px-2 py-0.5 text-[10px] shrink-0"
-                              onClick={() => void handleVerifyBundle(b)}
-                            >
-                              Verify
-                            </button>
-                          </div>
-                        );
-                      }}
-                    </For>
-                  </div>
-                </Show>
-              </div>
-
-              <pre class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-28 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  maskJson(bundleVerifyResult() ?? recResult() ?? inspectorPayload() ?? { status: 'Ready' }, privacyMask()),
-                  null,
-                  2,
-                )}
-              </pre>
+              </section>
             </div>
-          </div>
-        </Show>
+          </Show>
+        </div>
       </div>
     </div>
   );

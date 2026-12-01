@@ -287,8 +287,8 @@ export function renderSemanticMathFallback(expr: string, displayMode = false): s
   const rendered = convertInner(expr, 0);
   const tag = displayMode ? 'div' : 'span';
   const style = displayMode
-    ? 'display:block;text-align:center;font-family:Georgia,Cambria,serif;font-size:1.05em;padding:4px 0'
-    : 'display:inline;font-family:Georgia,Cambria,serif';
+    ? 'display:block;text-align:center;font-family:var(--font-math);font-size:1.05em;padding:4px 0'
+    : 'display:inline;font-family:var(--font-math)';
   return `<${tag} class="omnia-math-semantic" data-math-fallback="semantic" style="${style}">${rendered}</${tag}>`;
 }
 

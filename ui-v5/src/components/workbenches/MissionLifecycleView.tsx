@@ -10,20 +10,28 @@ import {
   GitBranch,
   GraduationCap,
   Link2,
+  PanelLeft,
   Plus,
-  Radar,
   RefreshCw,
   Rocket,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Square,
 } from 'lucide-solid';
 import { api } from '@/api/client';
+import { StructuredPayloadView } from '@/components/common/StructuredPayloadView';
+import { langPref } from '@/i18n';
 import { type StandingUserProfile, studioV5 } from '@/lib/studio';
-import { activeSessionId, flashNotice, lifecycleRefreshSeq, privacyMask } from '@/state/studio';
+import {
+  activeSessionId,
+  flashNotice,
+  lifecycleRefreshSeq,
+  privacyMask,
+  setCommandPaletteOpen,
+  setSidebarOpen,
+} from '@/state/studio';
 import { renderRichMarkdown } from '@/utils/markdown';
-import { maskJson, maskText } from '@/utils/privacy';
+import { maskText } from '@/utils/privacy';
 
 const ARTIFACT_KINDS = [
   'goal',
@@ -40,7 +48,7 @@ const ARTIFACT_KINDS = [
   'skill',
 ] as const;
 
-type LifecycleSubTab = 'artifacts' | 'todo_dod' | 'handoff' | 'learn' | 'think';
+type LifecycleTab = 'mission_os' | 'think' | 'learn' | 'super_engine';
 
 const DEFAULT_STANDING_PROFILE: StandingUserProfile = {
   alwaysOn: true,
@@ -166,8 +174,8 @@ const STANDING_DNA_RULES: StandingDnaRuleView[] = [
   },
 ];
 
-export function MissionLifecycleView() {
-  const [subTab, setSubTab] = createSignal<LifecycleSubTab>('artifacts');
+export function MissionLifecycleView(props: { embedded?: boolean } = {}) {
+  const [activeTab, setActiveTab] = createSignal<LifecycleTab>('mission_os');
   const [kindFilter, setKindFilter] = createSignal<string>('all');
   const [artifacts, setArtifacts] = createSignal<Array<Record<string, unknown>>>([]);
   const [links, setLinks] = createSignal<Array<Record<string, unknown>>>([]);
@@ -216,7 +224,13 @@ export function MissionLifecycleView() {
   const [thinkProblem, setThinkProblem] = createSignal('');
   const [branchLabel, setBranchLabel] = createSignal('Branch B (SOTA)');
   const [branchHyp, setBranchHyp] = createSignal('');
+  const [falsifyCheckCmd, setFalsifyCheckCmd] = createSignal('');
+  const [falsifyEvidence, setFalsifyEvidence] = createSignal('');
+  const [redteamCritique, setRedteamCritique] = createSignal('');
+  const [concludeWinner, setConcludeWinner] = createSignal('');
+  const [concludeRationale, setConcludeRationale] = createSignal('');
   const [activeThinkId, setActiveThinkId] = createSignal('');
+  const [thinkResultPayload, setThinkResultPayload] = createSignal<Record<string, unknown> | null>(null);
 
   const loadAll = async () => {
     const [
@@ -452,48 +466,6 @@ export function MissionLifecycleView() {
     const crates = Number(caps.crates ?? 18) || 18;
     const agentTools = Number(caps.agentTools ?? caps.agent_tools ?? 42) || 42;
     const computerTools = Number(caps.computerTools ?? caps.computer_tools ?? 21) || 21;
-    const rawSkills = caps.skills;
-    let skillsLabel = '22 + 1,001 Vault';
-    if (rawSkills && typeof rawSkills === 'object' && !Array.isArray(rawSkills)) {
-      const sk = rawSkills as Record<string, unknown>;
-      const wsCount = Number(sk.workspaceCount ?? sk.workspace_count ?? 0) || 0;
-      const vaultCount = Number(sk.coldVaultCount ?? sk.cold_vault_count ?? 0) || 0;
-      const plugSkills = Number(sk.pluginSkillCount ?? sk.plugin_skill_count ?? 0) || 0;
-      const total = Number(sk.totalCount ?? sk.total_count ?? wsCount + vaultCount + plugSkills) || 0;
-      const m2v = sk.m2vEnabled === true ? ' · M2V' : '';
-      skillsLabel =
-        wsCount > 0 || vaultCount > 0
-          ? `${wsCount}+${vaultCount.toLocaleString()} Skills${plugSkills > 0 ? ` (+${plugSkills} plug)` : ''}${m2v}`
-          : total > 0
-            ? `${total.toLocaleString()} Skills${m2v}`
-            : '22 + 1,001 Vault';
-    } else if (typeof rawSkills === 'number') {
-      skillsLabel = `${rawSkills} active + 1,001 Vault`;
-    } else if (typeof rawSkills === 'string' && rawSkills.trim()) {
-      skillsLabel = rawSkills;
-    }
-    const rawMcp = caps.mcpServers ?? caps.mcp_servers;
-    const mcpSummary =
-      caps.mcpSummary && typeof caps.mcpSummary === 'object' && !Array.isArray(caps.mcpSummary)
-        ? (caps.mcpSummary as Record<string, unknown>)
-        : null;
-    const mcpCount = Array.isArray(rawMcp)
-      ? rawMcp.length
-      : Number(mcpSummary?.discoveredCount ?? mcpSummary?.connectedCount ?? rawMcp ?? 0) || 0;
-    const pluginCount = Array.isArray(caps.plugins)
-      ? caps.plugins.length
-      : Number(caps.plugins ?? 0) || 0;
-    const rawAgy = caps.agyFast ?? caps.agy_fast;
-    const agyFast =
-      typeof rawAgy === 'string' && rawAgy.trim()
-        ? rawAgy
-        : rawAgy && typeof rawAgy === 'object' && !Array.isArray(rawAgy)
-          ? String(
-              (rawAgy as Record<string, unknown>).status ??
-                ((rawAgy as Record<string, unknown>).available ? 'available' : 'bridged'),
-            )
-          : 'bridged';
-    const lanes = Array.isArray(caps.lanes) ? (caps.lanes as string[]) : [];
     const steers = Array.isArray(st.steers) ? st.steers.length : Number(st.steers ?? 0) || 0;
     return {
       mode,
@@ -505,11 +477,6 @@ export function MissionLifecycleView() {
       crates,
       agentTools,
       computerTools,
-      skillsLabel,
-      mcpCount,
-      pluginCount,
-      agyFast,
-      lanes,
       steers,
     };
   });
@@ -534,6 +501,10 @@ export function MissionLifecycleView() {
   );
   const dodArtifacts = createMemo(() =>
     artifacts().filter((a) => String(a.kind ?? '').toLowerCase() === 'dod'),
+  );
+
+  const selectedThinkSession = createMemo(() =>
+    thinkSessions().find((s) => String(s.id ?? s.thinkId ?? '') === activeThinkId()) ?? null,
   );
 
   const handleUpsertArtifact = async () => {
@@ -651,6 +622,7 @@ export function MissionLifecycleView() {
     const res = await api.startThinkSession(activeSessionId(), thinkProblem().trim(), 'max');
     if (res.ok) {
       setThinkProblem('');
+      setThinkResultPayload(res.data);
       const tid = String((res.data.session as Record<string, unknown> | undefined)?.id ?? res.data.thinkId ?? '');
       if (tid) setActiveThinkId(tid);
       setStatusNote('Started multi-hypothesis Deep Think session');
@@ -665,6 +637,7 @@ export function MissionLifecycleView() {
     const res = await api.addThinkBranch(activeThinkId(), branchLabel().trim(), branchHyp().trim());
     if (res.ok) {
       setBranchHyp('');
+      setThinkResultPayload(res.data);
       setStatusNote(`Added hypothesis branch "${branchLabel()}"`);
       await loadAll();
     } else {
@@ -672,936 +645,1177 @@ export function MissionLifecycleView() {
     }
   };
 
+  const isVi = () => langPref() === 'vi';
+
   return (
-    <div data-testid="lifecycle-workbench" class="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Header Bar */}
-      <div class="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2">
-          <Compass class="w-4 h-4 text-[var(--accent-cyan)]" />
-          <span class="font-bold text-[13.5px]">Mission Lifecycle OS (12 Artifacts · Learn · Deep Think)</span>
-          <span class="omnia-badge font-mono-num text-[var(--status-emerald)]">
-            {artifacts().length} artifacts · {links().length} links
-          </span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="omp-segmented text-[11.5px]">
-            {(
-              [
-                { id: 'artifacts', label: '12 Artifacts' },
-                { id: 'todo_dod', label: 'Todo & DoD' },
-                { id: 'handoff', label: 'Handoff & Super' },
-                { id: 'learn', label: 'Learn & Lessons' },
-                { id: 'think', label: 'Deep Think Lab' },
-              ] as const
-            ).map((t) => (
-              <button type="button" aria-pressed={subTab() === t.id} onClick={() => setSubTab(t.id)}>
-                {t.label}
+    <div
+      data-testid="lifecycle-workbench"
+      class="h-full w-full flex flex-col min-w-0 min-h-0 overflow-hidden bg-[var(--bg)] text-[var(--text-1)]"
+    >
+      {/* PR#1 52px Topbar (standalone) OR Embedded Sub-Tab Bar (inside Agents -> Lifecycle) */}
+      <Show
+        when={!props.embedded}
+        fallback={
+          <div class="px-6 border-b border-[var(--line-1)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <nav class="tabs border-b-0" role="tablist" aria-label="Mission Lifecycle Tabs">
+              <button
+                type="button"
+                role="tab"
+                class="tab"
+                aria-selected={activeTab() === 'mission_os'}
+                onClick={() => setActiveTab('mission_os')}
+              >
+                <BookMarked class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Mission OS (12 Tạo phẩm)' : 'Mission OS (12 Artifacts)'}</span>
               </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            data-testid="lifecycle-sync-global-header-btn"
-            disabled={globalSyncBusy()}
-            class="omnia-btn text-[11px]"
-            title="Mirror Global Lessons (D:\\OmniaData\\memory\\global_lessons.md <-> Antigravity)"
-            onClick={() => void handleSyncGlobalLessons()}
-          >
-            <GraduationCap class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
-            <span>{globalSyncBusy() ? 'Syncing...' : 'Sync Global Lessons'}</span>
-          </button>
-          <button type="button" class="omnia-btn text-[11px]" onClick={() => void loadAll()}>
-            <RefreshCw class="w-3.5 h-3.5" />
-            <span>Sync</span>
-          </button>
-        </div>
-      </div>
+              <button
+                type="button"
+                role="tab"
+                class="tab"
+                aria-selected={activeTab() === 'think'}
+                onClick={() => setActiveTab('think')}
+              >
+                <Brain class="w-3.5 h-3.5" />
+                <span>Deep Think</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab"
+                aria-selected={activeTab() === 'learn'}
+                onClick={() => setActiveTab('learn')}
+              >
+                <GraduationCap class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Học 3 Chiều' : '3-Way Learn'}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab"
+                aria-selected={activeTab() === 'super_engine'}
+                onClick={() => setActiveTab('super_engine')}
+              >
+                <Rocket class="w-3.5 h-3.5" />
+                <span>Super-Run Engine</span>
+              </button>
+            </nav>
 
-      <Show when={statusNote()}>
-        <div class="px-4 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-dim)] text-[11.5px] font-mono-num text-[var(--accent-cyan)]">
-          {maskText(statusNote(), privacyMask())}
-        </div>
+            <div class="flex items-center gap-2 py-1.5">
+              <Show when={statusNote()}>
+                <span class="chip chip--accent truncate max-w-[260px]">
+                  {maskText(statusNote(), privacyMask())}
+                </span>
+              </Show>
+              <span class="chip chip--mono tabular-nums">artifacts:{artifacts().length}</span>
+              <span class="chip chip--mono tabular-nums">links:{links().length}</span>
+              <button
+                type="button"
+                data-testid="lifecycle-sync-global-header-btn"
+                disabled={globalSyncBusy()}
+                onClick={() => void handleSyncGlobalLessons()}
+                class="btn btn--sm"
+              >
+                <GraduationCap class="w-3.5 h-3.5" />
+                <span>{globalSyncBusy() ? 'Syncing...' : 'Sync 3-Way Lessons'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadAll()}
+                class="btn btn--ghost btn--icon btn--sm"
+                title="Refresh lifecycle state"
+              >
+                <RefreshCw class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <header class="topbar">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              class="om-icon-btn md:hidden shrink-0"
+              aria-label={isVi() ? 'Mở thanh bên' : 'Open sidebar'}
+              onClick={() => setSidebarOpen(true)}
+            >
+              <PanelLeft class="w-4 h-4" />
+            </button>
+
+            <h1 class="topbar__title shrink-0">{isVi() ? 'Vòng đời' : 'Lifecycle'}</h1>
+
+            <nav class="tabs border-b-0 self-stretch items-stretch ml-1" role="tablist" aria-label="Mission Lifecycle Tabs">
+              <button
+                type="button"
+                role="tab"
+                class="tab h-auto"
+                aria-selected={activeTab() === 'mission_os'}
+                onClick={() => setActiveTab('mission_os')}
+              >
+                <BookMarked class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Mission OS (12 Tạo phẩm)' : 'Mission OS (12 Artifacts)'}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab h-auto"
+                aria-selected={activeTab() === 'think'}
+                onClick={() => setActiveTab('think')}
+              >
+                <Brain class="w-3.5 h-3.5" />
+                <span>Deep Think</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab h-auto"
+                aria-selected={activeTab() === 'learn'}
+                onClick={() => setActiveTab('learn')}
+              >
+                <GraduationCap class="w-3.5 h-3.5" />
+                <span>{isVi() ? 'Học 3 Chiều' : '3-Way Learn'}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="tab h-auto"
+                aria-selected={activeTab() === 'super_engine'}
+                onClick={() => setActiveTab('super_engine')}
+              >
+                <Rocket class="w-3.5 h-3.5" />
+                <span>Super-Run Engine</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <Show when={statusNote()}>
+              <span class="chip chip--accent hidden xl:inline-flex truncate max-w-[240px]">
+                {maskText(statusNote(), privacyMask())}
+              </span>
+            </Show>
+            <span class="chip chip--mono tabular-nums hidden lg:inline-flex">artifacts:{artifacts().length}</span>
+            <span class="chip chip--mono tabular-nums hidden lg:inline-flex">links:{links().length}</span>
+            <button
+              type="button"
+              data-testid="lifecycle-sync-global-header-btn"
+              disabled={globalSyncBusy()}
+              onClick={() => void handleSyncGlobalLessons()}
+              class="btn btn--sm"
+            >
+              <GraduationCap class="w-3.5 h-3.5" />
+              <span>{globalSyncBusy() ? 'Syncing...' : 'Sync 3-Way Lessons'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              class="btn btn--ghost btn--icon"
+              title="Refresh lifecycle state"
+            >
+              <RefreshCw class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm hidden md:inline-flex"
+              onClick={() => setCommandPaletteOpen(true)}
+            >
+              <span>{isVi() ? 'Lệnh' : 'Commands'}</span>
+              <span class="kbd">Ctrl K</span>
+            </button>
+          </div>
+        </header>
       </Show>
 
-      <div class="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Unified /super-plan & /super-run Command Center */}
-        <section
-          data-testid="super-command-center"
-          class="omnia-surface-panel rounded-lg p-3.5 space-y-3 border-[var(--border-accent)] min-w-0"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div class="flex flex-wrap items-center gap-2 min-w-0">
-              <Rocket class="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
-              <span class="font-bold text-[13px] text-[var(--ink-primary)]">
-                Unified /super-plan &amp; /super-run Command Center
-              </span>
-              <span
-                data-testid="super-mode-badge"
-                class="omnia-badge font-mono-num uppercase text-[10px]"
-                classList={{
-                  'text-[var(--status-emerald)]': superSummary().mode.toLowerCase().includes('run'),
-                  'text-[var(--accent-cyan)]': superSummary().mode.toLowerCase().includes('plan'),
-                  'text-[var(--ink-secondary)]':
-                    !superSummary().mode.toLowerCase().includes('run') &&
-                    !superSummary().mode.toLowerCase().includes('plan'),
-                }}
-              >
-                {superSummary().mode} · {superSummary().phase}
-              </span>
-              <Show when={superSummary().runId}>
-                <span class="omnia-badge font-mono-num text-[10px] text-[var(--ink-secondary)]">
-                  run:{superSummary().runId}
-                </span>
-              </Show>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0 font-mono-num text-[10.5px]">
-              <span
-                data-testid="super-audit-streak"
-                class="omnia-badge"
-                classList={{
-                  'text-[var(--status-emerald)]': superSummary().auditStreak >= 3,
-                  'text-[var(--accent-amber)]': superSummary().auditStreak < 3,
-                }}
-                title="3 consecutive zero-finding Cleanroom Audits required for whole-goal completion"
-              >
-                Audit Streak: {superSummary().auditStreak}/3
-              </span>
-              <span class="omnia-badge text-[var(--accent-cyan)]">tokenBudget: null</span>
-              <span class="omnia-badge text-[var(--ink-secondary)]">
-                Steers: {superSummary().steers}
-              </span>
-            </div>
-          </div>
-
-          {/* Full Omnia Architecture Capability Pills */}
-          <div
-            data-testid="super-capability-pills"
-            class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono-num min-w-0"
-          >
-            <span class="omnia-badge text-[var(--accent-cyan)]">{superSummary().crates} Rust Crates</span>
-            <span class="omnia-badge text-[var(--status-emerald)]">
-              {superSummary().agentTools}+{superSummary().computerTools} Tools (Agent+CU)
-            </span>
-            <span class="omnia-badge text-[var(--accent-amber)]">{superSummary().skillsLabel}</span>
-            <span class="omnia-badge text-[var(--ink-secondary)]">
-              MCP: {superSummary().mcpCount > 0 ? superSummary().mcpCount : 'auto-discovered'}
-            </span>
-            <span class="omnia-badge text-[var(--ink-secondary)]">
-              Plugins: {superSummary().pluginCount > 0 ? superSummary().pluginCount : 'auto-discovered'}
-            </span>
-            <span class="omnia-badge text-[var(--accent-cyan)]">agy-fast: {superSummary().agyFast}</span>
-            <span class="omnia-badge text-[var(--status-emerald)]">Swarm 32-Cap · Boost</span>
-            <span class="omnia-badge text-[var(--ink-secondary)]">
-              Goal Persist: {superSummary().goalPersistence ? 'ON' : 'STANDBY'}
-            </span>
-          </div>
-
-          <Show when={superSummary().activeGoal}>
-            <div class="px-2.5 py-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11.5px] font-mono-num text-[var(--ink-secondary)] truncate">
-              Active Goal: <span class="text-[var(--ink-primary)]">{maskText(superSummary().activeGoal, privacyMask())}</span>
-            </div>
-          </Show>
-
-          {/* Interactive Goal Launcher + AutoProceedPolicy + Cancel Run */}
-          <div class="flex flex-wrap items-center gap-2 min-w-0">
-            <input
-              type="text"
-              data-testid="super-goal-input"
-              placeholder="Enter mission goal for /super-plan or /super-run..."
-              value={superGoalInput()}
-              onInput={(e) => setSuperGoalInput(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault();
-                  void handleLaunchSuperRun();
-                }
-              }}
-              class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
-            />
-            <button
-              type="button"
-              data-testid="super-launch-plan-btn"
-              disabled={superActionBusy()}
-              class="omnia-btn text-[11.5px] shrink-0"
-              title="POST /api/v5/super/plan (autoProceed: off, goalPersistence: false, Spec-Oracle hydrated)"
-              onClick={() => void handleLaunchSuperPlan()}
-            >
-              <Sparkles class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-              <span>Launch /super-plan</span>
-            </button>
-            <button
-              type="button"
-              data-testid="super-launch-run-btn"
-              disabled={superActionBusy()}
-              class="omnia-btn omnia-btn-primary text-[11.5px] shrink-0"
-              title="POST /api/v5/super/run (autoProceed: full, YOLO, Swarm 32-Cap, Boost, tokenBudget: null)"
-              onClick={() => void handleLaunchSuperRun()}
-            >
-              <Rocket class="w-3.5 h-3.5" />
-              <span>Launch /super-run</span>
-            </button>
-
-            {/* AutoProceedPolicy Selector */}
-            <div
-              data-testid="super-proceed-selector"
-              class="omp-segmented text-[11px] shrink-0"
-              title="POST /api/v5/super/proceed — AutoProceedPolicy"
-            >
-              {(['off', 'standard', 'full'] as const).map((pol) => (
+      {/* Main Content Area */}
+      <div class="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+        <div class="max-w-[1240px] mx-auto space-y-6 pb-12">
+          {/* TAB 1: Mission OS (12 Artifacts, Todo & DoD, Handoff) */}
+          <Show when={activeTab() === 'mission_os'}>
+            <div class="space-y-6">
+              {/* Kind Filter Strip */}
+              <div class="seg flex-wrap">
                 <button
                   type="button"
-                  data-proceed-policy={pol}
-                  aria-pressed={proceedPolicy() === pol}
-                  disabled={superActionBusy()}
-                  onClick={() => void handleSetProceedPolicy(pol)}
+                  onClick={() => setKindFilter('all')}
+                  aria-pressed={kindFilter() === 'all'}
+                  class="seg__item font-mono text-[12px]"
                 >
-                  {pol === 'off' ? 'Off' : pol === 'standard' ? 'Standard' : 'Full'}
+                  all ({artifacts().length})
                 </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              data-testid="super-cancel-run-btn"
-              disabled={superActionBusy()}
-              class="omnia-btn omnia-btn-danger text-[11.5px] shrink-0"
-              title="POST /api/v5/super/cancel (<!-- GOAL_CANCELLED -->)"
-              onClick={() => void handleCancelSuperRun()}
-            >
-              <Square class="w-3.5 h-3.5" />
-              <span>Cancel Active Run</span>
-            </button>
-          </div>
-
-          {/* Standing User DNA Profile Card (8 Permanent Principles · POST /api/v5/super/profile) */}
-          <div
-            data-testid="standing-user-dna-card"
-            class="mt-2 pt-3 border-t border-[var(--border-subtle)] space-y-2.5 min-w-0"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <div class="flex flex-wrap items-center gap-2 min-w-0">
-                <Fingerprint class="w-4 h-4 text-[var(--status-emerald)] shrink-0" />
-                <span class="font-bold text-[12.5px] text-[var(--ink-primary)]">
-                  Standing User DNA Profile (8 Active Principles)
-                </span>
-                <span
-                  data-testid="standing-dna-count-badge"
-                  class="omnia-badge font-mono-num text-[10px]"
-                  classList={{
-                    'text-[var(--status-emerald)]': standingProfile().alwaysOn && activeDnaCount() === 8,
-                    'text-[var(--accent-amber)]': !standingProfile().alwaysOn || activeDnaCount() < 8,
-                  }}
-                >
-                  {standingProfile().alwaysOn ? `ALWAYS-ON · ${activeDnaCount()}/8` : `PAUSED · ${activeDnaCount()}/8`}
-                </span>
-                <span
-                  class="font-mono-num text-[10px] text-[var(--ink-muted)] truncate max-w-[220px]"
-                  title={maskText(profilePath(), privacyMask())}
-                >
-                  {maskText(profilePath(), privacyMask())}
-                </span>
-              </div>
-              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={standingProfile().alwaysOn}
-                  data-testid="standing-dna-always-on-toggle"
-                  disabled={profileBusy()}
-                  onClick={() =>
-                    void handleUpdateStandingProfile(
-                      { alwaysOn: !standingProfile().alwaysOn },
-                      `Always-On -> ${!standingProfile().alwaysOn ? 'ON' : 'OFF'}`,
-                    )
-                  }
-                  class="omnia-btn px-2 py-0.5 text-[10.5px] font-mono-num"
-                  classList={{
-                    'border-[var(--status-emerald)] text-[var(--status-emerald)]': standingProfile().alwaysOn,
-                    'border-[var(--border-subtle)] text-[var(--ink-muted)]': !standingProfile().alwaysOn,
-                  }}
-                >
-                  <span>Always-On: {standingProfile().alwaysOn ? 'ON' : 'OFF'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="standing-dna-reset-btn"
-                  disabled={profileBusy()}
-                  class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                  title="POST /api/v5/super/profile/reset"
-                  onClick={() => void handleResetStandingProfile()}
-                >
-                  <RotateCcw class="w-3 h-3" />
-                  <span>Reset Defaults</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 min-w-0">
-              <For each={STANDING_DNA_RULES}>
-                {(rule) => {
-                  const isOn = () => rule.enabled(standingProfile());
-                  return (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isOn()}
-                      data-testid={`standing-dna-rule-${rule.id}`}
-                      disabled={profileBusy()}
-                      onClick={() =>
-                        void handleUpdateStandingProfile(
-                          rule.patch(!isOn()),
-                          `${rule.label} -> ${!isOn() ? 'ON' : 'OFF'}`,
-                        )
-                      }
-                      class="p-2 rounded border text-left cursor-pointer space-y-1 min-w-0 transition-colors"
-                      classList={{
-                        'border-[var(--border-accent)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]': isOn(),
-                        'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)]': !isOn(),
-                      }}
-                    >
-                      <div class="flex items-center justify-between gap-1.5 min-w-0">
-                        <span class="font-semibold text-[11px] truncate">{rule.label}</span>
-                        <span
-                          class="omnia-badge font-mono-num text-[9.5px] shrink-0"
-                          classList={{
-                            'text-[var(--status-emerald)] border-[var(--status-emerald)]': isOn(),
-                            'text-[var(--ink-muted)] border-[var(--border-subtle)]': !isOn(),
-                          }}
-                        >
-                          {isOn() ? 'ON' : 'OFF'}
-                        </span>
-                      </div>
-                      <div class="text-[10px] text-[var(--ink-secondary)] leading-snug line-clamp-2">
-                        {rule.detail}
-                      </div>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 min-w-0">
-              <input
-                type="text"
-                data-testid="standing-dna-notes-input"
-                aria-label="Standing User DNA custom notes"
-                placeholder="Optional persistent customStanding notes injected with User DNA..."
-                value={profileNotesDraft()}
-                onInput={(e) => setProfileNotesDraft(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes');
-                  }
-                }}
-                class="flex-1 min-w-[200px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] font-mono-num text-[var(--ink-primary)]"
-              />
-              <button
-                type="button"
-                data-testid="standing-dna-notes-save"
-                disabled={profileBusy()}
-                class="omnia-btn px-2.5 py-1 text-[11px] shrink-0"
-                onClick={() =>
-                  void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes')
-                }
-              >
-                Save Notes
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* 1. 12-Artifact Cross-Linked Graph */}
-        <Show when={subTab() === 'artifacts'}>
-          <div class="flex flex-wrap gap-1.5 text-[11px] font-mono-num">
-            <button
-              type="button"
-              onClick={() => setKindFilter('all')}
-              class="px-2 py-0.5 rounded border cursor-pointer"
-              classList={{
-                'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-bold': kindFilter() === 'all',
-                'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)]': kindFilter() !== 'all',
-              }}
-            >
-              all ({artifacts().length})
-            </button>
-            {ARTIFACT_KINDS.map((k) => {
-              const cnt = () => artifacts().filter((a) => String(a.kind ?? '').toLowerCase() === k).length;
-              return (
-                <button
-                  type="button"
-                  onClick={() => setKindFilter(k)}
-                  class="px-2 py-0.5 rounded border cursor-pointer uppercase"
-                  classList={{
-                    'border-[var(--border-accent)] bg-[var(--accent-dim)] text-[var(--accent-cyan)] font-bold': kindFilter() === k,
-                    'border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--ink-muted)]': kindFilter() !== k,
-                  }}
-                >
-                  {k} ({cnt()})
-                </button>
-              );
-            })}
-          </div>
-
-          <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4">
-            <div class="space-y-3 min-w-0">
-              {/* Create / Update Artifact */}
-              <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2 text-[12px] min-w-0">
-                <div class="font-bold text-[12.5px] flex items-center gap-1.5">
-                  <BookMarked class="w-4 h-4 text-[var(--accent-amber)]" />
-                  <span>Create / Update Cross-Linked Artifact (SQLite WAL + Atomic LF)</span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-[150px_minmax(0,1fr)] gap-2">
-                  <select
-                    aria-label="Artifact Kind"
-                    value={artKind()}
-                    onChange={(e) => setArtKind(e.currentTarget.value)}
-                    class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 uppercase font-mono-num text-[11.5px]"
-                  >
-                    {ARTIFACT_KINDS.map((k) => (
-                      <option value={k}>{k}</option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Title (e.g. GOAL-01 Deep Research Default-ON)"
-                    value={artTitle()}
-                    onInput={(e) => setArtTitle(e.currentTarget.value)}
-                    class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-                  />
-                </div>
-                <textarea
-                  rows={3}
-                  placeholder="Markdown content (supports [[wiki-links]], AC-1..N, and 6-state receipts)..."
-                  value={artContent()}
-                  onInput={(e) => setArtContent(e.currentTarget.value)}
-                  class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-num text-[11.5px]"
-                />
-                <div class="flex justify-end">
-                  <button type="button" class="omnia-btn omnia-btn-primary text-[11.5px]" onClick={() => void handleUpsertArtifact()}>
-                    <Plus class="w-3.5 h-3.5" />
-                    <span>Save Artifact</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Artifacts Inventory */}
-              <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2">
-                <div class="font-bold text-[12.5px]">Artifacts ({filteredArtifacts().length})</div>
-                <div class="space-y-1.5 max-h-80 overflow-y-auto">
-                  <Show
-                    when={filteredArtifacts().length > 0}
-                    fallback={
-                      <div class="p-3 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11.5px] font-mono-num text-[var(--ink-muted)]">
-                        No artifacts match this filter yet. Create a Goal, Spec, Blueprint, Plan, Todo, or DoD gate above.
-                      </div>
-                    }
-                  >
-                    <For each={filteredArtifacts()}>
-                      {(art) => (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedArt(art)}
-                          class="w-full p-2.5 rounded border text-left cursor-pointer flex items-center justify-between gap-2 text-[12px]"
-                          classList={{
-                            'bg-[var(--bg-elevated)] border-[var(--border-accent)]': selectedArt() === art,
-                            'bg-[var(--bg-canvas)] border-[var(--border-subtle)]': selectedArt() !== art,
-                          }}
-                        >
-                          <div class="min-w-0">
-                            <div class="flex items-center gap-1.5">
-                              <span class="omnia-badge uppercase font-mono-num text-[10px] text-[var(--accent-cyan)]">
-                                {String(art.kind ?? 'artifact')}
-                              </span>
-                              <span class="font-semibold truncate">{maskText(String(art.title ?? art.id ?? 'Untitled'), privacyMask())}</span>
-                            </div>
-                            <div class="text-[10.5px] font-mono-num text-[var(--ink-muted)] truncate mt-0.5">
-                              id:{String(art.id ?? '')} · status:{String(art.status ?? 'active')}
-                            </div>
-                          </div>
-                          <span class="omnia-badge text-[10px] shrink-0 text-[var(--status-emerald)]">
-                            {String(art.receiptState ?? art.status ?? 'active')}
-                          </span>
-                        </button>
-                      )}
-                    </For>
-                  </Show>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Inspector: Selected Artifact + Deterministic Verifier + Cross-Links */}
-            <div class="space-y-3 min-w-0">
-              <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2.5 min-w-0">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="font-bold text-[12.5px] flex items-center gap-1.5">
-                    <FileCheck2 class="w-4 h-4 text-[var(--status-emerald)]" />
-                    <span>Artifact Preview &amp; Deterministic Gate</span>
-                  </span>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="lifecycle-verify-citations-btn"
-                      disabled={citationVerifyBusy() || !selectedArt()}
-                      class="omnia-btn text-[11px]"
-                      title="Run 4-Layer EN+VN ResearchVault citation verifier on selected artifact"
-                      onClick={() => void handleVerifyCitations()}
-                    >
-                      <Sparkles class="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span>{citationVerifyBusy() ? 'Checking...' : 'Verify Citations (4-Layer)'}</span>
-                    </button>
-                    <button type="button" class="omnia-btn text-[11px]" onClick={() => void handleVerifySelected()}>
-                      <ShieldCheck class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
-                      <span>Verify Artifact</span>
-                    </button>
-                  </div>
-                </div>
-                <Show
-                  when={selectedArt()}
-                  fallback={<div class="text-[11.5px] text-[var(--ink-muted)]">Select an artifact to inspect.</div>}
-                >
-                  {(art) => (
-                    <div
-                      class="omnia-prose p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] max-h-60 overflow-y-auto text-[12.5px]"
-                      innerHTML={renderRichMarkdown(maskText(String(art().content ?? art().body ?? ''), privacyMask()))}
-                    />
-                  )}
-                </Show>
-                <Show when={verifyReport()}>
-                  <pre class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-36 overflow-auto">
-                    {JSON.stringify(maskJson(verifyReport(), privacyMask()), null, 2)}
-                  </pre>
-                </Show>
-                <Show when={citationReport()}>
-                  {(rep) => (
-                    <div
-                      data-testid="lifecycle-citation-report"
-                      class="space-y-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2.5"
-                    >
-                      <div class="flex items-center justify-between text-[10.5px] font-mono-num">
-                        <span class="font-semibold text-[var(--accent-cyan)]">4-Layer Citation Audit</span>
-                        <span
-                          class="omnia-badge text-[10px]"
-                          classList={{
-                            'text-[var(--status-emerald)]': rep().valid === true,
-                            'text-[var(--status-coral)]': rep().valid !== true,
-                          }}
-                        >
-                          {rep().valid === true ? 'VERIFIED' : 'NEEDS REVIEW'}
-                        </span>
-                      </div>
-                      <pre class="text-[10.5px] font-mono-num max-h-36 overflow-auto m-0">
-                        {JSON.stringify(maskJson(rep(), privacyMask()), null, 2)}
-                      </pre>
-                    </div>
-                  )}
-                </Show>
-              </div>
-
-              <div class="omnia-surface-panel rounded-lg p-3.5 space-y-2 text-[11.5px] min-w-0 overflow-hidden">
-                <div class="font-bold text-[12.5px] flex items-center gap-1.5">
-                  <Link2 class="w-4 h-4 text-[var(--accent-cyan)]" />
-                  <span>Bidirectional Artifact Links ({links().length})</span>
-                </div>
-                <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] gap-1.5 items-center">
-                  <input
-                    type="text"
-                    placeholder="from_id"
-                    value={linkFrom()}
-                    onInput={(e) => setLinkFrom(e.currentTarget.value)}
-                    class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num"
-                  />
-                  <select
-                    value={linkRel()}
-                    onChange={(e) => setLinkRel(e.currentTarget.value)}
-                    class="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 font-mono-num"
-                  >
-                    <option value="satisfies">satisfies</option>
-                    <option value="blocks">blocks</option>
-                    <option value="derived_from">derived_from</option>
-                    <option value="supersedes">supersedes</option>
-                    <option value="learned_from">learned_from</option>
-                    <option value="cites">cites</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="to_id"
-                    value={linkTo()}
-                    onInput={(e) => setLinkTo(e.currentTarget.value)}
-                    class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num"
-                  />
-                  <button
-                    type="button"
-                    data-testid="lifecycle-link-btn"
-                    class="omnia-btn shrink-0 px-2 py-1"
-                    onClick={() => void handleLinkArtifacts()}
-                  >
-                    Link
-                  </button>
-                </div>
-                <div class="space-y-1 max-h-36 overflow-y-auto font-mono-num text-[11px]">
-                  <For each={links()}>
-                    {(l) => (
-                      <div class="px-2 py-1 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex justify-between gap-2">
-                        <span class="text-[var(--accent-cyan)] truncate">{String(l.fromId ?? l.from_id)}</span>
-                        <span class="text-[var(--accent-amber)]">[{String(l.relation)}]</span>
-                        <span class="text-[var(--status-emerald)] truncate">{String(l.toId ?? l.to_id)}</span>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        {/* 2. Interactive Todo Checklist & Receipt-Gated DoD Ledger */}
-        <Show when={subTab() === 'todo_dod'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <CheckSquare class="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span>Interactive Todo Checklist ({todoArtifacts().length})</span>
-              </div>
-              <div class="space-y-1.5">
-                <Show
-                  when={todoArtifacts().length > 0}
-                  fallback={<div class="text-[11.5px] font-mono-num text-[var(--ink-muted)]">Create a `todo` artifact in Tab 1 to manage live checklist items.</div>}
-                >
-                  <For each={todoArtifacts()}>
-                    {(t) => {
-                      const tid = String(t.id ?? '');
-                      const st = String(t.status ?? 'pending');
-                      return (
-                        <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 text-[12px]">
-                          <span class="font-medium truncate">{String(t.title ?? tid)}</span>
-                          <div class="flex gap-1 shrink-0">
-                            {(['pending', 'in_progress', 'done'] as const).map((nextSt) => (
-                              <button
-                                type="button"
-                                class="omnia-btn px-2 py-0.5 text-[10px]"
-                                classList={{ 'border-[var(--border-accent)] text-[var(--accent-cyan)]': st === nextSt }}
-                                onClick={async () => {
-                                  const r = await api.updateLifecycleTodo(tid, nextSt);
-                                  setStatusNote(r.ok ? `Todo ${tid} -> ${nextSt}` : `Todo (${r.error.code})`);
-                                  await loadAll();
-                                }}
-                              >
-                                {nextSt}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    }}
-                  </For>
-                </Show>
-              </div>
-            </div>
-
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <CheckCircle2 class="w-4 h-4 text-[var(--status-emerald)]" />
-                <span>Receipt-Gated Definition of Done (DoD) ({dodArtifacts().length})</span>
-              </div>
-              <div class="space-y-1.5">
-                <Show
-                  when={dodArtifacts().length > 0}
-                  fallback={<div class="text-[11.5px] font-mono-num text-[var(--ink-muted)]">No DoD gates stored yet. Every Verified gate requires an execution receipt.</div>}
-                >
-                  <For each={dodArtifacts()}>
-                    {(g) => {
-                      const gid = String(g.id ?? '');
-                      return (
-                        <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 text-[12px]">
-                          <div class="min-w-0">
-                            <div class="font-semibold truncate">{String(g.title ?? gid)}</div>
-                            <div class="text-[10.5px] font-mono-num text-[var(--ink-muted)]">
-                              status: {String(g.status ?? 'pending')}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            class="omnia-btn px-2 py-0.5 text-[10.5px]"
-                            onClick={async () => {
-                              const r = await api.updateLifecycleDod(gid, 'verified', `verified-ui-${Date.now()}`);
-                              setStatusNote(r.ok ? `DoD gate ${gid} verified with receipt` : `DoD (${r.error.code})`);
-                              await loadAll();
-                            }}
-                          >
-                            Mark Verified
-                          </button>
-                        </div>
-                      );
-                    }}
-                  </For>
-                </Show>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        {/* 3. Handoff (AGENT_NOTES Preserved) & Super Workflow State */}
-        <Show when={subTab() === 'handoff'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 text-[12px]">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <GitBranch class="w-4 h-4 text-[var(--accent-amber)]" />
-                <span>Atomic Handoff &amp; Checkpoint Writer (Preserves AGENT_NOTES)</span>
-              </div>
-              <textarea
-                rows={3}
-                placeholder="Completed verified summary..."
-                value={handoffSummary()}
-                onInput={(e) => setHandoffSummary(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-              />
-              <input
-                type="text"
-                placeholder="Next executable atomic action..."
-                value={handoffNext()}
-                onInput={(e) => setHandoffNext(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-              />
-              <textarea
-                rows={2}
-                placeholder="Optional AGENT_NOTES_START..END persistent notes..."
-                value={handoffNotes()}
-                onInput={(e) => setHandoffNotes(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-num text-[11px]"
-              />
-              <button
-                type="button"
-                class="omnia-btn omnia-btn-primary text-[11.5px]"
-                onClick={async () => {
-                  const r = await api.writeLifecycleHandoff(
-                    handoffSummary().trim() || 'Checkpoint updated',
-                    handoffNext().trim() || 'Resume remaining open gates',
-                    handoffNotes().trim() || undefined,
-                  );
-                  setStatusNote(r.ok ? 'Handoff checkpoint written atomically' : `Handoff (${r.error.code}): ${r.error.message}`);
-                  await loadAll();
-                }}
-              >
-                Write Atomic Handoff
-              </button>
-            </div>
-
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <Sparkles class="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span>Super-Plan / Super-Run Wave &amp; 3-Strike State</span>
-              </div>
-              <pre class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[11px] font-mono-num max-h-72 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(
-                  maskJson(
-                    {
-                      superStatus: superStatus() ?? { mode: 'ready', autoProceed: proceedPolicy(), tokenBudget: null },
-                      capabilities: superCaps() ?? { crates: 18, agentTools: 42, computerTools: 21 },
-                      workflowState: superState() ?? { state: 'ready', tokenBudget: null },
-                    },
-                    privacyMask(),
-                  ),
-                  null,
-                  2,
-                )}
-              </pre>
-            </div>
-          </div>
-        </Show>
-
-        {/* 4. 2-Tier Learn, Lessons & Crystallize -> Skill + Gap Radar */}
-        <Show when={subTab() === 'learn'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 text-[12px] min-w-0">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <GraduationCap class="w-4 h-4 text-[var(--status-emerald)]" />
-                <span>2-Tier Auto-Learn &amp; Lessons ({lessons().length})</span>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_130px] gap-2">
-                <input
-                  type="text"
-                  placeholder="Lesson title..."
-                  value={lessonTitle()}
-                  onInput={(e) => setLessonTitle(e.currentTarget.value)}
-                  class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-                />
-                <select
-                  value={lessonScope()}
-                  onChange={(e) => setLessonScope(e.currentTarget.value as 'project' | 'global')}
-                  class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5"
-                >
-                  <option value="project">Project Tier-1</option>
-                  <option value="global">Global Tier-2</option>
-                </select>
-              </div>
-              <textarea
-                rows={2}
-                placeholder="Reusable verified pitfall, invariant, or workflow lesson..."
-                value={lessonBody()}
-                onInput={(e) => setLessonBody(e.currentTarget.value)}
-                class="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-              />
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" class="omnia-btn omnia-btn-primary text-[11.5px]" onClick={() => void handleCaptureLesson()}>
-                  Capture Lesson
-                </button>
-                <button
-                  type="button"
-                  data-testid="lifecycle-sync-global-btn"
-                  disabled={globalSyncBusy()}
-                  class="omnia-btn text-[11.5px]"
-                  title="Atomically mirror Global Tier-2 Lessons across OmniaData and Antigravity"
-                  onClick={() => void handleSyncGlobalLessons()}
-                >
-                  <RefreshCw class="w-3.5 h-3.5 text-[var(--status-emerald)]" />
-                  <span>{globalSyncBusy() ? 'Syncing Global...' : 'Sync Global Lessons'}</span>
-                </button>
-              </div>
-              <Show when={globalSyncReceipt()}>
-                <pre
-                  data-testid="lifecycle-global-sync-receipt"
-                  class="p-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[10.5px] font-mono-num max-h-28 overflow-auto"
-                >
-                  {JSON.stringify(maskJson(globalSyncReceipt(), privacyMask()), null, 2)}
-                </pre>
-              </Show>
-
-              <div class="pt-2 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-                <input
-                  type="text"
-                  placeholder="Target skill slug (e.g. win32-dpi-guard)"
-                  value={promoteSlug()}
-                  onInput={(e) => setPromoteSlug(e.currentTarget.value)}
-                  class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-num"
-                />
-                <input
-                  type="text"
-                  placeholder="Use when ..."
-                  value={promoteTrigger()}
-                  onInput={(e) => setPromoteTrigger(e.currentTarget.value)}
-                  class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1"
-                />
-              </div>
-
-              <div class="space-y-1.5 max-h-60 overflow-y-auto">
-                <For each={lessons()}>
-                  {(l) => {
-                    const lid = String(l.id ?? '');
+                <For each={ARTIFACT_KINDS}>
+                  {(k) => {
+                    const cnt = () => artifacts().filter((a) => String(a.kind ?? '').toLowerCase() === k).length;
                     return (
-                      <div class="p-2.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                          <div class="font-semibold text-[var(--ink-primary)]">{String(l.title ?? lid)}</div>
-                          <div class="text-[11px] text-[var(--ink-secondary)] line-clamp-2">{String(l.lesson ?? l.content ?? '')}</div>
-                        </div>
-                        <button
-                          type="button"
-                          class="omnia-btn px-2 py-0.5 text-[10.5px] shrink-0"
-                          onClick={() => void handlePromoteLesson(lid)}
-                        >
-                          Crystallize -&gt; Skill
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setKindFilter(k)}
+                        aria-pressed={kindFilter() === k}
+                        class="seg__item font-mono text-[12px] uppercase"
+                      >
+                        {k} ({cnt()})
+                      </button>
                     );
                   }}
                 </For>
               </div>
-            </div>
 
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <Radar class="w-4 h-4 text-[var(--accent-amber)]" />
-                <span>Skill Gap Radar &amp; Semantic Overlap Telemetry</span>
-              </div>
-              <pre class="p-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-code)] text-[11px] font-mono-num max-h-80 overflow-auto whitespace-pre-wrap">
-                {JSON.stringify(maskJson(gapRadar() ?? { gaps: [] }, privacyMask()), null, 2)}
-              </pre>
-            </div>
-          </div>
-        </Show>
+              {/* 2-Column Artifacts List + Artifact Preview & Verifier */}
+              <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5">
+                {/* Left: Upsert + Artifact List Card */}
+                <section class="space-y-5 min-w-0">
+                  <div class="card">
+                    <div class="card__header">
+                      <h2 class="card__title">
+                        Create / Update Cross-Linked Artifact (SQLite WAL + Atomic LF)
+                      </h2>
+                    </div>
+                    <div class="card__body space-y-3">
+                      <div class="grid grid-cols-1 sm:grid-cols-[150px_1fr] gap-2">
+                        <select
+                          aria-label="Artifact Kind"
+                          value={artKind()}
+                          onChange={(e) => setArtKind(e.currentTarget.value)}
+                          class="select uppercase font-mono text-[12px]"
+                        >
+                          <For each={ARTIFACT_KINDS}>{(k) => <option value={k}>{k}</option>}</For>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Title (e.g. GOAL-01 Deep Research Default-ON)"
+                          value={artTitle()}
+                          onInput={(e) => setArtTitle(e.currentTarget.value)}
+                          class="input"
+                        />
+                      </div>
+                      <textarea
+                        rows={3}
+                        placeholder="Markdown content (supports [[wiki-links]], AC-1..N, and 6-state receipts)..."
+                        value={artContent()}
+                        onInput={(e) => setArtContent(e.currentTarget.value)}
+                        class="textarea font-mono text-[12px]"
+                      />
+                      <div class="flex justify-end">
+                        <button type="button" onClick={() => void handleUpsertArtifact()} class="btn btn--primary">
+                          <Plus class="w-3.5 h-3.5" />
+                          <span>Save Artifact</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
 
-        {/* 5. Deep Think Multi-Hypothesis Lab */}
-        <Show when={subTab() === 'think'}>
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2.5 text-[12px] min-w-0">
-              <div class="font-bold text-[13px] flex items-center gap-2">
-                <Brain class="w-4 h-4 text-[var(--accent-amber)]" />
-                <span>Deep Think Deliberation Engine (Hypotheses · Falsification · Red-Team)</span>
-              </div>
-              <div class="flex gap-2 min-w-0">
-                <input
-                  type="text"
-                  placeholder="Frame complex engineering or math problem..."
-                  value={thinkProblem()}
-                  onInput={(e) => setThinkProblem(e.currentTarget.value)}
-                  class="flex-1 min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
-                />
-                <button type="button" class="omnia-btn omnia-btn-primary shrink-0 text-[11.5px]" onClick={() => void handleStartThink()}>
-                  Start Think
-                </button>
+                  {/* PR#1 Artifact Inventory Card */}
+                  <div class="card">
+                    <div class="card__header">
+                      <h2 class="card__title">Artifacts</h2>
+                      <span class="chip tabular-nums">{filteredArtifacts().length}</span>
+                    </div>
+                    <div class="divide-y divide-[var(--line-1)] max-h-80 overflow-y-auto">
+                      <Show
+                        when={filteredArtifacts().length > 0}
+                        fallback={
+                          <div class="p-4 text-[12.5px] text-[var(--text-3)]">
+                            No artifacts match this filter yet. Create a Goal, Spec, Blueprint, Plan, Todo, or DoD gate above.
+                          </div>
+                        }
+                      >
+                        <For each={filteredArtifacts()}>
+                          {(art) => {
+                            const isSelected = () => selectedArt() === art;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedArt(art)}
+                                class="w-full py-3 px-4 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors border-0"
+                                style={{
+                                  background: isSelected() ? 'var(--accent-soft)' : 'transparent',
+                                  'box-shadow': isSelected() ? 'inset 2px 0 0 var(--accent)' : 'none',
+                                }}
+                              >
+                                <div class="min-w-0">
+                                  <div class="flex items-center gap-2">
+                                    <span class="chip chip--mono uppercase">
+                                      {String(art.kind ?? 'artifact')}
+                                    </span>
+                                    <span class="font-medium text-[13.5px] text-[var(--text-1)] truncate">
+                                      {maskText(String(art.title ?? art.id ?? 'Untitled'), privacyMask())}
+                                    </span>
+                                  </div>
+                                  <div class="text-[11.5px] font-mono text-[var(--text-3)] truncate mt-1">
+                                    id:{String(art.id ?? '')} · status:{String(art.status ?? 'active')}
+                                  </div>
+                                </div>
+                                <span class="status status--ok shrink-0">
+                                  {String(art.receiptState ?? art.status ?? 'active')}
+                                </span>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Right: Selected Artifact Preview, 4-Layer Citation Verifier & Bidirectional Links */}
+                <section class="space-y-5 min-w-0">
+                  <div class="card">
+                    <div class="card__header">
+                      <h2 class="card__title">Artifact Preview &amp; Verification</h2>
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="lifecycle-verify-citations-btn"
+                          disabled={citationVerifyBusy() || !selectedArt()}
+                          onClick={() => void handleVerifyCitations()}
+                          class="btn btn--sm"
+                        >
+                          <FileCheck2 class="w-3.5 h-3.5" />
+                          <span>{citationVerifyBusy() ? 'Checking...' : '4-Layer Citations'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleVerifySelected()}
+                          class="btn btn--sm"
+                        >
+                          <ShieldCheck class="w-3.5 h-3.5" />
+                          <span>Verify Artifact</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="card__body space-y-3">
+                      <Show
+                        when={selectedArt()}
+                        fallback={<div class="py-4 text-[12.5px] text-[var(--text-3)]">Select an artifact to inspect.</div>}
+                      >
+                        {(art) => (
+                          <div
+                            class="om-prose p-4 rounded-[10px] border border-[var(--line-1)] bg-[var(--code-bg)] max-h-64 overflow-y-auto text-[13px]"
+                            innerHTML={renderRichMarkdown(maskText(String(art().content ?? art().body ?? ''), privacyMask()))}
+                          />
+                        )}
+                      </Show>
+
+                      <Show when={verifyReport()}>
+                        <StructuredPayloadView data={verifyReport()} title="Deterministic Artifact Verifier" />
+                      </Show>
+
+                      <Show when={citationReport()}>
+                        <div data-testid="lifecycle-citation-report">
+                          <StructuredPayloadView data={citationReport()} title="4-Layer Citation Audit" />
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+
+                  {/* Bidirectional Artifact Links Card */}
+                  <div class="card">
+                    <div class="card__header">
+                      <h2 class="card__title flex items-center gap-1.5">
+                        <Link2 class="w-3.5 h-3.5" />
+                        <span>Bidirectional Artifact Links</span>
+                      </h2>
+                      <span class="chip tabular-nums">{links().length}</span>
+                    </div>
+                    <div class="card__body space-y-3">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="from_id"
+                          value={linkFrom()}
+                          onInput={(e) => setLinkFrom(e.currentTarget.value)}
+                          class="input flex-1 min-w-[90px] font-mono text-[12px]"
+                        />
+                        <select
+                          aria-label="Link Relation"
+                          value={linkRel()}
+                          onChange={(e) => setLinkRel(e.currentTarget.value)}
+                          class="select w-32 font-mono text-[12px]"
+                        >
+                          <option value="satisfies">satisfies</option>
+                          <option value="blocks">blocks</option>
+                          <option value="derived_from">derived_from</option>
+                          <option value="supersedes">supersedes</option>
+                          <option value="learned_from">learned_from</option>
+                          <option value="cites">cites</option>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="to_id"
+                          value={linkTo()}
+                          onInput={(e) => setLinkTo(e.currentTarget.value)}
+                          class="input flex-1 min-w-[90px] font-mono text-[12px]"
+                        />
+                        <button
+                          type="button"
+                          data-testid="lifecycle-link-btn"
+                          onClick={() => void handleLinkArtifacts()}
+                          class="btn btn--sm"
+                        >
+                          Link
+                        </button>
+                      </div>
+                      <div class="divide-y divide-[var(--line-1)] max-h-36 overflow-y-auto text-[12px] font-mono">
+                        <For each={links()}>
+                          {(l) => (
+                            <div class="py-1.5 flex items-center justify-between gap-2">
+                              <span class="truncate">{String(l.fromId ?? l.from_id)}</span>
+                              <span class="chip chip--mono">{String(l.relation)}</span>
+                              <span class="truncate">{String(l.toId ?? l.to_id)}</span>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  </div>
+                </section>
               </div>
 
-              <Show when={activeThinkId()}>
-                <div class="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 min-w-0">
-                  <div class="text-[11px] font-mono-num text-[var(--accent-cyan)]">Active Think ID: {activeThinkId()}</div>
-                  <div class="grid grid-cols-[minmax(0,130px)_minmax(0,1fr)_auto] gap-1.5 items-center">
+              {/* Todo Checklist, Receipt-Gated DoD & Atomic Handoff Row */}
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <section class="card min-w-0">
+                  <div class="card__header">
+                    <h3 class="card__title flex items-center gap-1.5">
+                      <CheckSquare class="w-4 h-4 text-[var(--text-2)]" />
+                      <span>Todo Checklist</span>
+                    </h3>
+                    <span class="chip tabular-nums">{todoArtifacts().length}</span>
+                  </div>
+                  <div class="card__body divide-y divide-[var(--line-1)] max-h-56 overflow-y-auto text-[12.5px]">
+                    <Show
+                      when={todoArtifacts().length > 0}
+                      fallback={
+                        <div class="py-2 text-[12px] text-[var(--text-3)]">
+                          Create a `todo` artifact above to manage checklist items.
+                        </div>
+                      }
+                    >
+                      <For each={todoArtifacts()}>
+                        {(todo) => {
+                          const tid = String(todo.id ?? '');
+                          const st = String(todo.status ?? 'pending');
+                          return (
+                            <div class="py-2.5 flex items-center justify-between gap-2">
+                              <span class="truncate font-medium">{String(todo.title ?? tid)}</span>
+                              <div class="seg shrink-0">
+                                {(['pending', 'in_progress', 'done'] as const).map((nextSt) => (
+                                  <button
+                                    type="button"
+                                    aria-pressed={st === nextSt}
+                                    class="seg__item text-[11px] px-2"
+                                    onClick={async () => {
+                                      await api.updateLifecycleTodo(tid, nextSt);
+                                      await loadAll();
+                                    }}
+                                  >
+                                    {nextSt}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </Show>
+                  </div>
+                </section>
+
+                <section class="card min-w-0">
+                  <div class="card__header">
+                    <h3 class="card__title flex items-center gap-1.5">
+                      <CheckCircle2 class="w-4 h-4 text-[var(--ok)]" />
+                      <span>Receipt-Gated DoD</span>
+                    </h3>
+                    <span class="chip tabular-nums">{dodArtifacts().length}</span>
+                  </div>
+                  <div class="card__body divide-y divide-[var(--line-1)] max-h-56 overflow-y-auto text-[12.5px]">
+                    <Show
+                      when={dodArtifacts().length > 0}
+                      fallback={
+                        <div class="py-2 text-[12px] text-[var(--text-3)]">
+                          Every Verified DoD gate requires an execution receipt.
+                        </div>
+                      }
+                    >
+                      <For each={dodArtifacts()}>
+                        {(g) => {
+                          const gid = String(g.id ?? '');
+                          return (
+                            <div class="py-2.5 flex items-center justify-between gap-2">
+                              <div class="min-w-0">
+                                <div class="font-medium truncate">{String(g.title ?? gid)}</div>
+                                <div class="text-[11px] font-mono text-[var(--text-3)]">
+                                  status:{String(g.status ?? 'pending')}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                class="btn btn--sm shrink-0"
+                                onClick={async () => {
+                                  await api.updateLifecycleDod(gid, 'verified', `verified-ui-${Date.now()}`);
+                                  await loadAll();
+                                }}
+                              >
+                                Mark Verified
+                              </button>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </Show>
+                  </div>
+                </section>
+
+                <section class="card min-w-0">
+                  <div class="card__header">
+                    <h3 class="card__title flex items-center gap-1.5">
+                      <GitBranch class="w-4 h-4 text-[var(--text-2)]" />
+                      <span>Atomic Handoff &amp; Checkpoint</span>
+                    </h3>
+                  </div>
+                  <div class="card__body space-y-2.5">
                     <input
                       type="text"
-                      value={branchLabel()}
-                      onInput={(e) => setBranchLabel(e.currentTarget.value)}
-                      class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px]"
+                      placeholder="Completed verified summary..."
+                      value={handoffSummary()}
+                      onInput={(e) => setHandoffSummary(e.currentTarget.value)}
+                      class="input text-[12.5px]"
                     />
                     <input
                       type="text"
-                      placeholder="Alternative hypothesis / contrarian design..."
-                      value={branchHyp()}
-                      onInput={(e) => setBranchHyp(e.currentTarget.value)}
-                      class="min-w-0 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px]"
+                      placeholder="Next executable atomic action..."
+                      value={handoffNext()}
+                      onInput={(e) => setHandoffNext(e.currentTarget.value)}
+                      class="input text-[12.5px]"
                     />
-                    <button type="button" class="omnia-btn shrink-0 px-2 py-1 text-[11px]" onClick={() => void handleAddBranch()}>
-                      Add Branch
+                    <input
+                      type="text"
+                      placeholder="Optional AGENT_NOTES..."
+                      value={handoffNotes()}
+                      onInput={(e) => setHandoffNotes(e.currentTarget.value)}
+                      class="input font-mono text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn--primary btn--block"
+                      onClick={async () => {
+                        const r = await api.writeLifecycleHandoff(
+                          handoffSummary().trim() || 'Checkpoint updated',
+                          handoffNext().trim() || 'Resume remaining open gates',
+                          handoffNotes().trim() || undefined,
+                        );
+                        setStatusNote(r.ok ? 'Handoff checkpoint written atomically' : `Handoff (${r.error.code})`);
+                        await loadAll();
+                      }}
+                    >
+                      Write Atomic Handoff
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </Show>
+
+          {/* TAB 2: Deep Think (`/api/v5/think/*`) */}
+          <Show when={activeTab() === 'think'}>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <section class="card min-w-0">
+                <div class="card__header">
+                  <div>
+                    <h2 class="card__title">Deep Think Deliberation Engine</h2>
+                    <p class="text-[12px] text-[var(--text-3)] m-0">
+                      Multi-hypothesis exploration, executable falsification, and adversarial red-teaming.
+                    </p>
+                  </div>
+                </div>
+                <div class="card__body space-y-4">
+                  {/* Start Think Session */}
+                  <div class="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Frame complex engineering, math, or concurrency problem..."
+                      value={thinkProblem()}
+                      onInput={(e) => setThinkProblem(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleStartThink();
+                      }}
+                      class="input flex-1"
+                    />
+                    <button type="button" onClick={() => void handleStartThink()} class="btn btn--primary shrink-0">
+                      Start Think
+                    </button>
+                  </div>
+
+                  {/* Add Branch / Falsify / Red-Team / Conclude */}
+                  <div class="divide-y divide-[var(--line-1)] border-t border-b border-[var(--line-1)]">
+                    <div class="py-3.5 space-y-2">
+                      <div class="flex items-center justify-between text-[12.5px]">
+                        <span class="font-medium text-[var(--text-1)]">1. Add Hypothesis Branch</span>
+                        <span class="chip chip--mono">
+                          thinkId:{activeThinkId() || 'none'}
+                        </span>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-[150px_1fr_auto] gap-2">
+                        <input
+                          type="text"
+                          value={branchLabel()}
+                          onInput={(e) => setBranchLabel(e.currentTarget.value)}
+                          class="input text-[12.5px]"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Alternative hypothesis or contrarian design..."
+                          value={branchHyp()}
+                          onInput={(e) => setBranchHyp(e.currentTarget.value)}
+                          class="input text-[12.5px]"
+                        />
+                        <button type="button" onClick={() => void handleAddBranch()} class="btn">
+                          Add Branch
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="py-3.5 space-y-2">
+                      <div class="text-[12.5px] font-medium text-[var(--text-1)]">
+                        2. Record Executable Falsification (`/api/v5/think/falsify`)
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                        <input
+                          type="text"
+                          placeholder="Check command / invariant test..."
+                          value={falsifyCheckCmd()}
+                          onInput={(e) => setFalsifyCheckCmd(e.currentTarget.value)}
+                          class="input font-mono text-[12px]"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Observed evidence receipt..."
+                          value={falsifyEvidence()}
+                          onInput={(e) => setFalsifyEvidence(e.currentTarget.value)}
+                          class="input text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          class="btn"
+                          onClick={async () => {
+                            if (!activeThinkId()) return;
+                            const r = await api.recordThinkFalsification(
+                              activeThinkId(),
+                              branchLabel(),
+                              falsifyCheckCmd().trim() || 'cargo test',
+                              true,
+                              falsifyEvidence().trim() || 'passed',
+                            );
+                            setThinkResultPayload(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                            await loadAll();
+                          }}
+                        >
+                          Record Falsification
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="py-3.5 space-y-2">
+                      <div class="text-[12.5px] font-medium text-[var(--text-1)]">
+                        3. Adversarial Red-Team &amp; Conclusion (`/api/v5/think/redteam`, `/conclude`)
+                      </div>
+                      <div class="flex gap-2">
+                        <input
+                          type="text"
+                          placeholder="Adversarial critique or failure mode..."
+                          value={redteamCritique()}
+                          onInput={(e) => setRedteamCritique(e.currentTarget.value)}
+                          class="input flex-1 text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          class="btn shrink-0"
+                          onClick={async () => {
+                            if (!activeThinkId() || !redteamCritique().trim()) return;
+                            const r = await api.recordThinkRedteam(
+                              activeThinkId(),
+                              'adversarial-critic',
+                              redteamCritique().trim(),
+                              true,
+                            );
+                            setThinkResultPayload(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                            setRedteamCritique('');
+                            await loadAll();
+                          }}
+                        >
+                          Red-Team
+                        </button>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-[150px_1fr_auto] gap-2 pt-1">
+                        <input
+                          type="text"
+                          placeholder="Winning branch..."
+                          value={concludeWinner()}
+                          onInput={(e) => setConcludeWinner(e.currentTarget.value)}
+                          class="input text-[12.5px]"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Synthesis rationale..."
+                          value={concludeRationale()}
+                          onInput={(e) => setConcludeRationale(e.currentTarget.value)}
+                          class="input text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          class="btn btn--primary"
+                          onClick={async () => {
+                            if (!activeThinkId()) return;
+                            const r = await api.concludeThinkSession(
+                              activeThinkId(),
+                              concludeWinner().trim() || branchLabel(),
+                              concludeRationale().trim() || 'Falsification survived',
+                            );
+                            setThinkResultPayload(r.ok ? r.data : { error: r.error.code, message: r.error.message });
+                            await loadAll();
+                          }}
+                        >
+                          Conclude
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Right: Persisted Deep Think Sessions + StructuredPayloadView */}
+              <section class="card min-w-0">
+                <div class="card__header">
+                  <h2 class="card__title">Persisted Deep Think Sessions</h2>
+                  <span class="chip tabular-nums">{thinkSessions().length}</span>
+                </div>
+                <div class="card__body space-y-4">
+                  <div class="divide-y divide-[var(--line-1)] border-t border-b border-[var(--line-1)] max-h-64 overflow-y-auto">
+                    <Show
+                      when={thinkSessions().length > 0}
+                      fallback={
+                        <div class="py-4 text-[12.5px] text-[var(--text-3)]">
+                          No Deep Think sessions recorded yet. Start one on the left.
+                        </div>
+                      }
+                    >
+                      <For each={thinkSessions()}>
+                        {(ts) => {
+                          const tid = String(ts.id ?? ts.thinkId ?? '');
+                          const isSelected = () => activeThinkId() === tid;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setActiveThinkId(tid)}
+                              class="w-full py-3 px-2 text-left flex items-center justify-between gap-3 cursor-pointer border-0"
+                              style={{
+                                background: isSelected() ? 'var(--accent-soft)' : 'transparent',
+                                'box-shadow': isSelected() ? 'inset 2px 0 0 var(--accent)' : 'none',
+                              }}
+                            >
+                              <div class="min-w-0">
+                                <div class="font-medium text-[13.5px] text-[var(--text-1)] truncate">
+                                  {String(ts.problem ?? tid)}
+                                </div>
+                                <div class="text-[11.5px] font-mono text-[var(--text-3)]">
+                                  id:{tid} · stage:{String(ts.stage ?? 'active')} · branches:
+                                  {Array.isArray(ts.branches) ? ts.branches.length : 0}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </Show>
+                  </div>
+
+                  <StructuredPayloadView
+                    data={selectedThinkSession() ?? thinkResultPayload()}
+                    title="Deep Think Session Payload"
+                  />
+                </div>
+              </section>
+            </div>
+          </Show>
+
+          {/* TAB 3: 3-Way Learn (`/api/v5/learn/*`) */}
+          <Show when={activeTab() === 'learn'}>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <section class="card min-w-0">
+                <div class="card__header">
+                  <div>
+                    <h2 class="card__title">
+                      3-Way Auto-Learn &amp; Lesson Crystallizer ({lessons().length})
+                    </h2>
+                    <p class="text-[12px] text-[var(--text-3)] m-0">
+                      Mirrors validated lessons atomically across Omnia, Antigravity, and Codex.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="lifecycle-sync-global-btn"
+                    disabled={globalSyncBusy()}
+                    onClick={() => void handleSyncGlobalLessons()}
+                    class="btn btn--sm"
+                  >
+                    <RefreshCw class="w-3.5 h-3.5" />
+                    <span>{globalSyncBusy() ? 'Syncing...' : 'Sync Global'}</span>
+                  </button>
+                </div>
+
+                <div class="card__body space-y-4">
+                  <div class="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-2">
+                    <input
+                      type="text"
+                      placeholder="Lesson title..."
+                      value={lessonTitle()}
+                      onInput={(e) => setLessonTitle(e.currentTarget.value)}
+                      class="input"
+                    />
+                    <select
+                      aria-label="Lesson Scope"
+                      value={lessonScope()}
+                      onChange={(e) => setLessonScope(e.currentTarget.value as 'project' | 'global')}
+                      class="select text-[12.5px]"
+                    >
+                      <option value="project">Project Tier-1</option>
+                      <option value="global">Global Tier-2</option>
+                    </select>
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    placeholder="Reusable verified pitfall, invariant, or workflow lesson..."
+                    value={lessonBody()}
+                    onInput={(e) => setLessonBody(e.currentTarget.value)}
+                    class="textarea"
+                  />
+
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 flex-1">
+                      <input
+                        type="text"
+                        placeholder="Target skill slug (e.g. win32-dpi-guard)"
+                        value={promoteSlug()}
+                        onInput={(e) => setPromoteSlug(e.currentTarget.value)}
+                        class="input font-mono text-[12px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Use when ..."
+                        value={promoteTrigger()}
+                        onInput={(e) => setPromoteTrigger(e.currentTarget.value)}
+                        class="input text-[12px]"
+                      />
+                    </div>
+                    <button type="button" onClick={() => void handleCaptureLesson()} class="btn btn--primary shrink-0">
+                      Capture Lesson
+                    </button>
+                  </div>
+
+                  <Show when={globalSyncReceipt()}>
+                    <div data-testid="lifecycle-global-sync-receipt">
+                      <StructuredPayloadView data={globalSyncReceipt()} title="Global Sync Receipt" />
+                    </div>
+                  </Show>
+
+                  <div class="divide-y divide-[var(--line-1)] border-t border-b border-[var(--line-1)] max-h-72 overflow-y-auto">
+                    <For each={lessons()}>
+                      {(l) => {
+                        const lid = String(l.id ?? '');
+                        return (
+                          <div class="py-3 flex items-start justify-between gap-3">
+                            <div class="min-w-0">
+                              <div class="font-medium text-[13.5px] text-[var(--text-1)]">
+                                {String(l.title ?? lid)}
+                              </div>
+                              <div class="text-[12px] text-[var(--text-2)] line-clamp-2">
+                                {String(l.lesson ?? l.content ?? '')}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handlePromoteLesson(lid)}
+                              class="btn btn--sm shrink-0"
+                            >
+                              Crystallize -&gt; Skill
+                            </button>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card min-w-0">
+                <div class="card__header">
+                  <h2 class="card__title">Skill Gap Radar &amp; Semantic Overlap Telemetry</h2>
+                </div>
+                <div class="card__body">
+                  <StructuredPayloadView
+                    data={gapRadar() ?? { gaps: [] }}
+                    title={langPref() === 'vi' ? 'Radar Lỗ hổng Kỹ năng' : 'Skill Gap Radar'}
+                  />
+                </div>
+              </section>
+            </div>
+          </Show>
+
+          {/* TAB 4: Super-Run Engine (`/api/v5/super/*` + Standing User DNA Profile) */}
+          <Show when={activeTab() === 'super_engine'}>
+            <div data-testid="super-command-center" class="space-y-5">
+              {/* 4 PR#1 Summary Tiles */}
+              <div
+                data-testid="super-capability-pills"
+                class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+              >
+                <div class="card card--pad space-y-1">
+                  <div class="text-[12px] text-[var(--text-3)]">Workflow Mode</div>
+                  <div
+                    data-testid="super-mode-badge"
+                    class="text-[20px] font-semibold tracking-tight font-mono uppercase text-[var(--text-1)]"
+                  >
+                    {superSummary().mode} · {superSummary().phase}
+                  </div>
+                  <div class="text-[11.5px] font-mono text-[var(--text-3)]">
+                    tokenBudget: null · steers:{superSummary().steers}
+                  </div>
+                </div>
+
+                <div class="card card--pad space-y-1">
+                  <div class="text-[12px] text-[var(--text-3)]">Cleanroom Audit Streak</div>
+                  <div
+                    data-testid="super-audit-streak"
+                    class="text-[22px] font-semibold tabular-nums"
+                    style={{
+                      color: superSummary().auditStreak >= 3 ? 'var(--ok)' : 'var(--text-1)',
+                    }}
+                  >
+                    {superSummary().auditStreak} / 3
+                  </div>
+                  <div class="text-[11.5px] font-mono text-[var(--text-3)]">
+                    Goal Persist: {superSummary().goalPersistence ? 'ON' : 'STANDBY'}
+                  </div>
+                </div>
+
+                <div class="card card--pad space-y-1">
+                  <div class="text-[12px] text-[var(--text-3)]">Workspace &amp; Tools</div>
+                  <div class="text-[22px] font-semibold tabular-nums text-[var(--text-1)]">
+                    {superSummary().crates} Crates
+                  </div>
+                  <div class="text-[11.5px] font-mono text-[var(--text-3)]">
+                    {superSummary().agentTools}+{superSummary().computerTools} Tools · Swarm 32-Cap
+                  </div>
+                </div>
+
+                <div class="card card--pad space-y-1.5">
+                  <div class="text-[12px] text-[var(--text-3)]">AutoProceedPolicy</div>
+                  <div
+                    data-testid="super-proceed-selector"
+                    class="seg"
+                    title="POST /api/v5/super/proceed — AutoProceedPolicy"
+                  >
+                    {(['off', 'standard', 'full'] as const).map((pol) => (
+                      <button
+                        type="button"
+                        class="seg__item"
+                        data-proceed-policy={pol}
+                        aria-pressed={proceedPolicy() === pol}
+                        disabled={superActionBusy()}
+                        onClick={() => void handleSetProceedPolicy(pol)}
+                      >
+                        {pol === 'off' ? 'Off' : pol === 'standard' ? 'Standard' : 'Full'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Mission Goal Launcher Card */}
+              <section class="card">
+                <div class="card__header">
+                  <h2 class="card__title">Unified `/super-plan` &amp; `/super-run` Launcher</h2>
+                  <Show when={superSummary().activeGoal}>
+                    <span class="chip chip--mono truncate max-w-[360px]">
+                      Active Goal: {maskText(superSummary().activeGoal, privacyMask())}
+                    </span>
+                  </Show>
+                </div>
+                <div class="card__body flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    data-testid="super-goal-input"
+                    placeholder="Enter mission goal for /super-plan or /super-run..."
+                    value={superGoalInput()}
+                    onInput={(e) => setSuperGoalInput(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        void handleLaunchSuperRun();
+                      }
+                    }}
+                    class="input flex-1 min-w-[220px]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="super-launch-plan-btn"
+                    disabled={superActionBusy()}
+                    onClick={() => void handleLaunchSuperPlan()}
+                    class="btn"
+                  >
+                    <Compass class="w-3.5 h-3.5" />
+                    <span>Launch /super-plan</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="super-launch-run-btn"
+                    disabled={superActionBusy()}
+                    onClick={() => void handleLaunchSuperRun()}
+                    class="btn btn--primary"
+                  >
+                    <Rocket class="w-3.5 h-3.5" />
+                    <span>Launch /super-run</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="super-cancel-run-btn"
+                    disabled={superActionBusy()}
+                    onClick={() => void handleCancelSuperRun()}
+                    class="btn btn--danger"
+                  >
+                    <Square class="w-3.5 h-3.5" />
+                    <span>Cancel Run</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Standing User DNA Profile Card */}
+              <section data-testid="standing-user-dna-card" class="card">
+                <div class="card__header flex-wrap">
+                  <div class="flex items-center gap-2.5">
+                    <Fingerprint class="w-4 h-4 text-[var(--ok)]" />
+                    <div>
+                      <h2 class="card__title">
+                        Standing User DNA Profile (8 Permanent Principles)
+                      </h2>
+                      <p class="text-[12px] font-mono text-[var(--text-3)] m-0">
+                        {maskText(profilePath(), privacyMask())} ·{' '}
+                        <span data-testid="standing-dna-count-badge">
+                          {standingProfile().alwaysOn ? `ALWAYS-ON · ${activeDnaCount()}/8` : `PAUSED · ${activeDnaCount()}/8`}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-3">
+                    <label class="flex items-center gap-2 text-[12.5px] text-[var(--text-2)]">
+                      <span>Always-On</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={standingProfile().alwaysOn}
+                        data-testid="standing-dna-always-on-toggle"
+                        disabled={profileBusy()}
+                        onClick={() =>
+                          void handleUpdateStandingProfile(
+                            { alwaysOn: !standingProfile().alwaysOn },
+                            `Always-On -> ${!standingProfile().alwaysOn ? 'ON' : 'OFF'}`,
+                          )
+                        }
+                        class="om-switch"
+                      >
+                        <span class="om-switch-thumb" />
+                      </button>
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="standing-dna-reset-btn"
+                      disabled={profileBusy()}
+                      onClick={() => void handleResetStandingProfile()}
+                      class="btn btn--sm"
+                    >
+                      <RotateCcw class="w-3 h-3" />
+                      <span>Reset Defaults</span>
                     </button>
                   </div>
                 </div>
-              </Show>
-            </div>
 
-            <div class="omnia-surface-panel rounded-lg p-4 space-y-2">
-              <div class="font-bold text-[13px]">Persisted Deep Think Sessions ({thinkSessions().length})</div>
-              <div class="space-y-2 max-h-80 overflow-y-auto text-[11.5px] font-mono-num">
-                <Show
-                  when={thinkSessions().length > 0}
-                  fallback={<div class="text-[var(--ink-muted)]">No Deep Think sessions recorded yet. Start one on the left or run a chat turn with Think: Auto/Deep.</div>}
-                >
-                  <For each={thinkSessions()}>
-                    {(ts) => {
-                      const tid = String(ts.id ?? ts.thinkId ?? '');
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setActiveThinkId(tid)}
-                          class="w-full p-2.5 rounded border bg-[var(--bg-canvas)] text-left cursor-pointer space-y-1"
-                          classList={{
-                            'border-[var(--border-accent)]': activeThinkId() === tid,
-                            'border-[var(--border-subtle)]': activeThinkId() !== tid,
-                          }}
-                        >
-                          <div class="font-semibold text-[var(--ink-primary)]">{String(ts.problem ?? tid)}</div>
-                          <div class="text-[10.5px] text-[var(--ink-muted)]">
-                            stage:{String(ts.stage ?? 'active')} · branches:{Array.isArray(ts.branches) ? ts.branches.length : 0}
+                <div class="card__body space-y-4">
+                  <div class="divide-y divide-[var(--line-1)] border-t border-b border-[var(--line-1)]">
+                    <For each={STANDING_DNA_RULES}>
+                      {(rule) => {
+                        const isOn = () => rule.enabled(standingProfile());
+                        return (
+                          <div class="py-3 flex items-center justify-between gap-4">
+                            <div class="min-w-0">
+                              <div class="text-[13.5px] font-medium text-[var(--text-1)]">{rule.label}</div>
+                              <div class="text-[12px] text-[var(--text-2)]">{rule.detail}</div>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isOn()}
+                              data-testid={`standing-dna-rule-${rule.id}`}
+                              disabled={profileBusy()}
+                              onClick={() =>
+                                void handleUpdateStandingProfile(
+                                  rule.patch(!isOn()),
+                                  `${rule.label} -> ${!isOn() ? 'ON' : 'OFF'}`,
+                                )
+                              }
+                              class="om-switch"
+                            >
+                              <span class="om-switch-thumb" />
+                            </button>
                           </div>
-                        </button>
-                      );
-                    }}
-                  </For>
-                </Show>
-              </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="text"
+                      data-testid="standing-dna-notes-input"
+                      aria-label="Standing User DNA custom notes"
+                      placeholder="Optional persistent customStanding notes injected with User DNA..."
+                      value={profileNotesDraft()}
+                      onInput={(e) => setProfileNotesDraft(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes');
+                        }
+                      }}
+                      class="input flex-1 font-mono text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      data-testid="standing-dna-notes-save"
+                      disabled={profileBusy()}
+                      onClick={() =>
+                        void handleUpdateStandingProfile({ customNotes: profileNotesDraft() }, 'Custom Notes')
+                      }
+                      class="btn"
+                    >
+                      Save Notes
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <StructuredPayloadView
+                data={{
+                  superStatus: superStatus() ?? { mode: 'ready', autoProceed: proceedPolicy(), tokenBudget: null },
+                  capabilities: superCaps() ?? { crates: 18, agentTools: 42, computerTools: 21 },
+                  workflowState: superState() ?? { state: 'ready', tokenBudget: null },
+                }}
+                title="Super-Plan / Super-Run Telemetry Payload"
+              />
             </div>
-          </div>
-        </Show>
+          </Show>
+        </div>
       </div>
     </div>
   );

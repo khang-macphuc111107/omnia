@@ -576,6 +576,29 @@ fn provider_key_configured(key_spec: &str) -> bool {
                 .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()))
 }
 
+fn has_provider_credential(provider_id: &str, api_key: &str) -> bool {
+    let cred_present = omnia_core::credentials::CredentialStore::resolve_secret(&format!(
+        "omnia:provider:{provider_id}"
+    ))
+    .ok()
+    .flatten()
+    .is_some();
+    cred_present || provider_key_configured(api_key)
+}
+
+fn collect_configured_providers() -> Vec<String> {
+    read_models_config(None)
+        .ok()
+        .map(|cfg| {
+            cfg.providers
+                .into_iter()
+                .filter(|prov| has_provider_credential(&prov.id, &prov.api_key))
+                .map(|prov| prov.id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn register_configured_router_candidates(router: &DynamicProviderRouter) {
     let providers = read_models_config(None)
         .ok()
@@ -583,13 +606,7 @@ fn register_configured_router_candidates(router: &DynamicProviderRouter) {
         .unwrap_or_default();
     for (priority, prov) in providers.iter().enumerate() {
         let provider_id = &prov.id;
-        let cred_present = omnia_core::credentials::CredentialStore::resolve_secret(&format!(
-            "omnia:provider:{provider_id}"
-        ))
-        .ok()
-        .flatten()
-        .is_some();
-        let has_cred = cred_present || provider_key_configured(&prov.api_key);
+        let has_cred = has_provider_credential(provider_id, &prov.api_key);
 
         for (m_idx, model) in prov.models.iter().enumerate() {
             let mut caps = ModelCapabilities::standard_candidate();
@@ -794,7 +811,10 @@ async fn handle_health(state: &StudioState) -> HttpResponse {
     let working_set_bytes = query_working_set_bytes();
     let skill_count = state.skills.list_skills().map(|v| v.len()).unwrap_or(0);
     let peer_count = state.peer_mesh.agents().map(|v| v.len()).unwrap_or(0);
-    let rust_runtime = if state.config.runtime_url.is_some() {
+    let configured_providers = collect_configured_providers();
+    let provider_configured = !configured_providers.is_empty();
+    let runtime_reachable = state.config.runtime_url.is_some();
+    let rust_runtime = if runtime_reachable {
         "configured"
     } else {
         "standalone"
@@ -809,6 +829,10 @@ async fn handle_health(state: &StudioState) -> HttpResponse {
         "ok": true,
         "state": "online",
         "demoMode": false,
+        "studioOnline": true,
+        "runtimeReachable": runtime_reachable,
+        "providerConfigured": provider_configured,
+        "configuredProviders": configured_providers,
         "workspaceRoot": workspace_root,
         "engine": "Omnia Full Native Rust",
         "compiler": detect_rustc_version(),
@@ -3200,6 +3224,58 @@ mod tests {
         assert_eq!(poll_after.status, 200);
         let paj: Value = serde_json::from_slice(&poll_after.body).unwrap();
         assert_eq!(paj["messages"].as_array().unwrap().len(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn health_reports_honest_runtime_and_provider_shape_without_secrets() {
+        let dir = std::env::temp_dir().join(format!("omnia-health-shape-{}", omnia_core::uuid_v4()));
+        let rb = dir.join("rollback");
+        let _ = fs::create_dir_all(&rb);
+
+        let standalone_cfg = StudioConfig {
+            db_path: Some(dir.join("standalone.db")),
+            rollback_root: rb.clone(),
+            runtime_url: None,
+            ..StudioConfig::default()
+        };
+        let standalone_state = StudioState::new(standalone_cfg).expect("standalone state");
+        let resp = handle_health(&standalone_state).await;
+        assert_eq!(resp.status, 200);
+        let body: Value = serde_json::from_slice(&resp.body).expect("health json");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["studioOnline"], true);
+        assert_eq!(body["runtimeReachable"], false);
+        assert_eq!(body["rustRuntime"], "standalone");
+        assert!(body["providerConfigured"].is_boolean());
+        let providers = body["configuredProviders"]
+            .as_array()
+            .expect("configuredProviders array");
+        assert_eq!(body["providerConfigured"].as_bool(), Some(!providers.is_empty()));
+        for item in providers {
+            let id = item.as_str().expect("provider id string");
+            assert!(!id.is_empty());
+            assert!(!id.contains("secret") && !id.contains("sk-"));
+        }
+        let raw_text = String::from_utf8_lossy(&resp.body);
+        assert!(!raw_text.contains("apiKey"));
+        assert!(!raw_text.contains("api_key"));
+        drop(standalone_state);
+
+        let runtime_cfg = StudioConfig {
+            db_path: Some(dir.join("runtime.db")),
+            rollback_root: rb,
+            runtime_url: Some("http://127.0.0.1:8790".to_string()),
+            ..StudioConfig::default()
+        };
+        let runtime_state = StudioState::new(runtime_cfg).expect("runtime state");
+        let rt_resp = handle_health(&runtime_state).await;
+        assert_eq!(rt_resp.status, 200);
+        let rt_body: Value = serde_json::from_slice(&rt_resp.body).expect("runtime health json");
+        assert_eq!(rt_body["studioOnline"], true);
+        assert_eq!(rt_body["runtimeReachable"], true);
+        assert_eq!(rt_body["rustRuntime"], "configured");
+
         let _ = fs::remove_dir_all(dir);
     }
 }

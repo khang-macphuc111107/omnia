@@ -1,0 +1,1948 @@
+{
+  "$schema": "omnia.notebooklm.studio_all_11.v1",
+  "schema_version": 1,
+  "fixture_id": "studio_all_11",
+  "status_code_rules": {
+    "1": "in_progress",
+    "2_audio_with_media_urls": "completed",
+    "2_other_supported_types": "queued",
+    "3": "completed",
+    "4": "failed",
+    "5": "suggested"
+  },
+  "type_4_disambiguation_slot": "row[9][1][0] -> 1 or null = flashcards, 2 = quiz, 4 = mind_map, other = unsupported",
+  "studio_types": [
+    {
+      "index": 1,
+      "name": "audio",
+      "type_code": 1,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          1,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ],
+            [
+              [
+                "src-0002"
+              ]
+            ]
+          ],
+          null,
+          null,
+          [
+            null,
+            [
+              "Focus on security boundaries",
+              2,
+              null,
+              [
+                [
+                  "src-0001"
+                ],
+                [
+                  "src-0002"
+                ]
+              ],
+              "en",
+              null,
+              1
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-audio-0001",
+        "Security Deep Dive",
+        1,
+        [
+          [
+            "src-0001"
+          ],
+          [
+            "src-0002"
+          ]
+        ],
+        3,
+        null,
+        [
+          null,
+          [
+            "Focus on security boundaries",
+            2,
+            null,
+            [
+              [
+                "src-0001"
+              ],
+              [
+                "src-0002"
+              ]
+            ],
+            "en",
+            null,
+            1
+          ],
+          "https://lh3.googleusercontent.com.example.test/direct-audio",
+          "https://drum.usercontent.google.com.example.test/rd-notebooklm/fallback-audio",
+          false,
+          [
+            [
+              "https://drum.usercontent.google.com.example.test/rd-notebooklm/audio-0001=m140-dv",
+              4,
+              "audio/mp4"
+            ],
+            [
+              "https://lh3.googleusercontent.com.example.test/audio-0001=m140",
+              1,
+              "audio/mp4"
+            ],
+            [
+              "https://lh3.googleusercontent.com.example.test/audio-0001.m3u8",
+              2
+            ],
+            [
+              "https://lh3.googleusercontent.com.example.test/audio-0001.mpd",
+              3
+            ]
+          ],
+          null,
+          null,
+          null,
+          [
+            425
+          ]
+        ],
+        null,
+        null,
+        null,
+        [
+          1792332000,
+          0
+        ]
+      ],
+      "status_2_ready_row_override": {
+        "row_index_4": 2,
+        "expected_status_when_media_present": "completed",
+        "expected_status_when_media_empty": "queued"
+      },
+      "expected": {
+        "artifact_id": "art-audio-0001",
+        "type": "audio",
+        "status": "completed",
+        "custom_instructions": "Focus on security boundaries",
+        "duration_seconds": 425,
+        "preferred_download_url_dv": "https://drum.usercontent.google.com.example.test/rd-notebooklm/audio-0001=m140-dv",
+        "plain_stream_url_variant1": "https://lh3.googleusercontent.com.example.test/audio-0001=m140",
+        "default_extension": "m4a",
+        "rejected_audio_extensions": [
+          ".mp3",
+          ".wav",
+          ".ogg",
+          ".flac",
+          ".aiff",
+          ".wma"
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "report",
+      "type_code": 2,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          2,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          [
+            null,
+            [
+              "Briefing Doc",
+              "Key insights and important quotes",
+              null,
+              [
+                [
+                  "src-0001"
+                ]
+              ],
+              "en",
+              "Create a comprehensive briefing document.",
+              null,
+              true
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-report-0002",
+        "Executive Briefing Doc",
+        2,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        [
+          "# Executive Briefing\n\nKey synthesis from sources.",
+          [
+            "# Executive Briefing\n\nKey synthesis from sources."
+          ]
+        ],
+        null,
+        null,
+        [
+          1792332010,
+          0
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-report-0002",
+        "type": "report",
+        "status": "completed",
+        "studio_download_url": null,
+        "report_content": "# Executive Briefing\n\nKey synthesis from sources.",
+        "default_extension": "md"
+      }
+    },
+    {
+      "index": 3,
+      "name": "video",
+      "type_code": 3,
+      "create_rpc": "R7cb6c",
+      "create_params_explainer": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          3,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            null,
+            [
+              [
+                [
+                  "src-0001"
+                ]
+              ],
+              "en",
+              "Highlight system diagram",
+              null,
+              1,
+              2,
+              "Minimalist blueprint lines"
+            ]
+          ]
+        ]
+      ],
+      "create_params_short_format_4": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          3,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            null,
+            [
+              [
+                [
+                  "src-0001"
+                ]
+              ],
+              null,
+              "60s summary",
+              null,
+              4,
+              null,
+              null,
+              1
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-video-0003",
+        "Architecture Explainer",
+        3,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        [
+          null,
+          "https://lh3.googleusercontent.com.example.test/video-thumb",
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ],
+            "en",
+            "Highlight system diagram",
+            null,
+            1,
+            2,
+            "Minimalist blueprint lines"
+          ],
+          "https://drum.usercontent.google.com.example.test/notebooklm/video-0003-direct.mp4",
+          [
+            [
+              "https://lh3.googleusercontent.com.example.test/notebooklm/video-0003-stream.mp4",
+              1,
+              "video/mp4"
+            ],
+            [
+              "https://lh3.googleusercontent.com.example.test/notebooklm/video-0003.m3u8",
+              2
+            ],
+            [
+              "https://lh3.googleusercontent.com.example.test/notebooklm/video-0003.mpd",
+              3
+            ],
+            [
+              "https://drum.usercontent.google.com.example.test/notebooklm/video-0003-dv.mp4",
+              4,
+              "video/mp4"
+            ]
+          ]
+        ],
+        null,
+        [
+          1792332020,
+          0
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-video-0003",
+        "type": "video",
+        "status": "completed",
+        "custom_instructions": "Highlight system diagram",
+        "visual_style_prompt": "Minimalist blueprint lines",
+        "preferred_download_url_priority4": "https://drum.usercontent.google.com.example.test/notebooklm/video-0003-dv.mp4",
+        "plain_stream_url_variant1": "https://lh3.googleusercontent.com.example.test/notebooklm/video-0003-stream.mp4",
+        "default_extension": "mp4"
+      }
+    },
+    {
+      "index": 4,
+      "name": "flashcards",
+      "type_code": 4,
+      "type_4_subtype": 1,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          4,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            [
+              1,
+              null,
+              "Key protocol invariants",
+              null,
+              null,
+              null,
+              [
+                2,
+                2
+              ]
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-cards-0004",
+        "Protocol Flashcards",
+        4,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        [
+          "",
+          [
+            1,
+            null,
+            "Key protocol invariants",
+            "en",
+            null,
+            null,
+            [
+              2,
+              2
+            ]
+          ]
+        ],
+        [
+          1792332030,
+          0
+        ]
+      ],
+      "v9rmvd_html_response": [
+        [
+          "art-cards-0004",
+          "Protocol Flashcards",
+          4,
+          null,
+          3,
+          null,
+          null,
+          null,
+          null,
+          [
+            "<div data-app-data=\"{&quot;flashcards&quot;:[{&quot;f&quot;:&quot;Which prefix prevents XSSI?&quot;,&quot;b&quot;:&quot;)]}'&quot;}]}\"></div>"
+          ]
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-cards-0004",
+        "type": "flashcards",
+        "status": "completed",
+        "studio_download_url": null,
+        "custom_instructions": "Key protocol invariants",
+        "normalized_cards": [
+          {
+            "front": "Which prefix prevents XSSI?",
+            "back": ")]}'"
+          }
+        ]
+      }
+    },
+    {
+      "index": 5,
+      "name": "quiz",
+      "type_code": 4,
+      "type_4_subtype": 2,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          4,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            [
+              2,
+              null,
+              "Test RPC replay rules",
+              null,
+              null,
+              null,
+              null,
+              [
+                5,
+                3
+              ]
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-quiz-0005",
+        "Replay Safety Quiz",
+        4,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        [
+          "",
+          [
+            2,
+            null,
+            "Test RPC replay rules",
+            "en",
+            null,
+            null,
+            null,
+            [
+              5,
+              3
+            ]
+          ]
+        ],
+        [
+          1792332040,
+          0
+        ]
+      ],
+      "v9rmvd_html_response": [
+        [
+          "art-quiz-0005",
+          "Replay Safety Quiz",
+          4,
+          null,
+          3,
+          null,
+          null,
+          null,
+          null,
+          [
+            "<div data-app-data=\"{&quot;quiz&quot;:[{&quot;question&quot;:&quot;How many RPCs are in _REPLAY_SAFE_READ_RPCS?&quot;,&quot;answerOptions&quot;:[{&quot;text&quot;:&quot;14&quot;,&quot;isCorrect&quot;:true},{&quot;text&quot;:&quot;38&quot;,&quot;isCorrect&quot;:false}],&quot;hint&quot;:&quot;Mutations and dual-use RPCs are excluded.&quot;}]}\"></div>"
+          ]
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-quiz-0005",
+        "type": "quiz",
+        "status": "completed",
+        "studio_download_url": null,
+        "custom_instructions": "Test RPC replay rules",
+        "question_count_parsed": 1
+      }
+    },
+    {
+      "index": 6,
+      "name": "mind_map",
+      "type_code": 4,
+      "type_4_subtype": 4,
+      "notes_store_flow": {
+        "generate_rpc": "yyryJe",
+        "save_rpc": "CYK0Xb",
+        "list_rpc": "cFji9",
+        "delete_step1_rpc": "AH0mwd",
+        "delete_step2_rpc": "cFji9",
+        "cFji9_mixed_response": [
+          [
+            [
+              "mm-note-0006",
+              [
+                "mm-note-0006",
+                "{\"name\":\"OmniNotebook\",\"children\":[{\"name\":\"Wire\"},{\"name\":\"SSOT\"}]}",
+                [
+                  2,
+                  null,
+                  [
+                    1792332050,
+                    0
+                  ],
+                  5
+                ],
+                null,
+                "System Mind Map"
+              ],
+              1
+            ],
+            [
+              "note-prose-0001",
+              [
+                "note-prose-0001",
+                "Regular prose note, not a mind map.",
+                [
+                  1,
+                  null,
+                  [
+                    1792332051,
+                    0
+                  ]
+                ],
+                null,
+                "Meeting Note"
+              ],
+              1
+            ],
+            [
+              "mm-deleted-tombstone",
+              null,
+              2
+            ]
+          ]
+        ],
+        "expected_mind_map_ids": [
+          "mm-note-0006"
+        ],
+        "expected_note_ids": [
+          "note-prose-0001"
+        ]
+      },
+      "gArtLc_row": [
+        "art-mm-0006",
+        "Studio Mind Map",
+        4,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        [
+          "",
+          [
+            4,
+            null,
+            "Map subsystems",
+            "en"
+          ]
+        ],
+        [
+          1792332052,
+          0
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-mm-0006",
+        "type": "mind_map",
+        "status": "completed",
+        "studio_download_url": null,
+        "flashcard_count": null,
+        "default_extension": "json"
+      }
+    },
+    {
+      "index": 7,
+      "name": "infographic",
+      "type_code": 7,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          7,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            [
+              "Tri-target data flow",
+              "en",
+              null,
+              1,
+              2,
+              4
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-info-0007",
+        "Tri-Target Infographic",
+        7,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          1792332060,
+          0
+        ],
+        null,
+        null,
+        null,
+        [
+          null,
+          "Tri-Target Infographic",
+          [
+            [
+              "Tri-Target Infographic",
+              [
+                "https://lh3.googleusercontent.com.example.test/infographic-0007.png",
+                2048,
+                1152
+              ],
+              "Bento grid overview"
+            ]
+          ]
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-info-0007",
+        "type": "infographic",
+        "status": "completed",
+        "studio_download_url": "https://lh3.googleusercontent.com.example.test/infographic-0007.png",
+        "default_extension": "png"
+      }
+    },
+    {
+      "index": 8,
+      "name": "slide_deck",
+      "type_code": 8,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          8,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            [
+              "Executive architecture deck",
+              "en",
+              1,
+              3
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-slides-0008",
+        "Architecture Slide Deck",
+        8,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          1792332070,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          [
+            "Executive architecture deck",
+            "en",
+            1,
+            3
+          ],
+          "Architecture Slide Deck",
+          [],
+          "https://lh3.googleusercontent.com.example.test/slides-0008.pdf",
+          "https://lh3.googleusercontent.com.example.test/slides-0008.pptx"
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-slides-0008",
+        "type": "slide_deck",
+        "status": "completed",
+        "custom_instructions": "Executive architecture deck",
+        "studio_download_url_pdf": "https://lh3.googleusercontent.com.example.test/slides-0008.pdf",
+        "studio_download_url_pptx": "https://lh3.googleusercontent.com.example.test/slides-0008.pptx",
+        "default_extension": "pdf"
+      }
+    },
+    {
+      "index": 9,
+      "name": "data_table",
+      "type_code": 9,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          9,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            [
+              "Compare all 3 targets",
+              "en"
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-table-0009",
+        "Target Comparison Table",
+        9,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          1792332080,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          [
+            [
+              [
+                [
+                  0,
+                  200,
+                  null,
+                  null,
+                  [
+                    2,
+                    2,
+                    [
+                      [
+                        0,
+                        50,
+                        [
+                          [
+                            [
+                              0,
+                              6,
+                              "Target"
+                            ]
+                          ],
+                          [
+                            [
+                              7,
+                              15,
+                              "MCP Tool"
+                            ]
+                          ]
+                        ]
+                      ],
+                      [
+                        51,
+                        100,
+                        [
+                          [
+                            [
+                              0,
+                              5,
+                              "Omnia"
+                            ]
+                          ],
+                          [
+                            [
+                              6,
+                              20,
+                              "omnia_notebook"
+                            ]
+                          ]
+                        ]
+                      ],
+                      [
+                        101,
+                        150,
+                        [
+                          [
+                            [
+                              0,
+                              8,
+                              "agy-fast"
+                            ]
+                          ],
+                          [
+                            [
+                              9,
+                              24,
+                              "notebook_studio"
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-table-0009",
+        "type": "data_table",
+        "status": "completed",
+        "studio_download_url": null,
+        "csv_headers": [
+          "Target",
+          "MCP Tool"
+        ],
+        "csv_rows": [
+          [
+            "Omnia",
+            "omnia_notebook"
+          ],
+          [
+            "agy-fast",
+            "notebook_studio"
+          ]
+        ],
+        "default_extension": "csv"
+      }
+    },
+    {
+      "index": 10,
+      "name": "data_table_xlsx",
+      "type_code": 10,
+      "gArtLc_row": [
+        "art-xlsx-0010",
+        "Metrics Workbook",
+        10,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          1792332090,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          "metrics-workbook.xlsx",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "https://drive.google.com.example.test/viewer/metrics",
+          "https://lh3.googleusercontent.com.example.test/metrics-workbook.xlsx"
+        ]
+      ],
+      "generic_file_variant": {
+        "row_index_24": [
+          "summary.bin",
+          "application/octet-stream",
+          "https://drive.google.com.example.test/viewer/summary",
+          null
+        ],
+        "expected_type": "file",
+        "trusted_viewer_hosts": [
+          "google.com",
+          "googleusercontent.com",
+          "usercontent.google"
+        ],
+        "untrusted_viewer_url_rejected": "https://evil.example.test/viewer/summary"
+      },
+      "expected": {
+        "artifact_id": "art-xlsx-0010",
+        "type": "data_table_xlsx",
+        "status": "completed",
+        "download_filename": "metrics-workbook.xlsx",
+        "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "studio_download_url": "https://lh3.googleusercontent.com.example.test/metrics-workbook.xlsx",
+        "default_extension": "xlsx"
+      }
+    },
+    {
+      "index": 11,
+      "name": "interactive_report",
+      "type_code": 11,
+      "create_rpc": "R7cb6c",
+      "create_params": [
+        [
+          2,
+          null,
+          null,
+          [
+            1,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            [
+              1
+            ]
+          ],
+          [
+            [
+              1,
+              4,
+              8,
+              10,
+              14,
+              2,
+              3,
+              6
+            ]
+          ]
+        ],
+        "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        [
+          null,
+          null,
+          11,
+          [
+            [
+              [
+                "src-0001"
+              ]
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            null,
+            [
+              "Build an interactive architecture overview",
+              "en"
+            ]
+          ]
+        ]
+      ],
+      "gArtLc_row": [
+        "art-irep-0011",
+        "Interactive Architecture Overview",
+        11,
+        [
+          [
+            [
+              "src-0001"
+            ],
+            null,
+            5
+          ]
+        ],
+        3,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          1792332100,
+          0
+        ],
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        [
+          [
+            [
+              [
+                [
+                  null,
+                  null,
+                  [
+                    [
+                      "Core Architecture"
+                    ]
+                  ]
+                ],
+                [
+                  0,
+                  32,
+                  [
+                    [
+                      [
+                        0,
+                        19,
+                        [
+                          "The engine runs in ",
+                          null
+                        ]
+                      ],
+                      [
+                        19,
+                        32,
+                        [
+                          "pure Rust.",
+                          [
+                            true
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ],
+                [
+                  33,
+                  60,
+                  [
+                    [
+                      [
+                        33,
+                        60,
+                        [
+                          "Zero unsafe code",
+                          null
+                        ]
+                      ]
+                    ],
+                    null,
+                    null,
+                    [
+                      null,
+                      null,
+                      0,
+                      {
+                        "101": "•",
+                        "102": 1,
+                        "103": 0,
+                        "104": 1
+                      }
+                    ]
+                  ]
+                ],
+                [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  [
+                    "elem-quiz-101",
+                    1
+                  ]
+                ],
+                [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  [
+                    "elem-slides-102",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          [
+            "Build an interactive architecture overview",
+            "en",
+            true
+          ]
+        ]
+      ],
+      "expected": {
+        "artifact_id": "art-irep-0011",
+        "type": "interactive_report",
+        "status": "completed",
+        "parse_status": "ok",
+        "source_ids": [
+          "src-0001"
+        ],
+        "report_prompt": "Build an interactive architecture overview",
+        "report_language": "en",
+        "report_elements": [
+          {
+            "element_id": "elem-quiz-101",
+            "flag": 1,
+            "block_index": 3
+          },
+          {
+            "element_id": "elem-slides-102",
+            "flag": 1,
+            "block_index": 4
+          }
+        ],
+        "rendered_markdown": "## Core Architecture\n\nThe engine runs in **pure Rust.**\n\n- Zero unsafe code\n\n[Embedded element: elem-quiz-101]\n\n\n[Embedded element: elem-slides-102]\n",
+        "section_for_elem_quiz_101": {
+          "heading": "Core Architecture",
+          "text": "The engine runs in **pure Rust.**\nZero unsafe code"
+        }
+      }
+    }
+  ],
+  "slide_deck_revise_KmcKPe": {
+    "rpc_id": "KmcKPe",
+    "user_input_1_based": [
+      {
+        "slide": 1,
+        "instruction": "Make the title larger"
+      },
+      {
+        "slide": 3,
+        "instruction": "Replace chart with latency table"
+      }
+    ],
+    "request_params": [
+      [
+        2
+      ],
+      "art-slides-0008",
+      [
+        [
+          [
+            0,
+            "Make the title larger"
+          ],
+          [
+            2,
+            "Replace chart with latency table"
+          ]
+        ]
+      ]
+    ],
+    "response_payload": [
+      [
+        "art-slides-0008-rev2",
+        "Architecture Slide Deck (Revised)",
+        8,
+        [
+          [
+            "src-0001"
+          ]
+        ],
+        1
+      ]
+    ],
+    "expected": {
+      "artifact_id": "art-slides-0008-rev2",
+      "original_artifact_id": "art-slides-0008",
+      "title": "Architecture Slide Deck (Revised)",
+      "status": "in_progress",
+      "original_unmodified": true
+    }
+  },
+  "interactive_report_elements_rc3d8d_Rytqqe": {
+    "v9rmvd_get_types_allowlist": [
+      1,
+      4,
+      8,
+      10,
+      14,
+      2,
+      3,
+      6,
+      7
+    ],
+    "R7cb6c_Rytqqe_element_types_allowlist": [
+      1,
+      4,
+      8,
+      10,
+      14,
+      2,
+      3,
+      6
+    ],
+    "report_element_code_maps": {
+      "element_amounts": {
+        "fewer": 1,
+        "standard": 2,
+        "more": 3
+      },
+      "report_video_formats": {
+        "explainer": 1,
+        "cinematic": 3,
+        "short": 4
+      },
+      "report_slide_lengths": {
+        "short": 2,
+        "default": 3
+      }
+    },
+    "suggested_element_rows": [
+      {
+        "kind": "quiz",
+        "v9rmvd_row": [
+          "elem-quiz-101",
+          "Suggested Quiz",
+          4,
+          [
+            [
+              "src-0001"
+            ]
+          ],
+          5,
+          null,
+          null,
+          null,
+          null,
+          [
+            "",
+            [
+              2,
+              null,
+              null,
+              "en"
+            ]
+          ],
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            "Suggested Quiz",
+            "Quiz the reader on replay safety and GHSA-92q4."
+          ]
+        ],
+        "rc3d8d_params": [
+          [
+            "elem-quiz-101",
+            null,
+            null,
+            [
+              [
+                [
+                  "src-0001"
+                ]
+              ]
+            ],
+            null,
+            null,
+            null,
+            null,
+            null,
+            [
+              null,
+              [
+                2,
+                null,
+                "Quiz the reader on replay safety and GHSA-92q4.",
+                "en",
+                null,
+                null,
+                null,
+                [
+                  3,
+                  3
+                ]
+              ]
+            ]
+          ],
+          [
+            [
+              "app.generation_options.free_text_steering_prompt",
+              "app.generation_options.language_code",
+              "app.generation_options.quiz_generation_options.question_quantity",
+              "app.generation_options.quiz_generation_options.quiz_difficulty",
+              "sources"
+            ]
+          ],
+          null,
+          [
+            2,
+            null,
+            null,
+            [
+              1,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              [
+                1
+              ]
+            ],
+            [
+              [
+                1,
+                4,
+                8,
+                10,
+                14,
+                2,
+                3,
+                6,
+                7
+              ]
+            ]
+          ]
+        ],
+        "Rytqqe_params": [
+          [
+            2,
+            null,
+            null,
+            [
+              1,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              [
+                1
+              ]
+            ],
+            [
+              [
+                1,
+                4,
+                8,
+                10,
+                14,
+                2,
+                3,
+                6
+              ]
+            ]
+          ],
+          "elem-quiz-101"
+        ],
+        "Rytqqe_response": [
+          [
+            "elem-quiz-101",
+            "Suggested Quiz",
+            4,
+            [
+              [
+                "src-0001"
+              ]
+            ],
+            2,
+            null,
+            null,
+            null,
+            null,
+            [
+              "",
+              [
+                2,
+                null,
+                "Quiz the reader on replay safety and GHSA-92q4.",
+                "en"
+              ]
+            ]
+          ]
+        ],
+        "expected_status_after_kickoff": "queued"
+      },
+      {
+        "kind": "slide_deck",
+        "v9rmvd_row": [
+          "elem-slides-102",
+          "Suggested Slides",
+          8,
+          [
+            [
+              "src-0001"
+            ]
+          ],
+          5,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          [
+            "Suggested Slides",
+            "Summarize tri-target architecture in 6 slides."
+          ]
+        ],
+        "rc3d8d_params": [
+          [
+            "elem-slides-102",
+            null,
+            null,
+            [
+              [
+                [
+                  "src-0001"
+                ]
+              ]
+            ],
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            [
+              [
+                "Summarize tri-target architecture in 6 slides.",
+                "en",
+                2,
+                2
+              ]
+            ]
+          ],
+          [
+            [
+              "slides.generation_options.user_steering_prompt",
+              "slides.generation_options.language_code",
+              "slides.generation_options.deck_type",
+              "slides.generation_options.length",
+              "sources"
+            ]
+          ],
+          null,
+          [
+            2,
+            null,
+            null,
+            [
+              1,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              [
+                1
+              ]
+            ],
+            [
+              [
+                1,
+                4,
+                8,
+                10,
+                14,
+                2,
+                3,
+                6,
+                7
+              ]
+            ]
+          ]
+        ],
+        "Rytqqe_params": [
+          [
+            2,
+            null,
+            null,
+            [
+              1,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              [
+                1
+              ]
+            ],
+            [
+              [
+                1,
+                4,
+                8,
+                10,
+                14,
+                2,
+                3,
+                6
+              ]
+            ]
+          ],
+          "elem-slides-102"
+        ]
+      }
+    ],
+    "all_field_masks": {
+      "mind_map_or_app": [
+        "app.generation_options.free_text_steering_prompt",
+        "app.generation_options.language_code",
+        "sources"
+      ],
+      "quiz": [
+        "app.generation_options.free_text_steering_prompt",
+        "app.generation_options.language_code",
+        "app.generation_options.quiz_generation_options.question_quantity",
+        "app.generation_options.quiz_generation_options.quiz_difficulty",
+        "sources"
+      ],
+      "flashcards": [
+        "app.generation_options.free_text_steering_prompt",
+        "app.generation_options.language_code",
+        "app.generation_options.flashcards_generation_options.card_quantity",
+        "app.generation_options.flashcards_generation_options.flashcards_difficulty",
+        "sources"
+      ],
+      "infographic": [
+        "infographic.generation_options.user_steering_prompt",
+        "infographic.generation_options.language_code",
+        "infographic.generation_options.aspect_ratio",
+        "infographic.generation_options.information_density",
+        "infographic.generation_options.style",
+        "sources"
+      ],
+      "slide_deck": [
+        "slides.generation_options.user_steering_prompt",
+        "slides.generation_options.language_code",
+        "slides.generation_options.deck_type",
+        "slides.generation_options.length",
+        "sources"
+      ],
+      "audio": [
+        "audio_overview.generation_options.episode_focus",
+        "audio_overview.generation_options.episode_length",
+        "audio_overview.generation_options.language_code",
+        "audio_overview.generation_options.show_format",
+        "sources"
+      ],
+      "video_short": [
+        "explainer_video.generation_options.language_code",
+        "explainer_video.generation_options.video_focus",
+        "explainer_video.generation_options.template_format",
+        "sources"
+      ],
+      "video": [
+        "explainer_video.generation_options.language_code",
+        "explainer_video.generation_options.video_focus",
+        "explainer_video.generation_options.template_format",
+        "explainer_video.generation_options.video_overview_style",
+        "sources"
+      ]
+    },
+    "kickoff_outcome_unknown_cases": [
+      {
+        "condition": "timeout_or_http_5xx_after_send",
+        "expected_error": "KickoffOutcomeUnknownError",
+        "must_not_replay": true
+      },
+      {
+        "condition": "malformed_empty_response",
+        "response": [],
+        "expected_error": "KickoffOutcomeUnknownError",
+        "must_not_replay": true
+      }
+    ]
+  },
+  "download_url_negative_cases": [
+    {
+      "id": "infographic_string_in_list_slot_must_not_leak_char",
+      "row_type": 7,
+      "row_index_14": [
+        null,
+        "Title",
+        [
+          [
+            "Title",
+            "https://lh3.googleusercontent.com.example.test/not-a-list.png",
+            "desc"
+          ]
+        ]
+      ],
+      "expected_url": null
+    },
+    {
+      "id": "slide_deck_non_https_rejected",
+      "row_type": 8,
+      "row_index_16": [
+        null,
+        "Title",
+        [],
+        "http://insecure.example.test/slides.pdf",
+        "u-pptx"
+      ],
+      "expected_pdf_url": null,
+      "expected_pptx_url": null
+    }
+  ]
+}

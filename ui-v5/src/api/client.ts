@@ -15,6 +15,305 @@ export interface ApiError {
   status: number;
   code: string;
   message: string;
+  hint?: string;
+  retryable?: boolean;
+}
+
+function apiErrText(v: unknown): string {
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return '';
+}
+
+/**
+ * Extracts `{ code, message, hint, retryable }` from BOTH the locked nested envelope
+ * `error: { code, message, hint, retryable }` AND the legacy flat `error: "<code>"` (+ `message` / `errorDetail`).
+ * Never stringifies an object into "[object Object]".
+ */
+function extractApiErrorFields(
+  parsed: unknown,
+  status: number,
+  statusText: string,
+): { code: string; message: string; hint: string; retryable: boolean | undefined } {
+  const p = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
+  const rawErr = p.error;
+  const nested =
+    rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr) ? (rawErr as Record<string, unknown>) : null;
+  const detailRaw = p.errorDetail ?? p.error_detail;
+  const detail =
+    detailRaw && typeof detailRaw === 'object' && !Array.isArray(detailRaw)
+      ? (detailRaw as Record<string, unknown>)
+      : null;
+  const src = nested ?? detail;
+
+  const code =
+    apiErrText(nested?.code) ||
+    apiErrText(typeof rawErr === 'string' ? rawErr : '') ||
+    apiErrText(p.code) ||
+    apiErrText(detail?.code) ||
+    `http_${status}`;
+  const message =
+    apiErrText(nested?.message) ||
+    apiErrText(p.message) ||
+    apiErrText(detail?.message) ||
+    apiErrText(typeof detailRaw === 'string' ? detailRaw : '') ||
+    apiErrText(statusText) ||
+    'Request failed';
+  const hint = apiErrText(src?.hint) || apiErrText(p.hint);
+  const retryRaw = src?.retryable ?? p.retryable;
+  return { code, message, hint, retryable: typeof retryRaw === 'boolean' ? retryRaw : undefined };
+}
+
+export interface NotebookLmQuota {
+  fiveHourRemaining?: number | null;
+  fiveHourLimit?: number | null;
+  fiveHourResetAt?: string | null;
+  weeklyRemaining?: number | null;
+  weeklyLimit?: number | null;
+  weeklyResetAt?: string | null;
+  tier?: string | null;
+  five_hour_remaining?: number | null;
+  five_hour_limit?: number | null;
+  five_hour_reset_at?: string | null;
+  weekly_remaining?: number | null;
+  weekly_limit?: number | null;
+  weekly_reset_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmProfileInfo {
+  slug?: string;
+  name?: string;
+  email?: string;
+  authenticated?: boolean;
+  baseHost?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmCircuitBreaker {
+  state?: string;
+  open?: boolean;
+  failures?: number;
+  retryAfterSec?: number;
+  retry_after_sec?: number;
+  lastError?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmStatus {
+  ok?: boolean;
+  configured?: boolean;
+  authenticated?: boolean;
+  baseHost?: string;
+  base_host?: string;
+  activeProfile?: string;
+  active_profile?: string;
+  profiles?: Array<string | NotebookLmProfileInfo>;
+  registryCount?: number;
+  registry_count?: number;
+  quota?: NotebookLmQuota | null;
+  circuitBreaker?: NotebookLmCircuitBreaker | string | null;
+  circuit_breaker?: NotebookLmCircuitBreaker | string | null;
+  transport?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmRegistryEntry {
+  id: string;
+  remoteId?: string;
+  remote_id?: string;
+  url?: string;
+  name: string;
+  title?: string;
+  alias?: string;
+  description?: string;
+  topics?: string[];
+  tags?: string[];
+  profile?: string;
+  useCount?: number;
+  use_count?: number;
+  lastUsed?: string;
+  last_used?: string;
+  lastSyncedAt?: string;
+  localNotebookId?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmRegistryResponse {
+  ok?: boolean;
+  entries?: NotebookLmRegistryEntry[];
+  notebooks?: NotebookLmRegistryEntry[];
+  activeId?: string | null;
+  active_id?: string | null;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export type NotebookLmRegistryMutation =
+  | {
+      action: 'add';
+      id?: string;
+      name: string;
+      url: string;
+      description?: string;
+      topics?: string[];
+      tags?: string[];
+      profile?: string;
+    }
+  | {
+      action: 'update';
+      id: string;
+      name?: string;
+      url?: string;
+      description?: string;
+      topics?: string[];
+      tags?: string[];
+    }
+  | { action: 'remove'; id: string }
+  | { action: 'select'; id: string }
+  | { action: 'search'; query: string };
+
+export interface NotebookLmAuthDoctorLane {
+  name: string;
+  status: string;
+  detail?: string;
+  latencyMs?: number;
+  latency_ms?: number;
+  httpStatus?: number;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmAuthDoctorResponse {
+  ok?: boolean;
+  lanes?: NotebookLmAuthDoctorLane[];
+  diagnosis?: string;
+  recommendedTransport?: string;
+  recommended_transport?: string;
+  dbscDetected?: boolean;
+  profile?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmVisibleHandoffTicket {
+  id?: string;
+  ticketId?: string;
+  url?: string;
+  reason?: string;
+  instructions?: string;
+  browser?: string;
+  expiresAt?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmAuthLoginResponse {
+  ok?: boolean;
+  status?: string;
+  state?: string;
+  authenticated?: boolean;
+  profile?: string;
+  ticket?: NotebookLmVisibleHandoffTicket;
+  ticketId?: string;
+  handoffUrl?: string;
+  url?: string;
+  reason?: string;
+  message?: string;
+  instructions?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmSyncPullResponse {
+  ok?: boolean;
+  localNotebookId?: string;
+  local_notebook_id?: string;
+  remoteNotebookId?: string;
+  sourcesPulled?: number;
+  citationsPulled?: number;
+  artifactsPulled?: number;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmSyncPushResponse {
+  ok?: boolean;
+  localNotebookId?: string;
+  remoteNotebookId?: string;
+  remote_notebook_id?: string;
+  sourcesPushed?: number;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmResearchSource {
+  index?: number;
+  title?: string;
+  url?: string;
+  snippet?: string;
+  sourceType?: string;
+  cited?: boolean;
+  inReport?: boolean;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmResearchStartResponse {
+  ok?: boolean;
+  taskId?: string;
+  task_id?: string;
+  status?: string;
+  notebookId?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmResearchStatusResponse {
+  ok?: boolean;
+  taskId?: string;
+  task_id?: string;
+  status?: string;
+  progress?: number;
+  summary?: string;
+  report?: string;
+  sources?: NotebookLmResearchSource[];
+  results?: NotebookLmResearchSource[];
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmResearchImportResponse {
+  ok?: boolean;
+  importedCount?: number;
+  skippedCount?: number;
+  imported?: unknown[];
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmStudioCreateResponse {
+  ok?: boolean;
+  artifactId?: string;
+  artifact_id?: string;
+  kind?: string;
+  status?: string;
+  downloadUrl?: string;
+  pptxUrl?: string;
+  pdfUrl?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface NotebookLmAskResponse {
+  ok?: boolean;
+  answer?: string;
+  citations?: Array<string | Record<string, unknown>>;
+  conversationId?: string;
+  conversation_id?: string;
+  provenance?: {
+    origin?: string;
+    trustLevel?: string;
+    trust_level?: string;
+    [key: string]: unknown;
+  };
+  message?: string;
+  [key: string]: unknown;
 }
 
 export class StudioApiClient {
@@ -57,11 +356,13 @@ export class StudioApiClient {
       throw { status: res.status, code: 'invalid_json', message: text.slice(0, 200) } as ApiError;
     }
     if (!res.ok) {
-      const p = parsed as Record<string, unknown>;
+      const ex = extractApiErrorFields(parsed, res.status, res.statusText);
       throw {
         status: res.status,
-        code: String(p.error || p.code || `http_${res.status}`),
-        message: String(p.message || res.statusText || 'Request failed'),
+        code: ex.code,
+        message: ex.message,
+        ...(ex.hint ? { hint: ex.hint } : {}),
+        ...(typeof ex.retryable === 'boolean' ? { retryable: ex.retryable } : {}),
       } as ApiError;
     }
     return parsed as T;
@@ -82,6 +383,8 @@ export class StudioApiClient {
           status: err.status ?? 0,
           code: err.code ?? 'network_unreachable',
           message: err.message ?? (e instanceof Error ? e.message : 'Network error'),
+          ...(err.hint ? { hint: err.hint } : {}),
+          ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {}),
         },
       };
     }
@@ -1627,6 +1930,120 @@ export class StudioApiClient {
     return this.safeJson<Record<string, unknown>>('/api/downloads/capture-bundles/verify', {
       method: 'POST',
       body: JSON.stringify({ bundleId, bundle_id: bundleId }),
+    });
+  }
+
+  // Cloud NotebookLM Sync, Deep Research, Remote Studio, 4-Lane Auth Doctor & EylDcb Quota (/api/v5/notebooklm/*)
+  getCloudNotebookLmStatus(profile?: string) {
+    return this.safeJson<NotebookLmStatus>(
+      this.withQuery('/api/v5/notebooklm/status', { profile }),
+    );
+  }
+
+  getCloudNotebookLmRegistry() {
+    return this.safeJson<NotebookLmRegistryResponse>('/api/v5/notebooklm/registry');
+  }
+
+  mutateCloudNotebookLmRegistry(payload: NotebookLmRegistryMutation) {
+    return this.safeJson<NotebookLmRegistryResponse>('/api/v5/notebooklm/registry', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  runCloudNotebookLmAuthDoctor(profile?: string) {
+    return this.safeJson<NotebookLmAuthDoctorResponse>('/api/v5/notebooklm/auth/doctor', {
+      method: 'POST',
+      body: JSON.stringify(profile ? { profile } : {}),
+    });
+  }
+
+  loginCloudNotebookLm(payload: { profile?: string; browser?: string } = {}) {
+    return this.safeJson<NotebookLmAuthLoginResponse>('/api/v5/notebooklm/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  pullCloudNotebookLm(payload: {
+    remoteNotebookId: string;
+    localNotebookId?: string;
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmSyncPullResponse>('/api/v5/notebooklm/sync/pull', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  pushCloudNotebookLm(payload: {
+    localNotebookId: string;
+    remoteNotebookId?: string;
+    title?: string;
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmSyncPushResponse>('/api/v5/notebooklm/sync/push', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  startCloudNotebookLmResearch(payload: {
+    notebookId: string;
+    query: string;
+    source: 'web' | 'drive';
+    mode: 'fast' | 'deep';
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmResearchStartResponse>('/api/v5/notebooklm/research/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getCloudNotebookLmResearchStatus(payload: { notebookId: string; taskId?: string; profile?: string }) {
+    return this.safeJson<NotebookLmResearchStatusResponse>('/api/v5/notebooklm/research/status', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  importCloudNotebookLmResearch(payload: {
+    notebookId: string;
+    taskId: string;
+    citedOnly?: boolean;
+    sourceIndices?: number[];
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmResearchImportResponse>('/api/v5/notebooklm/research/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  createCloudNotebookLmStudio(payload: {
+    notebookId: string;
+    kind: string;
+    options?: Record<string, unknown>;
+    confirm: true;
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmStudioCreateResponse>('/api/v5/notebooklm/studio/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  askCloudNotebookLm(payload: {
+    notebookId: string;
+    query: string;
+    sourceIds?: string[];
+    conversationId?: string;
+    profile?: string;
+  }) {
+    return this.safeJson<NotebookLmAskResponse>('/api/v5/notebooklm/ask', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 

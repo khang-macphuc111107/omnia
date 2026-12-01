@@ -1,0 +1,4 @@
+interface:
+  display_name: "Quad-Harness Omnipotent UI & CLI QA"
+  short_description: "Test Omnia, AGY, Codex & Claude across App, Web & CLI/TUI"
+  default_prompt: "Use $quad-harness-omni-qa to execute omnipotent Desktop App, Web, Win32 UIA, CLI/TUI ConPTY, and cross-surface parity testing across Omnia, Antigravity, Codex, and Claude."

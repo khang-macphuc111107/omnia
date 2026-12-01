@@ -2,6 +2,9 @@ export type TopMode = 'chat' | 'ide' | 'browser';
 export type AgentRunMode = 'chat' | 'builder' | 'solo';
 export type ThemeId = 'obsidian' | 'titanium' | 'alabaster' | 'blueprint' | 'system';
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type AuxPaneTab = 'artifact' | 'details' | 'research' | 'steer' | 'btw';
+export type LangCode = 'vi' | 'en';
+export type WireDialect = 'auto' | 'chat' | 'responses' | 'messages' | 'gemini';
 
 export type WorkbenchTab =
   | 'chat'
@@ -12,7 +15,8 @@ export type WorkbenchTab =
   | 'swarm'
   | 'observability'
   | 'knowledge'
-  | 'benchmarks';
+  | 'benchmarks'
+  | 'settings';
 
 export type FocusMode = 'solo' | 'web' | 'academic' | 'code' | 'rag' | 'deep';
 export type ResearchMode = 'auto' | 'deep' | 'off';
@@ -58,6 +62,10 @@ export type ProvenanceState = 'LIVE' | 'CACHED' | 'UNAVAILABLE';
 
 export interface HealthSnapshot {
   ok: boolean;
+  studioOnline?: boolean;
+  runtimeReachable?: boolean;
+  providerConfigured?: boolean;
+  configuredProviders?: string[];
   service?: string;
   crateCount: number | null;
   rustFiles: number | null;

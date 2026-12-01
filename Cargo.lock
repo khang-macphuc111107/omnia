@@ -1424,9 +1424,13 @@ dependencies = [
 name = "omnia-notebook"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "blake3",
+ "cbc",
  "chrono",
  "flate2",
+ "futures-util",
+ "getrandom 0.4.3",
  "ignore",
  "omnia-agent",
  "omnia-connector-gateway",
@@ -1446,6 +1450,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "url",
  "uuid",
  "zip",

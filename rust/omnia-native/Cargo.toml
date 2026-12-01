@@ -11,6 +11,10 @@ name = "omnia-native"
 path = "src/bin/omnia_native.rs"
 
 [[bin]]
+name = "omnia-desktop"
+path = "src/bin/omnia_desktop.rs"
+
+[[bin]]
 name = "omnia_qa_seed"
 path = "src/bin/omnia_qa_seed.rs"
 
