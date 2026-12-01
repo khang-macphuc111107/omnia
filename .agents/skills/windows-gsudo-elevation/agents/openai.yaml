@@ -1,0 +1,4 @@
+interface:
+  display_name: "Windows Gsudo Elevation"
+  short_description: ">-."
+  default_prompt: "Use $windows-gsudo-elevation to apply Windows Gsudo Elevation standards and workflows."

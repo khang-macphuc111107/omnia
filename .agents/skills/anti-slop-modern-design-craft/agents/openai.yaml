@@ -1,0 +1,4 @@
+interface:
+  display_name: "Anti Slop Modern Design Craft"
+  short_description: ">-."
+  default_prompt: "Use $anti-slop-modern-design-craft to apply Anti Slop Modern Design Craft standards and workflows."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Systems Software Architecture Mastery"
+  short_description: ">-."
+  default_prompt: "Use $systems-software-architecture-mastery to apply Systems Software Architecture Mastery standards and workflows."
